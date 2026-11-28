@@ -299,7 +299,7 @@ export const opsRecords: unknown[] = [
   say([call("a2t2", "Grep", { pattern: "s6e3fa7|stm-fts", path: "/etc/mkinitfs/modules" })], { parent_tool_use_id: "a2" }),
   results([out("a2t2", "/etc/mkinitfs/modules/galaxy.modules:3:panel-samsung-s6e3fa7")], { parent_tool_use_id: "a2" }),
   say([call("a2t3", "mcp__ssh__ssh_execute", { host: "galaxy", command: "apk info -W /lib/modules/7.1.5" })], { parent_tool_use_id: "a2" }),
-  say([text("Rerunning the staging script (the 7.1.5 modules dir from the last attempt isn't package-owned, so it's replaced), then checking that `/boot` and KERNEL are still untouched:"),
+  say([text("Rerunning the staging script (the 7.1.5 modules dir from the last attempt isn't package-owned, so it's replaced), then checking that `/boot` and KERNEL are still untouched:\n\n> [!WARNING]\n> Don't reboot `galaxy` until the flash step: `/boot` still holds the old kernel."),
     call("o8", "Bash", { command: "./stage-initramfs.sh 2>&1 | tail -20", description: "Rebuild the initramfs into the stage dir" })]),
   // The module-diff agent hands package ownership to a helper of its own.
   say([call("a2a", "Task", { description: "Check who owns the 7.1.5 modules dir", subagent_type: "Explore", model: "haiku", prompt: "Which apk package, if any, owns /lib/modules/7.1.5 on galaxy?" })], { parent_tool_use_id: "a2" }),

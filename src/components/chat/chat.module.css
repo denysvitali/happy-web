@@ -549,6 +549,16 @@
 .prose a:hover { text-decoration: underline; text-underline-offset: 2px; }
 .prose hr { margin: 1.2em 0; border: 0; border-top: 0.5px solid var(--happy-separator-strong); }
 .prose blockquote { padding: 0 0 0 0.85em; border-left: 2px solid var(--happy-separator-strong); color: var(--happy-label-2); }
+/* GitHub alerts (`> [!NOTE]`, markdown-alerts.ts). */
+.alert { --alert: var(--happy-blue); margin: 0.8em 0; padding: 0.1em 0 0.1em 0.85em; border-left: 2px solid var(--alert); }
+.alert[data-alert="tip"] { --alert: var(--happy-green); }
+.alert[data-alert="important"] { --alert: var(--happy-purple); }
+.alert[data-alert="warning"] { --alert: var(--happy-orange); }
+.alert[data-alert="caution"] { --alert: var(--happy-red); }
+.prose .alert > .alertTitle { display: flex; align-items: center; gap: 0.4em; margin: 0 0 0.25em; color: var(--alert); font-weight: 600; }
+.prose .alert > .alertTitle + * { margin-top: 0; }
+.prose .alert > :last-child { margin-bottom: 0; }
+.user .alert { --alert: currentColor; }
 .prose :not(pre) > code {
   padding: 0.1em 0.35em;
   border-radius: var(--happy-radius-xs);
@@ -673,6 +683,7 @@
 @keyframes caret { 0%, 100% { opacity: 1; } 50% { opacity: 0.2; } }
 .chunk[data-tail] > :is(p, h1, h2, h3, h4, blockquote):last-child::after,
 .chunk[data-tail] > :is(ul, ol):last-child > li:last-child::after,
+.chunk[data-tail] > .alert:last-child > p:last-child::after,
 .chunk[data-tail]:empty::after {
   content: "";
   display: inline-block;

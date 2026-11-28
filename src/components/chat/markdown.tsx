@@ -8,9 +8,10 @@
 // highlighter is loaded lazily on first fenced block.
 import { memo, useEffect, useState, type ComponentProps, type ReactElement } from "react";
 import renderMarkdown, { type Components, type ExtraProps, type Options } from "react-markdown";
-import { Check, ChevronDown, WrapText } from "lucide-react";
+import { Check, ChevronDown, Info, Lightbulb, MessageSquareWarning, OctagonAlert, TriangleAlert, WrapText, type LucideIcon } from "lucide-react";
 import { IconButton } from "@/ui/IconButton";
 import remarkGfm from "remark-gfm";
+import { remarkAlerts, type AlertKind } from "./markdown-alerts";
 import { splitStable } from "./markdown-split";
 import { CopyIcon } from "./primitives";
 import { lineCount, lines } from "./text";
@@ -100,7 +101,32 @@ function CodeBlock({ node, children, ...rest }: ComponentProps<"pre"> & ExtraPro
   );
 }
 
+const ALERT: Record<AlertKind, [string, LucideIcon]> = {
+  note: ["Note", Info],
+  tip: ["Tip", Lightbulb],
+  important: ["Important", MessageSquareWarning],
+  warning: ["Warning", TriangleAlert],
+  caution: ["Caution", OctagonAlert],
+};
+
+function Div({ node: _node, children, ...p }: ComponentProps<"div"> & ExtraProps & { "data-alert"?: AlertKind }) {
+  const kind = p["data-alert"];
+  const alert = kind && ALERT[kind];
+  if (!alert) return <div {...p}>{children}</div>;
+  const [title, Icon] = alert;
+  return (
+    <div {...p} className={classes.alert} role="note">
+      <p className={classes.alertTitle}>
+        <Icon size={15} strokeWidth={2.2} aria-hidden />
+        {title}
+      </p>
+      {children}
+    </div>
+  );
+}
+
 const components: Components = {
+  div: Div,
   a: ({ node: _node, ...p }) => <a {...p} target="_blank" rel="noopener noreferrer nofollow" />,
   pre: CodeBlock,
   // GFM task items: a drawn box (native disabled checkboxes ignore accent-color).
@@ -116,7 +142,7 @@ const components: Components = {
     </div>
   ),
 };
-const remarkPlugins = [remarkGfm];
+const remarkPlugins = [remarkGfm, remarkAlerts];
 const noRehype: Plugin[] = [];
 
 // ---- cache -------------------------------------------------------------------
