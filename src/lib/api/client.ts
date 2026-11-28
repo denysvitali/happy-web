@@ -1,4 +1,5 @@
 import { z } from "zod/mini";
+import type { SpanContext } from "../trace/tracer";
 import { HttpError, requestJson, type RequestOptions } from "./http";
 import {
   accountSettingsResponse,
@@ -38,12 +39,12 @@ export class ApiClient {
    * (servers without `omit` send them anyway). `changedSince` (server ms)
    * returns only rows whose updatedAt is newer; it never reports deletions,
    * and new messages do not move updatedAt. */
-  async listSessions(opts: { changedSince?: number | undefined; signal?: AbortSignal | undefined } = {}): Promise<SessionRow[]> {
+  async listSessions(opts: { changedSince?: number | undefined; signal?: AbortSignal | undefined; traceParent?: SpanContext | undefined } = {}): Promise<SessionRow[]> {
     const out: SessionRow[] = [];
     let cursor: string | undefined;
     for (let page = 0; page < 40; page++) {
       const query = { limit: 200, cursor, changedSince: opts.changedSince, omit: "lastMessage,agentState" };
-      const res = await this.get(sessionsV2Response, "/v2/sessions", { query, signal: opts.signal });
+      const res = await this.get(sessionsV2Response, "/v2/sessions", { query, signal: opts.signal, traceParent: opts.traceParent });
       out.push(...res.sessions);
       if (!res.hasNext || !res.nextCursor) break;
       cursor = res.nextCursor;
@@ -54,13 +55,13 @@ export class ApiClient {
   /** Every session's cheap columns (id, seq, versions, flags, lastSeq), no
    * ciphertext: GET /v2/sessions?omit=metadata,…. Null when the server does
    * not know omit=metadata (it answers 400). */
-  async listSessionIds(signal?: AbortSignal): Promise<SessionRow[] | null> {
+  async listSessionIds(signal?: AbortSignal, traceParent?: SpanContext): Promise<SessionRow[] | null> {
     const out: SessionRow[] = [];
     let cursor: string | undefined;
     try {
       for (let page = 0; page < 40; page++) {
         const query = { limit: 200, cursor, omit: "metadata,agentState,lastMessage" };
-        const res = await this.get(sessionsV2Response, "/v2/sessions", { query, signal });
+        const res = await this.get(sessionsV2Response, "/v2/sessions", { query, signal, traceParent });
         out.push(...res.sessions);
         if (!res.hasNext || !res.nextCursor) return out;
         cursor = res.nextCursor;
@@ -73,16 +74,16 @@ export class ApiClient {
   }
 
   /** Full rows (agentState, last message) of sessions alive in the last 15 minutes. */
-  async listActiveSessions(signal?: AbortSignal): Promise<SessionRow[]> {
-    return (await this.get(activeSessionsResponse, "/v2/sessions/active", { query: { limit: 200 }, signal })).sessions;
+  async listActiveSessions(signal?: AbortSignal, traceParent?: SpanContext): Promise<SessionRow[]> {
+    return (await this.get(activeSessionsResponse, "/v2/sessions/active", { query: { limit: 200 }, signal, traceParent })).sessions;
   }
 
-  async getSession(id: string, signal?: AbortSignal): Promise<SessionRow> {
-    return (await this.get(sessionResponse, `/v1/sessions/${encodeURIComponent(id)}`, { signal })).session;
+  async getSession(id: string, signal?: AbortSignal, traceParent?: SpanContext): Promise<SessionRow> {
+    return (await this.get(sessionResponse, `/v1/sessions/${encodeURIComponent(id)}`, { signal, traceParent })).session;
   }
 
-  listMachines(signal?: AbortSignal) {
-    return this.get(machinesResponse, "/v1/machines", { signal });
+  listMachines(signal?: AbortSignal, traceParent?: SpanContext) {
+    return this.get(machinesResponse, "/v1/machines", { signal, traceParent });
   }
 
   /** Unlists a machine (its sessions stay). A running daemon registers it again. */
@@ -120,18 +121,20 @@ export class ApiClient {
   }
 
   /** GET /v3 messages strictly after `afterSeq` (server caps limit at 500). */
-  getMessages(sessionId: string, afterSeq: number, limit = 200, signal?: AbortSignal) {
+  getMessages(sessionId: string, afterSeq: number, limit = 200, signal?: AbortSignal, traceParent?: SpanContext) {
     return this.get(messagesV3Response, `/v3/sessions/${encodeURIComponent(sessionId)}/messages`, {
       query: { after_seq: Math.max(0, afterSeq), limit },
       signal,
+      traceParent,
     });
   }
 
   /** Idempotent per localId: retries return the already-committed row. */
-  sendMessage(sessionId: string, content: string, localId: string) {
+  sendMessage(sessionId: string, content: string, localId: string, traceParent?: SpanContext) {
     return this.get(sendMessagesV3Response, `/v3/sessions/${encodeURIComponent(sessionId)}/messages`, {
       method: "POST",
       body: { messages: [{ content, localId }] },
+      traceParent,
     });
   }
 

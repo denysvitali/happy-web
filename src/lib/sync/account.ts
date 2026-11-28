@@ -35,6 +35,7 @@ import { changedSinceFor, checkRows, emptyList, FULL_SYNC_MS, ID_CHECK_MS, loadL
 import { Store } from "./store";
 import { newerEntry, READ_KV_KEY, ReadSync } from "./readSync";
 import { isReply, localSeenStorage, parseSeen, Unread } from "./unread";
+import { tracer } from "../trace/tracer";
 
 export interface SessionItem {
   id: string;
@@ -93,6 +94,17 @@ export interface Spawning {
 const SPAWN_WAIT_MS = 5 * 60_000;
 /** Closed chats kept loaded (and socket-fed) for a quick return. */
 const WARM_CHATS = 3;
+/** Bounds IndexedDB cache hydration so a wedged mobile wake DB open never blocks fetchSessions. */
+const HYDRATE_TIMEOUT_MS = 2_500;
+/** Only probe on window focus if the socket has been quiet longer than this. */
+const FOCUS_QUIET_MS = 5_000;
+
+interface NetworkInfoLike {
+  addEventListener?(type: "change", listener: () => void): void;
+  removeEventListener?(type: "change", listener: () => void): void;
+}
+
+const networkConnection = (): NetworkInfoLike | undefined => (globalThis.navigator as (Navigator & { connection?: NetworkInfoLike }) | undefined)?.connection;
 
 const byActivity = (items: SessionItem[]) => items.sort((a, b) => activityAt(b) - activityAt(a));
 
@@ -166,8 +178,13 @@ export class Account {
     this.hydration ??= this.hydrate();
     this.realtime.start();
     document.addEventListener("visibilitychange", this.onVisible);
+    document.addEventListener("resume", this.onResume);
     window.addEventListener("storage", this.onStorage);
     window.addEventListener("online", this.onOnline);
+    window.addEventListener("offline", this.onOffline);
+    window.addEventListener("pageshow", this.onPageShow);
+    window.addEventListener("focus", this.onFocus);
+    networkConnection()?.addEventListener?.("change", this.onNetworkChange);
     void this.folders.load();
     void this.reads.load();
   }
@@ -175,8 +192,13 @@ export class Account {
   stop(): void {
     this.realtime.stop();
     document.removeEventListener("visibilitychange", this.onVisible);
+    document.removeEventListener("resume", this.onResume);
     window.removeEventListener("storage", this.onStorage);
     window.removeEventListener("online", this.onOnline);
+    window.removeEventListener("offline", this.onOffline);
+    window.removeEventListener("pageshow", this.onPageShow);
+    window.removeEventListener("focus", this.onFocus);
+    networkConnection()?.removeEventListener?.("change", this.onNetworkChange);
     this.reads.stop();
   }
 
@@ -236,67 +258,98 @@ export class Account {
     };
   }
 
-  /** Paints the cached list before the first fetch returns. */
+  /** Paints the cached list before the first fetch returns. Bounded by a
+   * timeout so a wedged IndexedDB transaction on wake never blocks sync. */
   private async hydrate(): Promise<void> {
-    const cached = await loadListCache(this.listOwner).catch(() => null);
-    if (!cached) return;
-    this.list = cached;
-    if (this.qc.getQueryData(sessionsKey)) return;
-    const items = await Promise.all([...cached.rows.values()].map((r) => this.decodeSession(r)));
-    if (!this.qc.getQueryData(sessionsKey)) this.qc.setQueryData(sessionsKey, byActivity(items));
+    const span = tracer.startSpan("sessions.hydrate", { attributes: { "happy.component": "sync" } });
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      const cached = await Promise.race([
+        loadListCache(this.listOwner).catch(() => null),
+        new Promise<null>((resolve) => {
+          timer = setTimeout(() => {
+            span.setAttribute("happy.cache.timed_out", true);
+            resolve(null);
+          }, HYDRATE_TIMEOUT_MS);
+        }),
+      ]);
+      if (!cached) {
+        span.setOk({ "happy.cache.hit": false });
+        return;
+      }
+      this.list = cached;
+      span.setAttribute("happy.cache.hit", true);
+      span.setAttribute("happy.sessions.count", cached.rows.size);
+      if (this.qc.getQueryData(sessionsKey)) {
+        span.setOk();
+        return;
+      }
+      const items = await Promise.all([...cached.rows.values()].map((r) => this.decodeSession(r)));
+      if (!this.qc.getQueryData(sessionsKey)) this.qc.setQueryData(sessionsKey, byActivity(items));
+      span.setOk();
+    } catch (err) {
+      span.recordError(err);
+    } finally {
+      clearTimeout(timer);
+      span.end();
+    }
   }
 
   /** A delta since the newest row seen (a full lite listing only when nothing
    * is cached), the live sessions' full rows, and now and then the id check
    * (see listCache.ts), which may re-read a few rows. */
   async fetchSessions(signal?: AbortSignal): Promise<SessionItem[]> {
-    await (this.hydration ??= this.hydrate());
-    const startedAt = Date.now();
-    const changedSince = changedSinceFor(this.list, startedAt, this.idCheck.supported ? Infinity : FULL_SYNC_MS);
-    let full = changedSince === undefined;
-    const checkIds = !full && this.idCheck.supported && startedAt - this.idCheck.at > ID_CHECK_MS;
-    const [listed, live, ids] = await Promise.all([
-      this.api.listSessions({ changedSince, signal }),
-      this.api.listActiveSessions(signal).catch(() => null),
-      checkIds ? this.api.listSessionIds(signal) : undefined,
-    ]);
-    let rows = mergeRows(this.list.rows, listed, live, full);
-    const touched = new Set([...listed, ...(live ?? [])].map((r) => r.id));
-    if (ids === null) this.idCheck.supported = false;
-    if (ids) {
-      this.idCheck.at = startedAt;
-      const checked = checkRows(rows, ids, touched);
-      rows = checked.rows;
-      for (const id of checked.changed) touched.add(id);
-      if (checked.refetch.length > MAX_REFETCH) {
-        rows = mergeRows(rows, await this.api.listSessions({ signal }), live, true);
-        full = true;
-      } else if (checked.refetch.length) {
-        const fresh = await Promise.all(checked.refetch.map((id) => this.api.getSession(id, signal).catch(() => null)));
-        const got = fresh.filter((r): r is SessionRow => r !== null);
-        rows = mergeRows(rows, got, null, false);
-        for (const r of got) touched.add(r.id);
+    return tracer.withSpan("sessions.sync", { attributes: { "happy.component": "sync" } }, async (span) => {
+      await (this.hydration ??= this.hydrate());
+      const startedAt = Date.now();
+      const changedSince = changedSinceFor(this.list, startedAt, this.idCheck.supported ? Infinity : FULL_SYNC_MS);
+      let full = changedSince === undefined;
+      const checkIds = !full && this.idCheck.supported && startedAt - this.idCheck.at > ID_CHECK_MS;
+      span.setAttributes({ "happy.sync.full": full, "happy.sync.id_check": checkIds });
+      const [listed, live, ids] = await Promise.all([
+        this.api.listSessions({ changedSince, signal, traceParent: span.context }),
+        this.api.listActiveSessions(signal, span.context).catch(() => null),
+        checkIds ? this.api.listSessionIds(signal, span.context) : undefined,
+      ]);
+      let rows = mergeRows(this.list.rows, listed, live, full);
+      const touched = new Set([...listed, ...(live ?? [])].map((r) => r.id));
+      if (ids === null) this.idCheck.supported = false;
+      if (ids) {
+        this.idCheck.at = startedAt;
+        const checked = checkRows(rows, ids, touched);
+        rows = checked.rows;
+        for (const id of checked.changed) touched.add(id);
+        if (checked.refetch.length > MAX_REFETCH) {
+          rows = mergeRows(rows, await this.api.listSessions({ signal, traceParent: span.context }), live, true);
+          full = true;
+        } else if (checked.refetch.length) {
+          const fresh = await Promise.all(checked.refetch.map((id) => this.api.getSession(id, signal, span.context).catch(() => null)));
+          const got = fresh.filter((r): r is SessionRow => r !== null);
+          rows = mergeRows(rows, got, null, false);
+          for (const r of got) touched.add(r.id);
+        }
       }
-    }
-    this.list = { rows, fullAt: full || ids ? startedAt : this.list.fullAt };
-    if (full) for (const id of rows.keys()) touched.add(id);
-    const current = new Map((this.qc.getQueryData<SessionItem[]>(sessionsKey) ?? []).map((s) => [s.id, s]));
-    const items = await Promise.all(
-      [...this.list.rows.values()].map(async (r) => {
-        const cur = current.get(r.id);
-        if (cur && !touched.has(r.id)) return cur;
-        const it = await this.decodeSession(r);
-        // The socket may be ahead of the listing (new messages do not move updatedAt).
-        if (cur && (cur.lastSeq ?? 0) > (it.lastSeq ?? 0)) it.lastSeq = cur.lastSeq;
-        if (cur?.lastMessage && cur.lastMessage.seq > (it.lastMessage?.seq ?? 0)) it.lastMessage = cur.lastMessage;
-        return it;
-      }),
-    );
-    void this.stampLastMessages(items);
-    void this.countUnread(items);
-    this.settleSpawns(items.map((s) => s.id));
-    this.saveList(items);
-    return byActivity(items);
+      this.list = { rows, fullAt: full || ids ? startedAt : this.list.fullAt };
+      if (full) for (const id of rows.keys()) touched.add(id);
+      const current = new Map((this.qc.getQueryData<SessionItem[]>(sessionsKey) ?? []).map((s) => [s.id, s]));
+      const items = await Promise.all(
+        [...this.list.rows.values()].map(async (r) => {
+          const cur = current.get(r.id);
+          if (cur && !touched.has(r.id)) return cur;
+          const it = await this.decodeSession(r);
+          // The socket may be ahead of the listing (new messages do not move updatedAt).
+          if (cur && (cur.lastSeq ?? 0) > (it.lastSeq ?? 0)) it.lastSeq = cur.lastSeq;
+          if (cur?.lastMessage && cur.lastMessage.seq > (it.lastMessage?.seq ?? 0)) it.lastMessage = cur.lastMessage;
+          return it;
+        }),
+      );
+      span.setAttributes({ "happy.sessions.count": items.length, "happy.sessions.touched": touched.size });
+      void this.stampLastMessages(items);
+      void this.countUnread(items);
+      this.settleSpawns(items.map((s) => s.id));
+      this.saveList(items);
+      return byActivity(items);
+    });
   }
 
   /** Coalesces list refreshes (new-session bursts, reconnects, spawns) into
@@ -306,7 +359,10 @@ export class Account {
     this.listRefresh ??= new Promise<void>((resolve) => {
       setTimeout(() => {
         const run = async () => {
-          while (this.qc.isFetching({ queryKey: sessionsKey })) await new Promise((r) => setTimeout(r, 200));
+          const deadline = Date.now() + 25_000;
+          while (this.qc.isFetching({ queryKey: sessionsKey }) && Date.now() < deadline) {
+            await new Promise((r) => setTimeout(r, 200));
+          }
           this.listRefresh = undefined;
           await this.qc.invalidateQueries({ queryKey: sessionsKey }).catch(() => undefined);
         };
@@ -373,14 +429,57 @@ export class Account {
   /** An open chat in a visible tab is being read. */
   private viewing = (id: string): boolean => (this.chats.get(id)?.refs ?? 0) > 0 && document.visibilityState === "visible";
 
-  private onOnline = (): void => this.realtime.nudge();
+  private recordLifecycle(event: string): void {
+    tracer.recordEvent("app.lifecycle", {
+      "happy.component": "lifecycle",
+      "happy.lifecycle.event": event,
+      "happy.ws.connected": this.realtime.connected,
+      "happy.ws.quiet_ms": this.realtime.quietMs(),
+      "happy.browser.online": globalThis.navigator?.onLine ?? true,
+    });
+  }
+
+  private onOnline = (): void => {
+    this.recordLifecycle("online");
+    this.realtime.nudge({ reason: "online", force: true });
+    if (this.qc.getQueryState(sessionsKey)?.status === "error") void this.refreshList(0);
+  };
+
+  private onOffline = (): void => {
+    this.recordLifecycle("offline");
+  };
+
+  private onPageShow = (e: PageTransitionEvent): void => {
+    if (!e.persisted && this.realtime.connected) return;
+    this.recordLifecycle(e.persisted ? "pageshow_bfcache" : "pageshow");
+    this.realtime.nudge({ reason: "pageshow", force: e.persisted });
+  };
+
+  private onResume = (): void => {
+    this.recordLifecycle("resume");
+    this.realtime.nudge({ reason: "resume" });
+  };
+
+  private onFocus = (): void => {
+    if (this.realtime.connected && this.realtime.quietMs() <= FOCUS_QUIET_MS) return;
+    this.recordLifecycle("focus");
+    this.realtime.nudge({ reason: "focus" });
+  };
+
+  private onNetworkChange = (): void => {
+    this.recordLifecycle("network_change");
+    this.realtime.nudge({ reason: "network_change", force: !this.realtime.connected });
+  };
 
   private onVisible = (): void => {
     if (document.visibilityState !== "visible") {
+      this.recordLifecycle("hidden");
       this.saveList();
       return void this.reads.flush();
     }
-    this.realtime.nudge();
+    this.recordLifecycle("visible");
+    this.realtime.nudge({ reason: "visible" });
+    if (this.qc.getQueryState(sessionsKey)?.status === "error") void this.refreshList(0);
     const list = this.qc.getQueryData<SessionItem[]>(sessionsKey) ?? [];
     for (const s of list) if (this.viewing(s.id)) this.unread.markSeen(s.id, s.lastSeq);
   };
@@ -428,8 +527,11 @@ export class Account {
   }
 
   async fetchMachines(signal?: AbortSignal): Promise<MachineItem[]> {
-    const rows = await this.api.listMachines(signal);
-    return Promise.all(rows.map((r) => this.decodeMachine(r)));
+    return tracer.withSpan("machines.sync", { attributes: { "happy.component": "sync" } }, async (span) => {
+      const rows = await this.api.listMachines(signal, span.context);
+      span.setAttribute("happy.machines.count", rows.length);
+      return Promise.all(rows.map((r) => this.decodeMachine(r)));
+    });
   }
 
   /** Removes a machine from the account's list at once; the server's
@@ -533,7 +635,19 @@ export class Account {
   // ---- socket ---------------------------------------------------------------
 
   private onConnect(reconnect: boolean): void {
-    if (!reconnect) return;
+    tracer.recordEvent("realtime.on_connect", {
+      "happy.component": "sync",
+      "happy.ws.reconnect": reconnect,
+      "happy.chats.open": this.chats.size,
+    });
+    if (!reconnect) {
+      // Recover initial fetches that may have failed if the app opened offline.
+      const sessState = this.qc.getQueryState(sessionsKey);
+      if (sessState?.status === "error") void this.refreshList(0);
+      if (this.qc.getQueryState(machinesKey)?.status === "error") void this.qc.invalidateQueries({ queryKey: machinesKey });
+      if (this.folders.state.get().status === "error") void this.folders.load();
+      return;
+    }
     void this.folders.load();
     void this.reads.load();
     void this.refreshList();

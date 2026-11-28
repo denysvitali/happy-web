@@ -1,106 +1,222 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { tracer } from "../trace/tracer";
 
 type Handler = (...a: unknown[]) => void;
+
+interface FakeSocket {
+  active: boolean;
+  connected: boolean;
+  connect: ReturnType<typeof vi.fn>;
+  disconnect: ReturnType<typeof vi.fn>;
+  removeAllListeners: ReturnType<typeof vi.fn>;
+  io: {
+    on: (ev: string, fn: Handler) => void;
+    removeAllListeners: ReturnType<typeof vi.fn>;
+    fire: (ev: string, ...args: unknown[]) => void;
+  };
+  ack: () => Promise<unknown>;
+  fire: (ev: string, ...args: unknown[]) => void;
+  opts: Record<string, unknown>;
+}
+
 const fake = vi.hoisted(() => ({
-  socket: null as null | {
-    active: boolean;
-    connected: boolean;
-    connect: ReturnType<typeof vi.fn>;
-    disconnect: ReturnType<typeof vi.fn>;
-    ack: () => Promise<unknown>;
-    fire(ev: string): void;
+  sockets: [] as FakeSocket[],
+  get latest(): FakeSocket {
+    return this.sockets[this.sockets.length - 1]!;
   },
 }));
 
 vi.mock("socket.io-client", () => ({
-  io: () => {
+  io: (_uri: string, opts: Record<string, unknown> = {}) => {
     const on = new Map<string, Handler>();
-    const s = {
+    const ioOn = new Map<string, Handler>();
+    const s: FakeSocket = {
       active: true,
       connected: false,
+      opts,
       connect: vi.fn(),
-      on: (ev: string, fn: Handler) => on.set(ev, fn),
-      removeAllListeners: vi.fn(),
+      removeAllListeners: vi.fn(() => on.clear()),
       disconnect: vi.fn(),
-      io: { on: vi.fn() },
+      io: {
+        on: (ev: string, fn: Handler) => ioOn.set(ev, fn),
+        removeAllListeners: vi.fn(() => ioOn.clear()),
+        fire: (ev: string, ...args: unknown[]) => ioOn.get(ev)?.(...args),
+      },
       ack: () => Promise.resolve({}),
-      timeout: () => ({ emitWithAck: () => s.ack() }),
-      fire: (ev: string) => on.get(ev)?.(),
+      fire: (ev: string, ...args: unknown[]) => on.get(ev)?.(...args),
     };
-    fake.socket = s;
-    return s;
+    const wrapped = Object.assign(s, {
+      on: (ev: string, fn: Handler) => {
+        on.set(ev, fn);
+        return wrapped;
+      },
+      timeout: () => ({ emitWithAck: () => s.ack() }),
+    });
+    fake.sockets.push(s);
+    return wrapped;
   },
 }));
 
 const { Realtime } = await import("./socket");
 
 describe("Realtime reconnects", () => {
-  beforeEach(() => vi.useFakeTimers());
+  beforeEach(() => {
+    vi.useFakeTimers();
+    fake.sockets.length = 0;
+    tracer.clear();
+  });
   afterEach(() => vi.useRealTimers());
 
   const start = () => {
     const onStatus = vi.fn();
-    const rt = new Realtime("https://h.example", "t", { onUpdate: vi.fn(), onEphemeral: vi.fn(), onConnect: vi.fn(), onStatus });
+    const onConnect = vi.fn();
+    const rt = new Realtime("https://h.example", "t", { onUpdate: vi.fn(), onEphemeral: vi.fn(), onConnect, onStatus });
     rt.start();
-    return { rt, onStatus, s: fake.socket! };
+    return { rt, onStatus, onConnect, s: fake.latest };
   };
 
-  it("retries after a server-side disconnect socket.io gave up on", () => {
-    const { s, onStatus } = start();
-    s.active = false;
-    s.fire("disconnect");
-    expect(onStatus).toHaveBeenLastCalledWith("connecting");
-    vi.advanceTimersByTime(2000);
-    expect(s.connect).toHaveBeenCalledOnce();
-  });
+  const connect = (s: FakeSocket) => {
+    s.connected = true;
+    s.fire("connect");
+  };
 
-  it("leaves socket.io's own reconnection alone", () => {
+  it("opens fresh sockets with forceNew so no stale Manager state leaks", () => {
     const { s } = start();
-    s.fire("disconnect");
-    vi.advanceTimersByTime(60_000);
-    expect(s.connect).not.toHaveBeenCalled();
+    expect(s.opts.forceNew).toBe(true);
   });
 
-  it("nudge reconnects a dead socket at once", () => {
-    const { s, rt } = start();
+  it("retries with a fresh socket after a server-side disconnect socket.io gave up on", () => {
+    const { s, onStatus } = start();
+    connect(s);
+    s.connected = false;
     s.active = false;
-    rt.nudge();
-    expect(s.connect).toHaveBeenCalledOnce();
+    s.fire("disconnect", "io server disconnect");
+    expect(onStatus).toHaveBeenLastCalledWith("connecting");
+    vi.advanceTimersByTime(1_000);
+    expect(fake.sockets).toHaveLength(2);
+    expect(s.disconnect).toHaveBeenCalled();
   });
 
-  it("nudge skips socket.io's backoff", () => {
+  it("leaves socket.io's own reconnection alone while it makes progress", () => {
+    const { s } = start();
+    connect(s);
+    s.connected = false;
+    s.fire("disconnect", "transport close");
+    vi.advanceTimersByTime(3_000);
+    expect(fake.sockets).toHaveLength(1);
+    // socket.io reconnects on its own
+    connect(s);
+    vi.advanceTimersByTime(15_000);
+    expect(fake.sockets).toHaveLength(1);
+  });
+
+  it("recovers when Engine.IO opens and keeps pinging but Socket.IO CONNECT never acks", () => {
+    const { s } = start();
+    // Engine.IO opens and server keeps pinging, but socket.on("connect") never fires.
+    s.io.fire("open");
+    s.io.fire("ping");
+    vi.advanceTimersByTime(7_000);
+    // Connect deadline tears down the half-open socket and schedules a fresh one.
+    expect(s.disconnect).toHaveBeenCalled();
+    vi.advanceTimersByTime(1_000);
+    expect(fake.sockets).toHaveLength(2);
+  });
+
+  it("watchdog recovers a socket stuck disconnected with no retry firing", () => {
+    const { s } = start();
+    connect(s);
+    s.connected = false;
+    // socket.active stays true, simulating socket.io failing to fire reconnect_attempt after OS sleep.
+    s.fire("disconnect", "transport close");
+    vi.advanceTimersByTime(15_000);
+    expect(fake.sockets).toHaveLength(2);
+  });
+
+  it("nudge redials immediately when past the server's ping timeout without waiting for a probe", () => {
     const { s, rt } = start();
-    rt.nudge();
-    expect(s.disconnect).toHaveBeenCalledOnce();
-    expect(s.connect).toHaveBeenCalledOnce();
+    connect(s);
+    // Sleep 90s while socket still falsely reports connected.
+    vi.advanceTimersByTime(90_000);
+    // Even if watchdog hasn't fired (e.g. tab was hidden), let's test direct nudge on a fresh connected socket:
+    const s2 = fake.latest;
+    connect(s2);
+    const ackSpy = vi.fn(() => new Promise(() => undefined));
+    s2.ack = ackSpy;
+    vi.setSystemTime(Date.now() + 60_000);
+    rt.nudge({ reason: "visible" });
+    expect(ackSpy).not.toHaveBeenCalled();
+    expect(fake.sockets.length).toBeGreaterThan(1);
+    expect(fake.latest).not.toBe(s2);
+  });
+
+  it("coalesces burst nudges while a fresh dial is in flight unless forced", () => {
+    const { rt } = start();
+    expect(fake.sockets).toHaveLength(1);
+    vi.advanceTimersByTime(200);
+    rt.nudge({ reason: "focus" });
+    expect(fake.sockets).toHaveLength(1);
+    // A forced nudge (e.g. browser came back online) still replaces it immediately.
+    rt.nudge({ reason: "online", force: true });
+    expect(fake.sockets).toHaveLength(2);
+  });
+
+  it("does not let a stale probe timeout kill a newer reconnect", async () => {
+    const { s, rt } = start();
+    connect(s);
+    let rejectProbe!: (e: Error) => void;
+    s.ack = () =>
+      new Promise((_resolve, reject) => {
+        rejectProbe = reject;
+      });
+    rt.nudge({ reason: "visible" });
+    // Engine detects ping timeout on next tick and fires disconnect -> reconnects cleanly.
+    s.connected = false;
+    s.fire("disconnect", "ping timeout");
+    connect(s);
+    // Now the stale probe from before the disconnect rejects.
+    rejectProbe(new Error("operation has timed out"));
+    await Promise.resolve();
+    await Promise.resolve();
+    // The healthy reconnected socket must NOT have been torn down.
+    expect(fake.sockets).toHaveLength(1);
+    expect(s.disconnect).not.toHaveBeenCalled();
   });
 
   it("nudge keeps a connected socket that answers the probe", async () => {
     const { s, rt } = start();
-    s.connected = true;
-    rt.nudge();
-    await vi.runAllTimersAsync().catch(() => undefined);
+    connect(s);
+    rt.nudge({ reason: "visible" });
+    await Promise.resolve();
+    await Promise.resolve();
     expect(s.disconnect).not.toHaveBeenCalled();
+    expect(fake.sockets).toHaveLength(1);
   });
 
   it("redials a 'connected' socket whose probe goes unanswered", async () => {
     const { s, rt, onStatus } = start();
-    s.connected = true;
+    connect(s);
     s.ack = () => Promise.reject(new Error("operation has timed out"));
-    rt.nudge();
+    rt.nudge({ reason: "visible" });
     await Promise.resolve();
     await Promise.resolve();
     expect(onStatus).toHaveBeenLastCalledWith("connecting");
     expect(s.disconnect).toHaveBeenCalledOnce();
-    expect(s.connect).toHaveBeenCalledOnce();
+    expect(fake.sockets).toHaveLength(2);
   });
 
-  it("probes a socket that went quiet, without waiting for the engine's 60 s timeout", async () => {
+  it("records websocket.dial and websocket.reconnect trace spans across an outage", () => {
     const { s } = start();
-    s.connected = true;
-    s.ack = () => Promise.reject(new Error("operation has timed out"));
-    await vi.advanceTimersByTimeAsync(30_000);
-    expect(s.disconnect).toHaveBeenCalled();
-    expect(s.connect).toHaveBeenCalled();
+    connect(s);
+    s.connected = false;
+    s.active = false;
+    s.fire("disconnect", "transport close");
+    vi.advanceTimersByTime(1_000);
+    connect(fake.latest);
+
+    const names = tracer.recentSpans().map((sp) => sp.name);
+    expect(names).toContain("websocket.dial");
+    expect(names).toContain("websocket.reconnect");
+    const rec = tracer.recentSpans().find((sp) => sp.name === "websocket.reconnect");
+    expect(rec?.status.code).toBe("ok");
   });
 });

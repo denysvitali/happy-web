@@ -1,5 +1,11 @@
-// Low-level JSON over fetch. Never logs request or response bodies: they can
-// carry tokens or ciphertext.
+// Low-level JSON over fetch with bounded request timeouts and W3C traceparent
+// propagation. Never logs request or response bodies: they can carry tokens or
+// ciphertext.
+import { normalizeApiPath, tracer, type SpanContext } from "../trace/tracer";
+
+/** Bounds requests so half-open HTTP/2 connections after sleep/network switch
+ * fail and retry instead of hanging the session list or chat catch-up forever. */
+export const DEFAULT_HTTP_TIMEOUT_MS = 20_000;
 
 export class HttpError extends Error {
   constructor(
@@ -14,12 +20,24 @@ export class HttpError extends Error {
   }
 }
 
+export class TimeoutError extends Error {
+  constructor(
+    readonly path: string,
+    readonly timeoutMs: number,
+  ) {
+    super(`Request timed out after ${Math.round(timeoutMs / 1000)}s on ${path}`);
+    this.name = "TimeoutError";
+  }
+}
+
 export interface RequestOptions {
   method?: "GET" | "POST" | "DELETE";
   token?: string | undefined;
   body?: unknown;
   query?: Record<string, string | number | boolean | undefined>;
   signal?: AbortSignal | undefined;
+  timeoutMs?: number | undefined;
+  traceParent?: SpanContext | undefined;
 }
 
 export async function requestJson(baseUrl: string, path: string, opts: RequestOptions = {}): Promise<unknown> {
@@ -27,30 +45,81 @@ export async function requestJson(baseUrl: string, path: string, opts: RequestOp
   for (const [k, v] of Object.entries(opts.query ?? {})) {
     if (v !== undefined) url.searchParams.set(k, String(v));
   }
-  const headers: Record<string, string> = { Accept: "application/json" };
+  const method = opts.method ?? (opts.body === undefined ? "GET" : "POST");
+  const normalizedPath = normalizeApiPath(url.pathname);
+  const timeoutMs = opts.timeoutMs ?? DEFAULT_HTTP_TIMEOUT_MS;
+  const span = tracer.startSpan(`${method} ${normalizedPath}`, {
+    kind: "client",
+    parent: opts.traceParent,
+    attributes: {
+      "happy.component": "http",
+      "http.request.method": method,
+      "url.path": normalizedPath,
+    },
+  });
+
+  const headers: Record<string, string> = {
+    Accept: "application/json",
+    traceparent: span.traceparent(),
+  };
   if (opts.token) headers.Authorization = `Bearer ${opts.token}`;
   if (opts.body !== undefined) headers["Content-Type"] = "application/json";
-  const res = await fetch(url, {
-    method: opts.method ?? (opts.body === undefined ? "GET" : "POST"),
-    headers,
-    body: opts.body === undefined ? null : JSON.stringify(opts.body),
-    signal: opts.signal ?? null,
-    credentials: "omit",
-    cache: "no-store",
-    referrerPolicy: "no-referrer",
-  });
-  if (!res.ok) {
-    let detail = "";
-    let body: unknown;
-    try {
-      const j = (await res.json()) as { error?: unknown; message?: unknown };
-      body = j;
-      detail = typeof j.error === "string" ? j.error : typeof j.message === "string" ? j.message : "";
-    } catch {
-      /* non-JSON error body */
-    }
-    throw new HttpError(res.status, url.pathname, detail.slice(0, 200), body);
+
+  const ctrl = new AbortController();
+  let timedOut = false;
+  const onCallerAbort = () => ctrl.abort(opts.signal?.reason);
+  if (opts.signal) {
+    if (opts.signal.aborted) ctrl.abort(opts.signal.reason);
+    else opts.signal.addEventListener("abort", onCallerAbort, { once: true });
   }
-  if (res.status === 204) return null;
-  return res.json();
+  const timer =
+    timeoutMs > 0
+      ? setTimeout(() => {
+          timedOut = true;
+          ctrl.abort();
+        }, timeoutMs)
+      : undefined;
+
+  try {
+    const res = await fetch(url, {
+      method,
+      headers,
+      body: opts.body === undefined ? null : JSON.stringify(opts.body),
+      signal: ctrl.signal,
+      credentials: "omit",
+      cache: "no-store",
+      referrerPolicy: "no-referrer",
+    });
+    span.setAttribute("http.response.status_code", res.status);
+    if (!res.ok) {
+      let detail = "";
+      let body: unknown;
+      try {
+        const j = (await res.json()) as { error?: unknown; message?: unknown };
+        body = j;
+        detail = typeof j.error === "string" ? j.error : typeof j.message === "string" ? j.message : "";
+      } catch {
+        /* non-JSON error body */
+      }
+      const err = new HttpError(res.status, url.pathname, detail.slice(0, 200), body);
+      span.recordError(err);
+      throw err;
+    }
+    span.setOk();
+    if (res.status === 204) return null;
+    return await res.json();
+  } catch (err) {
+    if (err instanceof HttpError) throw err;
+    if (timedOut) {
+      const te = new TimeoutError(url.pathname, timeoutMs);
+      span.recordError(te, { "happy.http.timed_out": true, "happy.http.timeout_ms": timeoutMs });
+      throw te;
+    }
+    span.recordError(err);
+    throw err;
+  } finally {
+    clearTimeout(timer);
+    opts.signal?.removeEventListener("abort", onCallerAbort);
+    span.end();
+  }
 }

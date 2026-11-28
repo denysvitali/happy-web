@@ -26,7 +26,9 @@ jobs:
         with:
           token: ${{ secrets.HAPPY_CLI_GO_TOKEN }}
       # Repository variables (all optional):
-      #   HAPPY_SERVER_URL  default server (https://...)
+      #   HAPPY_SERVER_URL                   default server (https://...)
+      #   OTEL_EXPORTER_OTLP_ENDPOINT        base OTLP/HTTP collector URL (https://...)
+      #   OTEL_EXPORTER_OTLP_TRACES_ENDPOINT explicit OTLP traces URL (.../v1/traces)
       #   PAGES_BASE        URL base path; "/" for a custom domain (the default,
       #                     served at https://happyw.denv.it), "/<repo>/" for
       #                     <owner>.github.io/<repo>/
@@ -43,6 +45,8 @@ jobs:
       - name: Build
         env:
           VITE_HAPPY_SERVER_URL: ${{ vars.HAPPY_SERVER_URL }}
+          VITE_OTEL_EXPORTER_OTLP_ENDPOINT: ${{ vars.OTEL_EXPORTER_OTLP_ENDPOINT }}
+          VITE_OTEL_EXPORTER_OTLP_TRACES_ENDPOINT: ${{ vars.OTEL_EXPORTER_OTLP_TRACES_ENDPOINT }}
           HAPPY_WEB_BASE: ${{ vars.PAGES_BASE || '/' }}
           PAGES_CNAME: ${{ vars.PAGES_CNAME }}
         run: |

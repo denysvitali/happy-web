@@ -123,9 +123,20 @@ servers without `omit=metadata`. Refreshes are coalesced and never cancel a runn
 loaded when their chat opens.
 
 A socket that slept or switched networks still reads "connected" until the engine's
-60 s ping timeout, so the client probes it with an acked `ping` event when the tab is
-shown, the network returns, or nothing arrived for 20 s, and redials at once (skipping
-socket.io's backoff) when that goes unanswered or the socket is down.
+60 s ping timeout, so the client probes it with an acked `ping` event when the tab wakes
+(`visibilitychange`, `pageshow`, `resume`, `focus`), the network changes (`online`,
+`navigator.connection`), or nothing arrived for 20 s — redialing immediately on a fresh
+socket (`forceNew`) if already past 55 s quiet, if a probe goes unanswered, or if a
+handshake stalls past its 7 s connect deadline. HTTP calls carry a 20 s client timeout so
+half-open HTTP/2 connections fail fast and retry instead of wedging session sync.
+
+**Tracing** (`src/lib/trace/tracer.ts`): every API request injects a W3C `traceparent`
+header so `happy-server` links backend spans to the browser action. Set
+`VITE_OTEL_EXPORTER_OTLP_ENDPOINT` (or `VITE_OTEL_EXPORTER_OTLP_TRACES_ENDPOINT`, or
+`localStorage["happy-web.otlpEndpoint"]` and reload) to batch-export OTLP/HTTP JSON spans
+for `happy-web` (CSP narrows `connect-src` to that origin only when configured). Recent
+spans are always kept in memory and readable via `window.__happyTrace.summary()` without
+ever recording tokens, secrets, or decrypted payloads.
 
 Realtime events are never trusted to be gapless. Every (re)connect and every seq gap
 triggers a catch-up from `GET /v3/sessions/:id/messages?after_seq=`. Sends are idempotent

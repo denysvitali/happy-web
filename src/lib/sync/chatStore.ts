@@ -18,6 +18,7 @@ import type { SendOptions } from "./models";
 import { normalizeRecord } from "./normalize";
 import { Store } from "./store";
 import { contextUsageOf, reportedWindowsOf, type ContextUsage } from "./usage";
+import { tracer, type SpanContext } from "../trace/tracer";
 
 const PAGE = 200;
 
@@ -112,26 +113,36 @@ export class ChatStore {
     });
   }
 
-  private async pageForward(afterSeq: number): Promise<void> {
+  private async pageForward(afterSeq: number, traceParent?: SpanContext): Promise<number> {
     let after = afterSeq;
+    let total = 0;
     for (let i = 0; i < 100; i++) {
-      const res = await this.api.getMessages(this.sessionId, after, PAGE);
+      const res = await this.api.getMessages(this.sessionId, after, PAGE, undefined, traceParent);
+      total += res.messages.length;
       this.apply(await this.decryptRows(res.messages));
       const last = res.messages.at(-1);
       if (!res.hasMore || !last) break;
       after = last.seq;
     }
+    return total;
   }
 
   /** Initial load: the newest PAGE messages, then everything after them. */
   open(lastSeq: number | undefined): Promise<void> {
-    return this.serial(async () => {
-      const start = Math.max(0, (lastSeq ?? 0) - PAGE);
-      await this.pageForward(start);
-      this.loaded = true;
-      const first = this.state.get().messages[0]?.seq ?? 0;
-      this.meta.set({ loading: false, firstSeq: first });
-    });
+    return this.serial(() =>
+      tracer.withSpan(
+        "chat.open",
+        { attributes: { "happy.component": "chat", "happy.session.id": this.sessionId } },
+        async (span) => {
+          const start = Math.max(0, (lastSeq ?? 0) - PAGE);
+          const count = await this.pageForward(start, span.context);
+          this.loaded = true;
+          const first = this.state.get().messages[0]?.seq ?? 0;
+          this.meta.set({ loading: false, firstSeq: first });
+          span.setAttribute("happy.messages.count", count);
+        },
+      ),
+    );
   }
 
   loadOlder(): Promise<void> {
@@ -147,7 +158,18 @@ export class ChatStore {
 
   catchUp(): Promise<void> {
     if (!this.loaded) return this.chain;
-    return this.serial(() => this.pageForward(this.state.get().maxSeq));
+    return this.serial(() =>
+      tracer.withSpan(
+        "chat.catch_up",
+        { attributes: { "happy.component": "chat", "happy.session.id": this.sessionId } },
+        async (span) => {
+          const afterSeq = this.state.get().maxSeq;
+          span.setAttribute("happy.chat.after_seq", afterSeq);
+          const count = await this.pageForward(afterSeq, span.context);
+          span.setAttribute("happy.messages.count", count);
+        },
+      ),
+    );
   }
 
   /** Socket `new-message`; a seq gap triggers an HTTP catch-up. */
@@ -181,8 +203,14 @@ export class ChatStore {
     const urls = images.length ? images.map((i) => `data:${i.mime};base64,${i.data}`) : undefined;
     this.state.update((s) => addPending(s, { localId, text, images: urls, createdAt: Date.now() }));
     try {
-      const content = await this.cipher.encrypt(userRecord(text, opts, images));
-      await this.api.sendMessage(this.sessionId, content, localId);
+      await tracer.withSpan(
+        "chat.send",
+        { attributes: { "happy.component": "chat", "happy.session.id": this.sessionId, "happy.chat.images": images.length } },
+        async (span) => {
+          const content = await this.cipher.encrypt(userRecord(text, opts, images));
+          await this.api.sendMessage(this.sessionId, content, localId, span.context);
+        },
+      );
       this.texts.delete(localId);
       // The socket usually delivers the row; catch up in case it does not.
       setTimeout(() => void this.catchUp(), 1500);

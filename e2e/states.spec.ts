@@ -122,6 +122,72 @@ for (const vp of VIEWPORTS) {
   });
 }
 
+test("tracing injects traceparent, records spans, and exports OTLP without CSP violations", async ({ page }) => {
+  const violations = watchCsp(page);
+  const mock = createMock();
+  const traceparents: string[] = [];
+  const otlpBodies: unknown[] = [];
+  await page.addInitScript(() => {
+    localStorage.setItem("happy-web.otlpEndpoint", "https://otel.happy.test");
+  });
+  await page.route("https://otel.happy.test/v1/traces", async (route) => {
+    otlpBodies.push(route.request().postDataJSON());
+    await route.fulfill({ status: 200, contentType: "application/json", body: "{}" });
+  });
+  await mock.install(page);
+  page.on("request", (req) => {
+    if (req.url().startsWith(MOCK_SERVER)) {
+      const tp = req.headers()["traceparent"];
+      if (tp) traceparents.push(tp);
+    }
+  });
+  await linkAndOpen(page, mock);
+  await expect(page.getByText("Fix flaky login test").first()).toBeVisible();
+  expect(traceparents.length).toBeGreaterThan(0);
+  for (const tp of traceparents) expect(tp).toMatch(/^00-[0-9a-f]{32}-[0-9a-f]{16}-01$/);
+
+  const spanNames = await page.evaluate(async () => {
+    const t = (window as unknown as { __happyTrace: { spans(): { name: string }[]; flush(): Promise<void> } }).__happyTrace;
+    await t.flush();
+    return t.spans().map((s) => s.name);
+  });
+  expect(spanNames).toContain("websocket.dial");
+  expect(spanNames).toContain("sessions.sync");
+  expect(otlpBodies.length).toBeGreaterThan(0);
+  expect(violations).toEqual([]);
+});
+
+test("recovers from a hung Socket.IO namespace handshake without sticking in Reconnecting", async ({ page }) => {
+  const violations = watchCsp(page);
+  const mock = createMock();
+  await mock.install(page);
+  await linkAndOpen(page, mock);
+  await expect(page.getByText("Fix flaky login test").first()).toBeVisible();
+
+  // Intercept subsequent WebSocket attempts: keep Engine.IO open on the first
+  // attempt without ever acknowledging Socket.IO CONNECT (`40`); the client
+  // must time it out and reconnect on a fresh socket, which we then accept.
+  let attempts = 0;
+  await page.routeWebSocket(/\/v1\/updates\//, (ws) => {
+    const attempt = ++attempts;
+    ws.send(`0${JSON.stringify({ sid: `eio-${attempt}`, upgrades: [], pingInterval: 15000, pingTimeout: 45000, maxPayload: 1e6 })}`);
+    ws.onMessage((raw) => {
+      const msg = String(raw);
+      if (msg === "2") return ws.send("3");
+      if (attempt > 1 && msg.startsWith("40")) {
+        ws.send(`40${JSON.stringify({ sid: `sock-${attempt}` })}`);
+      }
+    });
+  });
+
+  await mock.setSocketUp(false);
+  await mock.setSocketUp(true);
+  await expect(page.getByText("Reconnecting…")).toBeVisible({ timeout: 3000 });
+  await expect(page.getByText("Back online")).toBeVisible({ timeout: 15_000 });
+  expect(attempts).toBeGreaterThanOrEqual(2);
+  expect(violations).toEqual([]);
+});
+
 test("a reload paints the cached list, then asks only for a lite delta and an id check", async ({ page }) => {
   const mock = createMock();
   await mock.install(page);

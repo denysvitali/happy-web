@@ -5,11 +5,19 @@ import "./app.css";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { App } from "./App";
-import { getServerUrl } from "./lib/config";
+import { getOtlpEndpoint, getServerUrl } from "./lib/config";
 import { narrowConnectSrc } from "./lib/csp";
+import { initTracing } from "./lib/trace/tracer";
 
 // Must run before any network access (module evaluation of App opens none).
-narrowConnectSrc(getServerUrl());
+const otlpEndpoint = getOtlpEndpoint();
+narrowConnectSrc(getServerUrl(), otlpEndpoint);
+initTracing({
+  endpoint: otlpEndpoint,
+  serviceName: "happy-web",
+  serviceVersion: __HAPPY_BUILD__,
+  environment: import.meta.env.MODE,
+});
 
 // `happy auth login --method web` opens <webapp>/terminal/connect#key=…, but
 // routes live in the hash: move it to #/terminal/connect?key=… (routes/connect.tsx).

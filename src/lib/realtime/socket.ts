@@ -3,6 +3,7 @@
 // catch-up from the last seen seq, done by the caller in onConnect.
 import { io, type Socket } from "socket.io-client";
 import { ephemeral, metadataAck, rpcAck, updateBody, updateEnvelope, type Ephemeral, type MetadataAck, type UpdateBody } from "../api/schemas";
+import { tracer, type Span } from "../trace/tracer";
 
 export interface RealtimeHandlers {
   onUpdate(body: UpdateBody): void;
@@ -15,17 +16,36 @@ export interface RealtimeHandlers {
  * offline is `navigator.onLine`'s call (see shell/connection.ts). */
 export type RealtimeStatus = "connecting" | "online";
 
-/** Backoff for the retries socket.io will not do itself (see `retry`). */
-const RETRY_MIN_MS = 1000;
-const RETRY_MAX_MS = 30_000;
+export interface NudgeOptions {
+  /** Diagnostic reason recorded in traces (e.g. "visible", "online", "focus"). */
+  reason?: string | undefined;
+  /** Abort even a just-started dial (e.g. browser just returned online after being offline). */
+  force?: boolean | undefined;
+}
+
+/** Backoff for fresh redials when socket.io gives up or a handshake stalls. */
+const RETRY_MIN_MS = 500;
+const RETRY_MAX_MS = 10_000;
 /** A socket that slept or changed networks still reads "connected" until the
  * engine's ping timeout (server: 15 s interval + 45 s grace = 60 s). Instead,
  * when nothing arrived for QUIET_MS (the server pings every 15 s) or the tab
- * wakes, an acked `ping` event (the daemon's liveness echo) must come back
- * within PROBE_MS, else the link is rebuilt at once. */
+ * wakes, an acked `ping` event must come back within PROBE_MS, else a fresh
+ * socket is dialed. If quiet >= STALE_MS, the server has already dropped it,
+ * so we skip the doomed probe and redial at once. */
 const QUIET_MS = 20_000;
-const PROBE_MS = 4000;
-const WATCHDOG_MS = 10_000;
+const STALE_MS = 55_000;
+const PROBE_MS = 2_500;
+const WATCHDOG_MS = 5_000;
+/** Bound a single dial/namespace handshake (catches both engine.io silent
+ * closes during "opening" and a dropped Socket.IO 40 CONNECT ack while
+ * engine.io keeps pinging). */
+const CONNECT_DEADLINE_MS = 7_000;
+/** If a disconnected socket hasn't dialed or progressed in this long while
+ * visible, tear it down and dial a fresh instance. */
+const CONNECT_STUCK_MS = 10_000;
+/** Coalesce burst wake events (visibilitychange + focus + pageshow) so a
+ * handshake that just started is not torn down mid-TLS/WS upgrade. */
+const DIAL_GRACE_MS = 2_500;
 
 export class RpcError extends Error {
   constructor(
@@ -37,15 +57,39 @@ export class RpcError extends Error {
   }
 }
 
+function bareRpcMethod(method: string): string {
+  const i = method.indexOf(":");
+  return i >= 0 ? method.slice(i + 1) : method;
+}
+
+function browserVisibility(): string {
+  return globalThis.document?.visibilityState ?? "unknown";
+}
+
+function browserOnline(): boolean {
+  return globalThis.navigator?.onLine ?? true;
+}
+
 export class Realtime {
   private socket: Socket | null = null;
+  private started = false;
   private connectedOnce = false;
+  /** Incremented on every new socket instance / stop; guards socket listeners. */
+  private socketGen = 0;
+  /** Incremented on every socket swap, disconnect, or stop; guards in-flight probes. */
+  private probeGen = 0;
   private retryTimer: ReturnType<typeof setTimeout> | undefined;
+  private connectDeadline: ReturnType<typeof setTimeout> | undefined;
   private retryMs = RETRY_MIN_MS;
   private watchdog: ReturnType<typeof setInterval> | undefined;
-  /** Last packet or engine ping from the server. */
+  /** Last packet or engine ping from the server while connected. */
   private heardAt = 0;
+  /** When the current connection/reconnect attempt started. */
+  private dialStartedAt = 0;
   private probing = false;
+  private dialSpan: Span | null = null;
+  private reconnectSpan: Span | null = null;
+  private reconnectAttempts = 0;
 
   constructor(
     private readonly serverUrl: string,
@@ -54,101 +98,351 @@ export class Realtime {
   ) {}
 
   start(): void {
-    if (this.socket) return;
+    if (this.started) return;
+    this.started = true;
+    this.openSocket("initial");
+    this.watchdog = setInterval(() => this.tickWatchdog(), WATCHDOG_MS);
+  }
+
+  /** Milliseconds since any server packet/ping arrived, or 0 if not yet connected. */
+  quietMs(): number {
+    return this.heardAt > 0 ? Math.max(0, Date.now() - this.heardAt) : 0;
+  }
+
+  /** The tab woke or the network changed: verify a "connected" socket is still
+   * alive (redialing immediately if already past the server's ping window), or
+   * expedite/rebuild a disconnected socket without aborting a just-started dial. */
+  nudge(opts: NudgeOptions = {}): void {
+    if (!this.started) return;
+    const reason = opts.reason ?? "nudge";
+    const socket = this.socket;
+    if (!socket) {
+      this.openSocket(reason);
+      return;
+    }
+    if (socket.connected) {
+      const quiet = this.quietMs();
+      if (quiet >= STALE_MS) {
+        this.redial(`${reason}_stale`);
+      } else {
+        void this.probe(reason);
+      }
+      return;
+    }
+    // Disconnected: reset manual backoff so recovery is immediate.
+    this.retryMs = RETRY_MIN_MS;
+    if (this.retryTimer !== undefined) {
+      this.redial(`${reason}_retry`);
+      return;
+    }
+    if (!opts.force && this.dialStartedAt > 0 && Date.now() - this.dialStartedAt < DIAL_GRACE_MS) {
+      this.reconnectSpan?.addEvent("nudge.coalesced", { "happy.ws.reason": reason });
+      return;
+    }
+    this.redial(`${reason}_down`);
+  }
+
+  private tickWatchdog(): void {
+    if (!this.started || globalThis.document?.visibilityState === "hidden") return;
+    const socket = this.socket;
+    if (!socket) {
+      this.openSocket("watchdog_missing");
+      return;
+    }
+    if (socket.connected) {
+      const quiet = this.quietMs();
+      if (quiet >= STALE_MS) {
+        this.redial("watchdog_stale");
+      } else if (quiet > QUIET_MS) {
+        void this.probe("watchdog");
+      }
+      return;
+    }
+    // Disconnected while visible: recover if no manual retry is armed and the
+    // socket has made no progress past CONNECT_STUCK_MS (e.g. timer frozen
+    // during sleep or a silent engine close).
+    if (this.retryTimer === undefined && Date.now() - this.dialStartedAt >= CONNECT_STUCK_MS) {
+      this.redial("watchdog_stuck");
+    }
+  }
+
+  private async probe(trigger: string): Promise<void> {
+    const socket = this.socket;
+    if (!socket?.connected || this.probing) return;
+    const pg = this.probeGen;
+    const sg = this.socketGen;
+    this.probing = true;
+    const span = tracer.startSpan("websocket.probe", {
+      kind: "client",
+      attributes: {
+        "happy.component": "realtime",
+        "happy.ws.trigger": trigger,
+        "happy.ws.quiet_ms": this.quietMs(),
+        "happy.ws.browser_online": browserOnline(),
+        "happy.ws.visibility": browserVisibility(),
+      },
+    });
+    try {
+      await socket.timeout(PROBE_MS).emitWithAck("ping");
+      if (this.socketGen === sg && this.probeGen === pg) {
+        this.heardAt = Date.now();
+        span.setOk();
+      } else {
+        span.setAttribute("happy.ws.stale_probe", true);
+        span.setOk();
+      }
+    } catch (err) {
+      // Only redial if this is still the exact same live connection generation.
+      // If engine.io already detected ping timeout and fired `disconnect`
+      // (advancing probeGen), let its reconnect proceed without killing it.
+      if (this.socketGen === sg && this.probeGen === pg && this.socket === socket) {
+        span.recordError(err, { "happy.ws.action": "redial" });
+        this.redial("probe_timeout");
+      } else {
+        span.setAttribute("happy.ws.stale_probe", true);
+        span.setAttribute("happy.outcome", "superseded");
+      }
+    } finally {
+      if (this.socketGen === sg && this.probeGen === pg) this.probing = false;
+      span.end();
+    }
+  }
+
+  /** Tears down the current socket (and any stale manager/engine/buffers) and
+   * opens a brand-new connection immediately. */
+  private redial(reason: string): void {
+    if (!this.started) return;
+    this.beginReconnectSpan(reason);
+    this.reconnectSpan?.addEvent("redial", { "happy.ws.reason": reason });
+    this.openSocket(reason);
+  }
+
+  private openSocket(reason: string): void {
+    this.teardownSocket("redial");
+    const sg = ++this.socketGen;
+    this.probeGen++;
+    this.probing = false;
+    this.dialStartedAt = Date.now();
+    this.handlers.onStatus("connecting");
+    this.startDialSpan(reason, sg);
+
     const u = new URL(this.serverUrl);
     const socket = io(u.origin, {
       path: `${u.pathname.replace(/\/+$/, "")}/v1/updates`,
       auth: { token: this.token, clientType: "user-scoped" },
       transports: ["websocket"],
+      forceNew: true,
       reconnection: true,
-      reconnectionDelay: 500,
-      reconnectionDelayMax: 5000,
+      reconnectionDelay: 300,
+      reconnectionDelayMax: 3_000,
       randomizationFactor: 0.5,
-      timeout: 10_000,
+      timeout: 6_000,
     });
-    const heard = () => (this.heardAt = Date.now());
-    socket.io.on("ping", heard);
-    socket.io.on("packet", heard);
-    this.watchdog = setInterval(() => {
-      if (globalThis.document?.visibilityState !== "hidden" && Date.now() - this.heardAt > QUIET_MS) void this.probe();
-    }, WATCHDOG_MS);
     this.socket = socket;
-    this.handlers.onStatus("connecting");
+
+    const heard = () => {
+      if (this.socketGen !== sg) return;
+      this.heardAt = Date.now();
+    };
+    socket.io?.on?.("ping", heard);
+    socket.io?.on?.("packet", heard);
+    socket.io?.on?.("open", () => {
+      if (this.socketGen !== sg) return;
+      this.dialSpan?.addEvent("engine.open");
+    });
+    socket.io?.on?.("reconnect_attempt", (attempt: unknown) => {
+      if (this.socketGen !== sg) return;
+      this.dialStartedAt = Date.now();
+      this.endDialSpanError("retry_superseded");
+      this.startDialSpan("reconnect_attempt", sg, typeof attempt === "number" ? attempt : undefined);
+      this.armConnectDeadline(sg);
+    });
+
     socket.on("connect", () => {
+      if (this.socketGen !== sg) return;
+      clearTimeout(this.connectDeadline);
+      this.connectDeadline = undefined;
+      clearTimeout(this.retryTimer);
+      this.retryTimer = undefined;
       heard();
       this.retryMs = RETRY_MIN_MS;
-      this.handlers.onStatus("online");
-      this.handlers.onConnect(this.connectedOnce);
+      this.probing = false;
+      this.endDialSpanOk();
+      this.endReconnectSpanOk();
+      const reconnect = this.connectedOnce;
       this.connectedOnce = true;
+      this.handlers.onStatus("online");
+      this.handlers.onConnect(reconnect);
     });
+
     // socket.io gives up for good after a server-side disconnect or a
     // middleware rejection (`socket.active` false), e.g. a server rollout;
     // left alone the tab stays disconnected while HTTP keeps working.
-    socket.on("disconnect", () => this.retry());
-    socket.on("connect_error", () => this.retry());
+    socket.on("disconnect", (disconnectReason?: unknown) => {
+      if (this.socketGen !== sg) return;
+      this.probeGen++;
+      this.probing = false;
+      const why = typeof disconnectReason === "string" && disconnectReason ? disconnectReason : "disconnect";
+      this.beginReconnectSpan(why);
+      this.reconnectSpan?.addEvent("socket.disconnect", { "happy.ws.disconnect_reason": why, "happy.ws.active": socket.active });
+      this.retry(sg, why);
+    });
+    socket.on("connect_error", (err?: unknown) => {
+      if (this.socketGen !== sg) return;
+      const msg = err instanceof Error ? err.message : typeof err === "string" ? err : "connect_error";
+      this.beginReconnectSpan("connect_error");
+      this.endDialSpanError(msg);
+      this.reconnectSpan?.addEvent("socket.connect_error", { "error.message": msg.slice(0, 120), "happy.ws.active": socket.active });
+      this.retry(sg, "connect_error");
+    });
     socket.on("update", (raw: unknown) => {
+      if (this.socketGen !== sg) return;
       const env = updateEnvelope.safeParse(raw);
       const parsed = updateBody.safeParse(env.success ? env.data.body : raw);
       if (parsed.success) this.handlers.onUpdate(parsed.data);
     });
     socket.on("ephemeral", (raw: unknown) => {
+      if (this.socketGen !== sg) return;
       const parsed = ephemeral.safeParse(raw);
       if (parsed.success) this.handlers.onEphemeral(parsed.data);
     });
+
+    this.armConnectDeadline(sg);
   }
 
-  /** The tab was shown or the network came back: check a "connected" socket
-   * is really alive, and redial a down one now rather than after its backoff
-   * or a connect attempt that hangs on the old network. */
-  nudge(): void {
+  private armConnectDeadline(sg: number): void {
+    clearTimeout(this.connectDeadline);
+    this.connectDeadline = setTimeout(() => {
+      this.connectDeadline = undefined;
+      if (!this.started || this.socketGen !== sg) return;
+      const socket = this.socket;
+      if (!socket || socket.connected) return;
+      this.beginReconnectSpan("connect_timeout");
+      this.endDialSpanError("connect deadline exceeded");
+      this.reconnectSpan?.addEvent("connect.deadline_exceeded", {
+        "happy.ws.browser_online": browserOnline(),
+        "happy.ws.visibility": browserVisibility(),
+      });
+      // Tear down the hung socket and schedule a fresh instance with bounded backoff.
+      this.teardownSocket("connect_timeout");
+      this.scheduleFreshRetry("connect_timeout");
+    }, CONNECT_DEADLINE_MS);
+  }
+
+  private retry(sg: number, reason: string): void {
+    if (this.socketGen !== sg) return;
+    clearTimeout(this.connectDeadline);
+    this.connectDeadline = undefined;
+    this.handlers.onStatus("connecting");
     const socket = this.socket;
     if (!socket) return;
-    if (socket.connected) void this.probe();
-    else this.redial();
-  }
-
-  private async probe(): Promise<void> {
-    const socket = this.socket;
-    if (!socket?.connected || this.probing) return;
-    this.probing = true;
-    try {
-      await socket.timeout(PROBE_MS).emitWithAck("ping");
-      this.heardAt = Date.now();
-    } catch {
-      if (this.socket === socket) this.redial();
-    } finally {
-      this.probing = false;
+    if (socket.active) {
+      // socket.io's own reconnection is running; keep dialStartedAt fresh so
+      // the watchdog only steps in if socket.io itself stalls.
+      this.dialStartedAt = Date.now();
+      return;
     }
+    this.scheduleFreshRetry(reason);
   }
 
-  /** Drops the current link (and any pending backoff or attempt) and dials now. */
-  private redial(): void {
-    const socket = this.socket;
-    if (!socket) return;
-    this.handlers.onStatus("connecting");
-    socket.disconnect();
-    clearTimeout(this.retryTimer); // set by the disconnect handler
-    socket.connect();
-  }
-
-  private retry(): void {
-    this.handlers.onStatus("connecting");
-    const socket = this.socket;
-    if (!socket || socket.active) return; // socket.io's own reconnection is on it
+  private scheduleFreshRetry(reason: string): void {
     clearTimeout(this.retryTimer);
-    const delay = this.retryMs * (0.5 + Math.random());
+    const delay = Math.round(this.retryMs * (0.5 + Math.random()));
     this.retryMs = Math.min(this.retryMs * 2, RETRY_MAX_MS);
+    this.reconnectSpan?.addEvent("retry.scheduled", { "happy.ws.delay_ms": delay, "happy.ws.reason": reason });
     this.retryTimer = setTimeout(() => {
-      if (this.socket === socket && !socket.connected) socket.connect();
+      this.retryTimer = undefined;
+      if (!this.started || this.socket?.connected) return;
+      this.openSocket(`retry_${reason}`);
     }, delay);
   }
 
-  stop(): void {
+  private teardownSocket(abortReason: string): void {
     clearTimeout(this.retryTimer);
-    clearInterval(this.watchdog);
-    this.socket?.removeAllListeners();
-    this.socket?.disconnect();
+    this.retryTimer = undefined;
+    clearTimeout(this.connectDeadline);
+    this.connectDeadline = undefined;
+    this.endDialSpanError(abortReason);
+    const prev = this.socket;
     this.socket = null;
+    if (prev) {
+      prev.removeAllListeners();
+      prev.io?.removeAllListeners?.();
+      prev.disconnect();
+    }
+  }
+
+  private beginReconnectSpan(reason: string): void {
+    if (this.reconnectSpan) return;
+    this.reconnectAttempts = 0;
+    this.reconnectSpan = tracer.startSpan("websocket.reconnect", {
+      kind: "internal",
+      attributes: {
+        "happy.component": "realtime",
+        "happy.ws.reason": reason,
+        "happy.ws.connected_once": this.connectedOnce,
+        "happy.ws.browser_online": browserOnline(),
+        "happy.ws.visibility": browserVisibility(),
+      },
+    });
+  }
+
+  private endReconnectSpanOk(): void {
+    if (!this.reconnectSpan) return;
+    this.reconnectSpan.setOk({
+      "happy.ws.attempts": this.reconnectAttempts,
+      "happy.ws.browser_online": browserOnline(),
+      "happy.ws.visibility": browserVisibility(),
+    });
+    this.reconnectSpan.end();
+    this.reconnectSpan = null;
+    this.reconnectAttempts = 0;
+  }
+
+  private startDialSpan(reason: string, sg: number, ioAttempt?: number): void {
+    this.reconnectAttempts++;
+    this.dialSpan = tracer.startSpan("websocket.dial", {
+      kind: "client",
+      parent: this.reconnectSpan?.context,
+      attributes: {
+        "happy.component": "realtime",
+        "happy.ws.reason": reason,
+        "happy.ws.generation": sg,
+        "happy.ws.attempt": ioAttempt ?? this.reconnectAttempts,
+        "happy.ws.connected_once": this.connectedOnce,
+        "happy.ws.browser_online": browserOnline(),
+        "happy.ws.visibility": browserVisibility(),
+      },
+    });
+  }
+
+  private endDialSpanOk(): void {
+    if (!this.dialSpan) return;
+    this.dialSpan.setOk();
+    this.dialSpan.end();
+    this.dialSpan = null;
+  }
+
+  private endDialSpanError(message: string): void {
+    if (!this.dialSpan) return;
+    this.dialSpan.recordError(new Error(message));
+    this.dialSpan.end();
+    this.dialSpan = null;
+  }
+
+  stop(): void {
+    this.started = false;
+    this.socketGen++;
+    this.probeGen++;
+    this.probing = false;
+    clearInterval(this.watchdog);
+    this.watchdog = undefined;
+    this.teardownSocket("stopped");
+    if (this.reconnectSpan) {
+      this.reconnectSpan.recordError(new Error("stopped"));
+      this.reconnectSpan.end();
+      this.reconnectSpan = null;
+    }
   }
 
   get connected(): boolean {
@@ -158,36 +452,65 @@ export class Realtime {
   /** machine-update-metadata: compare-and-swap on the machine's encrypted
    * metadata. A mismatch carries the current ciphertext and version. */
   async updateMachineMetadata(machineId: string, metadata: string, expectedVersion: number): Promise<MetadataAck> {
-    const socket = this.socket;
-    if (!socket?.connected) throw new RpcError("not connected", "offline");
-    let raw: unknown;
-    try {
-      raw = await socket.timeout(10_000).emitWithAck("machine-update-metadata", { machineId, metadata, expectedVersion });
-    } catch {
-      throw new RpcError("timed out", "timeout");
-    }
-    const ack = metadataAck.safeParse(raw);
-    if (!ack.success) throw new RpcError("malformed acknowledgment");
-    return ack.data;
+    return tracer.withSpan(
+      "websocket.machine_metadata",
+      {
+        kind: "client",
+        attributes: {
+          "happy.component": "realtime",
+          "happy.machine.id": machineId,
+          "happy.event": "machine-update-metadata",
+        },
+      },
+      async (span) => {
+        const socket = this.socket;
+        if (!socket?.connected) throw new RpcError("not connected", "offline");
+        let raw: unknown;
+        try {
+          raw = await socket.timeout(10_000).emitWithAck("machine-update-metadata", { machineId, metadata, expectedVersion });
+        } catch {
+          throw new RpcError("timed out", "timeout");
+        }
+        const ack = metadataAck.safeParse(raw);
+        if (!ack.success) throw new RpcError("malformed acknowledgment");
+        span.setAttribute("happy.rpc.result", ack.data.result);
+        return ack.data;
+      },
+    );
   }
 
   /** rpc-call: `method` is `<sessionId|machineId>:<name>`, params encrypted. */
   async rpc(method: string, encryptedParams: string, timeoutMs = 30_000): Promise<string> {
-    const socket = this.socket;
-    if (!socket?.connected) throw new RpcError("not connected", "offline");
+    const bare = bareRpcMethod(method);
     const requestId = `wrpc_${crypto.randomUUID().replace(/-/g, "").slice(0, 24)}`;
-    let raw: unknown;
-    try {
-      raw = await socket.timeout(timeoutMs).emitWithAck("rpc-call", { method, params: encryptedParams, requestId });
-    } catch {
-      throw new RpcError("RPC timed out", "timeout");
-    }
-    const ack = rpcAck.safeParse(raw);
-    if (!ack.success) throw new RpcError("malformed RPC acknowledgment");
-    if (ack.data.ok === false || ack.data.error) {
-      throw new RpcError(ack.data.error ?? "RPC failed", ack.data.code);
-    }
-    if (typeof ack.data.result !== "string" || !ack.data.result) throw new RpcError("empty RPC result");
-    return ack.data.result;
+    return tracer.withSpan(
+      `websocket.rpc ${bare}`,
+      {
+        kind: "client",
+        attributes: {
+          "happy.component": "realtime",
+          "happy.rpc.method": bare,
+          "happy.rpc.request_id": requestId,
+        },
+      },
+      async (span) => {
+        const socket = this.socket;
+        if (!socket?.connected) throw new RpcError("not connected", "offline");
+        let raw: unknown;
+        try {
+          raw = await socket.timeout(timeoutMs).emitWithAck("rpc-call", { method, params: encryptedParams, requestId });
+        } catch {
+          throw new RpcError("RPC timed out", "timeout");
+        }
+        const ack = rpcAck.safeParse(raw);
+        if (!ack.success) throw new RpcError("malformed RPC acknowledgment");
+        if (ack.data.ok === false || ack.data.error) {
+          if (ack.data.code) span.setAttribute("happy.rpc.code", ack.data.code);
+          throw new RpcError(ack.data.error ?? "RPC failed", ack.data.code);
+        }
+        if (typeof ack.data.result !== "string" || !ack.data.result) throw new RpcError("empty RPC result");
+        return ack.data.result;
+      },
+    );
   }
 }
