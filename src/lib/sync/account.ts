@@ -132,6 +132,10 @@ export class Account {
   private chats = new Map<string, { store: ChatStore; refs: number }>();
   /** Server rows behind the session list (see listCache.ts). */
   private list: ListState = emptyList();
+  /** Rows read one by one (a spawn's poll, a link to a session the list
+   * lacks) that no listing has returned yet. A listing that started before
+   * the row existed must not drop it again. */
+  private fresh = new Map<string, SessionRow>();
   private hydration: Promise<void> | undefined;
   private listRefresh: Promise<void> | undefined;
   /** The id check's last run (per page load) and whether the server has it. */
@@ -329,6 +333,13 @@ export class Account {
           for (const r of got) touched.add(r.id);
         }
       }
+      for (const [id, r] of this.fresh) {
+        if (touched.has(id)) this.fresh.delete(id);
+        else if (!rows.has(id)) {
+          rows.set(id, r);
+          touched.add(id);
+        }
+      }
       this.list = { rows, fullAt: full || ids ? startedAt : this.list.fullAt };
       if (full) for (const id of rows.keys()) touched.add(id);
       const current = new Map((this.qc.getQueryData<SessionItem[]>(sessionsKey) ?? []).map((s) => [s.id, s]));
@@ -387,8 +398,34 @@ export class Account {
 
   /** Drops a deleted session (deltas never report deletions). */
   private forgetRow(id: string): void {
+    this.fresh.delete(id);
     this.qc.setQueryData<SessionItem[]>(sessionsKey, (l) => l?.filter((s) => s.id !== id));
     if (this.list.rows.delete(id)) this.saveList();
+  }
+
+  /** Shows a row read on its own without waiting for the next listing (the
+   * list only refetches on socket events). Rows already listed stay as they
+   * are: the listing and the socket keep them current. */
+  private async showRow(r: SessionRow): Promise<void> {
+    if (!this.list.rows.has(r.id)) {
+      this.fresh.set(r.id, r);
+      this.list.rows.set(r.id, r);
+    }
+    if (this.qc.getQueryData<SessionItem[]>(sessionsKey)?.some((s) => s.id === r.id)) return;
+    const it = await this.decodeSession(this.list.rows.get(r.id) ?? r);
+    this.qc.setQueryData<SessionItem[]>(sessionsKey, (l) => (!l || l.some((s) => s.id === it.id) ? l : byActivity([...l, it])));
+  }
+
+  /** For a session the list lacks: reads its row and lists it. False only
+   * when the server says it does not exist (or is not this account's). */
+  async lookupSession(id: string): Promise<boolean> {
+    try {
+      await this.showRow(await this.api.getSession(id));
+      return true;
+    } catch (e) {
+      if (e instanceof HttpError && e.status === 404) return false;
+      throw e;
+    }
   }
 
   /** The chat needs a dead session's agentState, which the lite list omits.
@@ -1001,9 +1038,14 @@ export class Account {
       while (this.spawning.get().has(id)) {
         if (Date.now() - startedAt > SPAWN_WAIT_MS) return this.settleSpawns([id]);
         await new Promise((r) => setTimeout(r, 2000));
-        if (await this.api.getSession(id).then(() => true, () => false)) {
-          await this.refreshList(0);
-          return this.settleSpawns([id]);
+        const row = await this.api.getSession(id).catch(() => null);
+        if (row) {
+          // List the row we just read: a refresh can be coalesced into a
+          // listing that predates it, and settling before the list has the
+          // row made the chat read "Session not found".
+          await this.showRow(row).catch(() => undefined);
+          void this.refreshList(0);
+          if (this.qc.getQueryData<SessionItem[]>(sessionsKey)?.some((s) => s.id === id)) return this.settleSpawns([id]);
         }
       }
     };

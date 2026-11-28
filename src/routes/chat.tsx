@@ -441,6 +441,21 @@ export function ChatScreen() {
   const notice = useMemo(() => (session ? lifecycleNotice(session.meta) : null), [session]);
   const history = useMemo(() => (view ? sentHistory(view.blocks) : []), [view]);
   const starting = useStore(account.spawning).get(sessionId);
+  // The list is a cache that refreshes on socket events: ask the server
+  // before saying a session it lacks does not exist.
+  const [lookup, setLookup] = useState<{ id: string; missing: boolean } | null>(null);
+  const looking = !sessions.isPending && !session && !starting && lookup?.id !== sessionId;
+  useEffect(() => {
+    if (!looking) return;
+    let live = true;
+    account.lookupSession(sessionId).then(
+      (found) => live && setLookup({ id: sessionId, missing: !found }),
+      () => live && setLookup({ id: sessionId, missing: true }),
+    );
+    return () => {
+      live = false;
+    };
+  }, [account, looking, sessionId]);
   const sid = session?.id;
   const resend = useCallback((text: string) => sid && prefill(sid, text), [sid]);
   // Find stays with the session it was opened in.
@@ -483,7 +498,7 @@ export function ChatScreen() {
       <>
         <SessionHeaderEmpty />
         <div className={classes.empty}>
-          {sessions.isPending ? (
+          {sessions.isPending || looking ? (
             <LoaderCircle size={18} className={classes.spinner} aria-label="Loading" />
           ) : starting ? (
             <EmptyState
