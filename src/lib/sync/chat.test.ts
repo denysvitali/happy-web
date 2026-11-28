@@ -1,6 +1,9 @@
 import { describe, expect, it } from "vitest";
 import { agentEndedAt, agentInfo, agentStatus, toolState } from "@/components/chat/tools/format";
+import type { ApiClient } from "../api/client";
+import type { Cipher } from "../crypto/cipher";
 import { addMessages, addPending, addPreview, buildView as build, emptyChat, findTool, MAX_PREVIEWS, sameBlock, type Block, type ChatMessage, type ChatState, type ToolBlock } from "./chat";
+import { ChatStore } from "./chatStore";
 import type { AgentState } from "./decode";
 import { normalizeRecord } from "./normalize";
 
@@ -76,6 +79,35 @@ describe("stream previews", () => {
     const [anchor] = buildView(s, {}).blocks;
     expect(types(buildView(s, {}).blocks)).toEqual(["tool"]);
     expect(anchor).toMatchObject({ type: "tool", children: [{ type: "text", text: "child says", streaming: true }] });
+  });
+
+  it("streams ACP/OpenCode previews, resets on durable flush, and clears on turn-complete", async () => {
+    const cipher: Cipher = {
+      variant: "legacy",
+      encrypt: async (v) => JSON.stringify(v),
+      decrypt: async (s) => JSON.parse(s),
+    };
+    const store = new ChatStore("s1", {} as ApiClient, cipher);
+
+    await store.onStream(JSON.stringify({ role: "agent", content: { type: "acp", data: { type: "message", message: "Checking " } } }));
+    await store.onStream(JSON.stringify({ role: "agent", content: { type: "acp", data: { type: "message", message: "Checking files" } } }));
+    expect(buildView(store.state.get(), {}).blocks).toMatchObject([{ type: "text", text: "Checking files", streaming: true }]);
+
+    // Flushing a durable message + tool call clears the ACP preview so a shorter
+    // follow-up segment in the same turn streams cleanly without duplicating.
+    store.state.update((s) =>
+      addMessages(s, [
+        msg({ role: "agent", content: { type: "acp", data: { type: "message", message: "Checking files" } } }),
+        msg({ role: "agent", content: { type: "acp", data: { type: "tool-call", callId: "tc1", name: "read", input: {} } } }),
+      ]),
+    );
+    expect(store.state.get().previews.size).toBe(0);
+
+    await store.onStream(JSON.stringify({ role: "agent", content: { type: "opencode", data: { type: "message", message: "Done" } } }));
+    expect(buildView(store.state.get(), {}).blocks.at(-1)).toMatchObject({ type: "text", text: "Done", streaming: true });
+
+    await store.onStream(JSON.stringify({ role: "agent", content: { type: "opencode", data: { type: "turn-complete" } } }));
+    expect(store.state.get().previews.size).toBe(0);
   });
 });
 

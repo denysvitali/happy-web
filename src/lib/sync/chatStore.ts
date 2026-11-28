@@ -5,6 +5,7 @@ import type { ApiClient } from "../api/client";
 import type { MessageRow } from "../api/schemas";
 import type { Cipher } from "../crypto/cipher";
 import {
+  acpPreviewId,
   addMessages,
   addPending,
   addPreview,
@@ -180,7 +181,7 @@ export class ChatStore {
     if (gap) void this.catchUp();
   }
 
-  /** Ephemeral `message-stream`: only Codex `model-output` snapshots. */
+  /** Ephemeral `message-stream`: Codex `model-output` and ACP/OpenCode `message` snapshots. */
   async onStream(message: string): Promise<void> {
     let rec: unknown;
     try {
@@ -190,11 +191,25 @@ export class ChatStore {
     }
     const r = rec as { role?: unknown; content?: { type?: unknown; data?: Record<string, unknown> } };
     const d = r.content?.data;
-    if (r.role !== "agent" || r.content?.type !== "codex" || !d || d.type !== "model-output") return;
-    if (d.isStreaming !== true || typeof d.streamId !== "string" || typeof d.fullText !== "string") return;
-    if (d.streamId.length < 1 || d.streamId.length > 128) return;
-    const parent = typeof d.parentToolUseId === "string" ? d.parentToolUseId : undefined;
-    this.state.update((s) => addPreview(s, { streamId: d.streamId as string, text: d.fullText as string, parent, at: Date.now() }));
+    if (r.role !== "agent" || !d) return;
+    const ctype = r.content?.type;
+    if (ctype === "codex" && d.type === "model-output") {
+      if (d.isStreaming !== true || typeof d.streamId !== "string" || typeof d.fullText !== "string") return;
+      if (d.streamId.length < 1 || d.streamId.length > 128) return;
+      const parent = typeof d.parentToolUseId === "string" ? d.parentToolUseId : undefined;
+      this.state.update((s) => addPreview(s, { streamId: d.streamId as string, text: d.fullText as string, parent, at: Date.now() }));
+      return;
+    }
+    if (ctype === "acp" || ctype === "opencode") {
+      if (d.type === "turn-complete") {
+        this.state.update(clearPreviews);
+        return;
+      }
+      if (d.type === "message" && typeof d.message === "string") {
+        const parent = typeof d.parentToolUseId === "string" ? d.parentToolUseId : undefined;
+        this.state.update((s) => addPreview(s, { streamId: acpPreviewId(parent), text: d.message as string, parent, at: Date.now() }));
+      }
+    }
   }
 
   /** `opts` carries the model/permission switch on the message meta. */

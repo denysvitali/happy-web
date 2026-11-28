@@ -53,6 +53,8 @@ export const emptyChat: ChatState = {
   finalStreams: new Set(),
 };
 
+export const acpPreviewId = (parent?: string): string => (parent ? `acp:${parent}` : "acp");
+
 function streamIdsOf(m: ChatMessage): string[] {
   return m.norm.items.flatMap((i) => (i.kind === "text" && i.streamId ? [i.streamId] : []));
 }
@@ -74,6 +76,13 @@ export function addMessages(state: ChatState, incoming: ChatMessage[]): ChatStat
     for (const sid of streamIdsOf(m)) {
       finalStreams.add(sid);
       previews.delete(sid);
+    }
+    if (m.norm.role === "agent") {
+      for (const item of m.norm.items) {
+        if (item.kind === "text" || item.kind === "tool-call") {
+          previews.delete(acpPreviewId(item.parent));
+        }
+      }
     }
   }
   const messages = [...state.messages, ...fresh].sort((a, b) => a.seq - b.seq);
