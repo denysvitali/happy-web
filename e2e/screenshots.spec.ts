@@ -481,11 +481,17 @@ for (const vp of VIEWPORTS) {
       await expect(page.getByText("v2.1.3 · 2.1.7 available")).toBeVisible();
       await page.waitForTimeout(300);
       await shot(page, "p7-machine");
-      await page.getByRole("dialog", { name: "denys@laptop" }).getByRole("button", { name: "Sign in", exact: true }).click();
+      await page.getByRole("dialog", { name: "denys@laptop" }).getByRole("button", { name: "Sign in to Antigravity" }).click();
       await expect(page.getByRole("dialog", { name: "Sign in to Antigravity" }).getByRole("link", { name: "Open Google sign-in" })).toBeVisible();
       await page.waitForTimeout(300);
       await shot(page, "p7c-machine-agy-sign-in");
       await page.getByRole("dialog", { name: "Sign in to Antigravity" }).getByRole("button", { name: "Cancel" }).click();
+      // Codex: a device code to type on OpenAI's page (the mock finishes on its second poll).
+      await page.getByRole("dialog", { name: "denys@laptop" }).getByRole("button", { name: "Sign in to Codex" }).click();
+      await expect(page.getByRole("dialog", { name: "Sign in to Codex" }).getByText("ABCD-1234")).toBeVisible();
+      await page.waitForTimeout(300);
+      await shot(page, "p7d-machine-codex-sign-in");
+      await expect(page.getByRole("dialog", { name: "Sign in to Codex" })).toBeHidden();
       await page.getByRole("button", { name: "Update Claude Code" }).click();
       const confirm = page.getByRole("dialog", { name: "Update Claude Code on denys@laptop?" });
       await expect(confirm).toBeVisible();

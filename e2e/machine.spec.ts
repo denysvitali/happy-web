@@ -38,9 +38,9 @@ test("machine: sign in to Antigravity by pasting Google's code", async ({ page }
   await page.getByRole("button", { name: "Account and settings" }).click();
   await page.getByRole("button", { name: /^denys@laptop/ }).click();
   const sheet = page.getByRole("dialog", { name: "denys@laptop" });
-  await expect(sheet.getByText("Not signed in")).toBeVisible();
+  await expect(sheet.getByText("Not signed in")).toHaveCount(3);
 
-  await sheet.getByRole("button", { name: "Sign in", exact: true }).click();
+  await sheet.getByRole("button", { name: "Sign in to Antigravity" }).click();
   const dialog = page.getByRole("dialog", { name: "Sign in to Antigravity" });
   await expect(dialog.getByRole("link", { name: "Open Google sign-in" })).toHaveAttribute("href", /^https:\/\/accounts\.google\.com\//);
   await dialog.getByLabel("2. Paste the code Google shows").fill("4/0Abad");
@@ -56,15 +56,48 @@ test("machine: sign in to Antigravity by pasting Google's code", async ({ page }
   expect(violations).toEqual([]);
 });
 
-test("machine: no Antigravity sign-in where the daemon has none", async ({ page }) => {
+test("machine: sign in to Claude by pasting its code", async ({ page }) => {
   const mock = createMock();
-  await mock.install(page, { unregistered: ["agy-auth-status"] });
+  await mock.install(page);
+  await linkAndOpen(page, mock);
+  await page.getByRole("button", { name: "Account and settings" }).click();
+  await page.getByRole("button", { name: /^denys@laptop/ }).click();
+  const sheet = page.getByRole("dialog", { name: "denys@laptop" });
+  await sheet.getByRole("button", { name: "Sign in to Claude" }).click();
+  const dialog = page.getByRole("dialog", { name: "Sign in to Claude" });
+  await expect(dialog.getByRole("link", { name: "Open Claude sign-in" })).toHaveAttribute("href", /^https:\/\/claude\.com\//);
+  await dialog.getByLabel("2. Paste the code Claude shows").fill("good#state");
+  await dialog.getByRole("button", { name: "Sign in" }).click();
+  await expect(dialog).toBeHidden();
+  await expect(sheet.getByText("Signed in · shared by every Claude session")).toBeVisible();
+});
+
+test("machine: sign in to Codex with a device code", async ({ page }) => {
+  const violations = watchCsp(page);
+  const mock = createMock();
+  await mock.install(page);
+  await linkAndOpen(page, mock);
+  await page.getByRole("button", { name: "Account and settings" }).click();
+  await page.getByRole("button", { name: /^denys@laptop/ }).click();
+  const sheet = page.getByRole("dialog", { name: "denys@laptop" });
+  await sheet.getByRole("button", { name: "Sign in to Codex" }).click();
+  const dialog = page.getByRole("dialog", { name: "Sign in to Codex" });
+  await expect(dialog.getByRole("link", { name: "Open OpenAI sign-in" })).toHaveAttribute("href", "https://auth.openai.com/codex/device");
+  await expect(dialog.getByText("ABCD-1234")).toBeVisible();
+  await expect(dialog).toBeHidden();
+  await expect(sheet.getByText("Signed in · dev@example.com · pro")).toBeVisible();
+  expect(violations).toEqual([]);
+});
+
+test("machine: no sign-ins where the daemon has none", async ({ page }) => {
+  const mock = createMock();
+  await mock.install(page, { unregistered: ["agy-auth-status", "claude-auth-status", "codex-auth-status"] });
   await linkAndOpen(page, mock);
   await page.getByRole("button", { name: "Account and settings" }).click();
   await page.getByRole("button", { name: /^denys@laptop/ }).click();
   const sheet = page.getByRole("dialog", { name: "denys@laptop" });
   await expect(sheet.getByText("v2.1.3 · 2.1.7 available")).toBeVisible();
-  await expect(sheet.getByText("Antigravity")).toHaveCount(0);
+  await expect(sheet.getByText("Sign-ins")).toHaveCount(0);
 });
 
 test("machine: a session's menu opens its machine", async ({ page }) => {

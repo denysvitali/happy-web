@@ -318,6 +318,9 @@ export function createMock() {
   ];
   // Antigravity sign-in on a Kubernetes daemon: the code "4/0Agood" works.
   let agySignedIn = false;
+  let claudeSignedIn = false;
+  let codexSignedIn = false;
+  let codexPolls = 0;
   const agyStatus = (status: string, error = "") => ({ flowId: "", status, success: !error, authenticated: status === "authenticated", error });
   const defaultRpc: Record<string, RpcHandler> = {
     "agy-auth-status": () => agyStatus(agySignedIn ? "authenticated" : "signed_out"),
@@ -328,6 +331,28 @@ export function createMock() {
       return agyStatus("authenticated");
     },
     "agy-auth-cancel": () => agyStatus("cancelled"),
+    // Claude: same paste-code flow; the code "good#state" works.
+    "claude-auth-status": () => agyStatus(claudeSignedIn ? "authenticated" : "signed_out"),
+    "claude-auth-begin": () => ({ flowId: "claude-flow", authorizationUrl: "https://claude.com/cai/oauth/authorize?code=true&state=s", expiresAt: "0", status: "waiting_for_response" }),
+    "claude-auth-complete": (p) => {
+      if ((p as { authResponse?: string }).authResponse !== "good#state") return agyStatus("failed", "Claude rejected the code; start the sign-in again");
+      claudeSignedIn = true;
+      return agyStatus("authenticated");
+    },
+    "claude-auth-cancel": () => agyStatus("cancelled"),
+    // Codex: device code; the flow completes on its second status poll.
+    "codex-auth-status": (p) => {
+      if (!(p as { flowId?: string }).flowId) return codexSignedIn ? { status: "authenticated", authenticated: true, email: "dev@example.com", planType: "pro" } : { status: "signed_out" };
+      codexPolls++;
+      if (codexPolls < 2) return { flowId: "codex-flow", status: "waiting_for_user" };
+      codexSignedIn = true;
+      return { flowId: "codex-flow", status: "authenticated", authenticated: true, email: "dev@example.com", planType: "pro" };
+    },
+    "codex-auth-begin": () => {
+      codexPolls = 0;
+      return { flowId: "codex-flow", status: "waiting_for_user", verificationUrl: "https://auth.openai.com/codex/device", userCode: "ABCD-1234", expiresAt: 0 };
+    },
+    "codex-auth-cancel": () => ({ flowId: "codex-flow", status: "cancelled" }),
     "get-daemon-version": () => ({ success: true, daemon }),
     "update-daemon": () => ({ success: true, daemon: Object.assign(daemon, { updateStatus: "running" }) }),
     "get-provider-versions": () => ({ success: true, providers }),

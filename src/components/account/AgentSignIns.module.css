@@ -1,0 +1,11 @@
+/* The device code the user types on the provider's page: large, spaced, selectable. */
+.code {
+  font-family: var(--happy-font-mono);
+  font-size: var(--happy-text-title2);
+  font-weight: 600;
+  letter-spacing: 0.12em;
+  padding: 6px 14px;
+  border-radius: var(--happy-radius-md);
+  background: var(--happy-fill);
+  user-select: all;
+}

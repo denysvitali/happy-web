@@ -12,7 +12,7 @@ import { renameMachineMeta } from "./machineRename";
 import { createCipher, type Cipher } from "../crypto/cipher";
 import type { AccountKeys } from "../crypto/keys";
 import { Realtime, RpcError, type RealtimeStatus } from "../realtime/socket";
-import { parseAgyBegin, parseAgyStatus } from "./agyAuth";
+import { parseAuthBegin, parseAuthStatus, type AuthAgent } from "./agentAuth";
 import { ChatStore, userRecord } from "./chatStore";
 import {
   agentState as agentStateSchema,
@@ -885,23 +885,23 @@ export class Account {
     return parseDaemon(await this.rpcJson(machineId, "update-daemon", {}, 20_000));
   }
 
-  // Antigravity sign-in (agyAuth.ts): the daemon runs agy's Google login.
-  async agyAuthStatus(machineId: string, flowId = "") {
-    return parseAgyStatus(await this.rpcJson(machineId, "agy-auth-status", { flowId }, 15_000));
+  // Agent sign-ins run by the daemon (agentAuth.ts).
+  async agentAuthStatus(agent: AuthAgent, machineId: string, flowId = "") {
+    return parseAuthStatus(await this.rpcJson(machineId, `${agent}-auth-status`, { flowId }, 15_000));
   }
 
-  async agyAuthBegin(machineId: string) {
-    return parseAgyBegin(await this.rpcJson(machineId, "agy-auth-begin", { force: true }, 30_000));
+  async agentAuthBegin(agent: AuthAgent, machineId: string) {
+    return parseAuthBegin(agent, await this.rpcJson(machineId, `${agent}-auth-begin`, { force: true }, 30_000));
   }
 
-  /** Waits up to ~20 s for the exchange; a slower one reports "completing"
-   * and is polled through agyAuthStatus. */
-  async agyAuthComplete(machineId: string, flowId: string, code: string) {
-    return parseAgyStatus(await this.rpcJson(machineId, "agy-auth-complete", { flowId, authResponse: code }, 30_000));
+  /** Pasted-code flows only. Waits up to ~20 s for the exchange; a slower one
+   * reports "completing" and is polled through agentAuthStatus. */
+  async agentAuthComplete(agent: AuthAgent, machineId: string, flowId: string, code: string) {
+    return parseAuthStatus(await this.rpcJson(machineId, `${agent}-auth-complete`, { flowId, authResponse: code }, 30_000));
   }
 
-  async agyAuthCancel(machineId: string, flowId: string) {
-    return parseAgyStatus(await this.rpcJson(machineId, "agy-auth-cancel", { flowId }, 15_000));
+  async agentAuthCancel(agent: AuthAgent, machineId: string, flowId: string) {
+    return parseAuthStatus(await this.rpcJson(machineId, `${agent}-auth-cancel`, { flowId }, 15_000));
   }
 
   /** Hands the code from an in-chat sign-in card (signIn.ts) to the session's
