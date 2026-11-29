@@ -38,14 +38,56 @@ export interface RequestOptions {
   signal?: AbortSignal | undefined;
   timeoutMs?: number | undefined;
   traceParent?: SpanContext | undefined;
+  /** Extra attempts after a timeout, network error or 502/503/504. Default: 1 for
+   * GET (idempotent), 0 otherwise. */
+  retries?: number | undefined;
+}
+
+/** Answers a gateway sends while a backend is restarting or gone. */
+const RETRY_STATUSES = new Set([502, 503, 504]);
+
+/** Worth one more try: during a server rollout the proxy can route a request
+ * to a pod that is already shutting down, where it hangs or 502s; a fresh
+ * request lands on a live one. */
+function isTransient(err: unknown): boolean {
+  if (err instanceof TimeoutError) return true;
+  if (err instanceof HttpError) return RETRY_STATUSES.has(err.status);
+  return err instanceof TypeError; // fetch's network failure
+}
+
+function backoff(ms: number, signal: AbortSignal | undefined): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const onAbort = () => {
+      clearTimeout(t);
+      reject(signal?.reason);
+    };
+    const t = setTimeout(() => {
+      signal?.removeEventListener("abort", onAbort);
+      resolve();
+    }, ms);
+    signal?.addEventListener("abort", onAbort, { once: true });
+  });
 }
 
 export async function requestJson(baseUrl: string, path: string, opts: RequestOptions = {}): Promise<unknown> {
+  const method = opts.method ?? (opts.body === undefined ? "GET" : "POST");
+  let left = opts.retries ?? (method === "GET" ? 1 : 0);
+  for (;;) {
+    try {
+      return await attempt(baseUrl, path, method, opts);
+    } catch (err) {
+      if (left <= 0 || opts.signal?.aborted || !isTransient(err)) throw err;
+      left--;
+      await backoff(250 + Math.random() * 500, opts.signal);
+    }
+  }
+}
+
+async function attempt(baseUrl: string, path: string, method: string, opts: RequestOptions): Promise<unknown> {
   const url = new URL(path, baseUrl);
   for (const [k, v] of Object.entries(opts.query ?? {})) {
     if (v !== undefined) url.searchParams.set(k, String(v));
   }
-  const method = opts.method ?? (opts.body === undefined ? "GET" : "POST");
   const normalizedPath = normalizeApiPath(url.pathname);
   const timeoutMs = opts.timeoutMs ?? DEFAULT_HTTP_TIMEOUT_MS;
   const span = tracer.startSpan(`${method} ${normalizedPath}`, {
