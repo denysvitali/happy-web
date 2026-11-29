@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { absPath, CHUNK_BYTES, chunkCommand, childPath, DOWNLOAD_LIMIT, fetchFile, formatSize, makeDir, parentPath, removePath, UPLOAD_CHUNK, uploadFile, validName, type FileRpc } from "./files";
+import { absPath, CHUNK_BYTES, chunkCommand, childPath, DOWNLOAD_LIMIT, fetchFile, formatSize, imageType, makeDir, parentPath, removePath, UPLOAD_CHUNK, uploadFile, validName, type FileRpc } from "./files";
 
 const b64 = (bytes: Uint8Array) => btoa(String.fromCharCode(...bytes));
 
@@ -184,5 +184,18 @@ describe("makeDir / removePath", () => {
   it("never deletes / or relative paths", async () => {
     await expect(removePath(shell().rpc, "/")).rejects.toThrow(/refusing/);
     await expect(removePath(shell().rpc, "r/x")).rejects.toThrow(/refusing/);
+  });
+});
+
+describe("imageType", () => {
+  it("types images by extension, case-insensitively", () => {
+    expect(imageType("shot.PNG")).toBe("image/png");
+    expect(imageType("a.b.jpeg")).toBe("image/jpeg");
+    expect(imageType("logo.svg")).toBe("image/svg+xml");
+  });
+  it("leaves everything else alone", () => {
+    expect(imageType("png")).toBeUndefined();
+    expect(imageType(".png/x")).toBeUndefined();
+    expect(imageType("notes.txt")).toBeUndefined();
   });
 });

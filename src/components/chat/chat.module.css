@@ -1260,6 +1260,8 @@
 }
 .lbCount { min-width: 44px; text-align: center; font-size: var(--happy-text-footnote); font-variant-numeric: tabular-nums; color: var(--happy-label-2); }
 .lightboxImage { display: block; padding: 0; border: 0; background: none; cursor: zoom-out; }
+.lbLoading { display: block; margin: 96px; color: var(--happy-label-2); }
+.lbName { max-width: 92vw; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--happy-text-footnote); color: var(--happy-label-2); }
 .lightboxImage img { display: block; max-width: 92vw; max-height: 78dvh; border-radius: var(--happy-radius-md); }
 
 /* ---- pinned plan: the agent's todo list, above the composer toolbar ------------------- */

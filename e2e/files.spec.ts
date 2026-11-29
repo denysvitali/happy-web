@@ -20,6 +20,17 @@ test("files: browse from the session menu, download, oversize", async ({ page })
   expect(file.suggestedFilename()).toBe("index.html");
   expect(mock.rpcCalls.find((c) => c.method === "s1:readFile")?.params).toEqual({ path: "/home/denys/src/app/dist/index.html" });
 
+  // Images open in the viewer instead of downloading, and still download from it.
+  await page.getByRole("button", { name: /^screenshot\.png/ }).click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog.locator('img[alt="screenshot.png"]')).toBeVisible();
+  expect(await dialog.locator("img").evaluate((i: HTMLImageElement) => i.naturalWidth)).toBeGreaterThan(0);
+  const saved = page.waitForEvent("download");
+  await dialog.getByRole("button", { name: "Download image" }).click();
+  expect((await saved).suggestedFilename()).toBe("screenshot.png");
+  await dialog.getByRole("button", { name: "Close", exact: true }).click();
+  await expect(dialog).toBeHidden();
+
   // Over the limit: a toast, no RPC.
   await page.getByRole("button", { name: /^trace\.zip/ }).click();
   await expect(page.getByText(/can't be downloaded/)).toBeVisible();

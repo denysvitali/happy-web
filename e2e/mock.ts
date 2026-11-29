@@ -3,7 +3,7 @@
 // a per-test account secret (legacy secretbox) like a real server would hold.
 import { expect, type Locator, type Page } from "@playwright/test";
 import nacl from "tweetnacl";
-import { demoAgentState, demoRecords, opsAgentState, opsRecords, opsTodos } from "../src/components/chat/fixtures";
+import { DEMO_IMAGE, demoAgentState, demoRecords, opsAgentState, opsRecords, opsTodos } from "../src/components/chat/fixtures";
 import { decodeBase64, encodeBase64 } from "../src/lib/crypto/base64";
 import { decryptLegacyJson, encryptDataKeyJson, encryptForPublicKey, encryptLegacyJson, importAesKey } from "../src/lib/crypto/primitives";
 import type { FolderDoc } from "../src/lib/sync/folders";
@@ -404,13 +404,14 @@ export function createMock() {
           { name: "app-release.apk", type: "file", size: 48_211_604, modified: now - 4 * min },
           { name: "coverage.html", type: "file", size: 2_400_000, modified: now - 5 * min },
           { name: "index.html", type: "file", size: 912, modified: now - 4 * min },
+          { name: "screenshot.png", type: "file", size: Math.floor((DEMO_IMAGE.length * 3) / 4), modified: now - 4 * min },
           { name: "trace.zip", type: "file", size: 812_000_000, modified: now - 6 * min },
         ],
       };
       const entries = tree[path];
       return entries ? { success: true, entries } : { success: false, error: `open ${path}: no such file or directory` };
     },
-    readFile: () => ({ success: true, content: btoa("<!doctype html><title>app</title>") }),
+    readFile: (p) => ({ success: true, content: (p as { path: string }).path.endsWith(".png") ? DEMO_IMAGE : btoa("<!doctype html><title>app</title>") }),
     writeFile: () => ({ success: true, hash: "0".repeat(64) }),
     bash: () => ({ success: true, stdout: "", stderr: "", exitCode: 0 }),
     "get-claude-usage-limits": () => ({

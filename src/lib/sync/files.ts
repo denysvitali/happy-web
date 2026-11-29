@@ -40,6 +40,27 @@ export const UPLOAD_CHUNK = 3 * 1024 * 1024;
 export const UPLOAD_LIMIT = 512 * 1024 * 1024;
 const UPLOAD_PARALLEL = 3;
 
+/** Images bigger than this download instead of opening in the viewer. */
+export const PREVIEW_LIMIT = 64 * 1024 * 1024;
+const IMAGE_TYPES: Record<string, string> = {
+  png: "image/png",
+  jpg: "image/jpeg",
+  jpeg: "image/jpeg",
+  gif: "image/gif",
+  webp: "image/webp",
+  avif: "image/avif",
+  bmp: "image/bmp",
+  ico: "image/x-icon",
+  svg: "image/svg+xml",
+};
+
+/** MIME type of a file the browser can show as an image, by extension.
+ * The Blob needs it: SVG only renders with its type. */
+export function imageType(name: string): string | undefined {
+  const ext = /\.([^./]+)$/.exec(name)?.[1]?.toLowerCase();
+  return ext ? IMAGE_TYPES[ext] : undefined;
+}
+
 /** The file RPCs live in the session process, so it must be running. */
 export function canBrowseFiles(s: SessionItem): boolean {
   return !s.archived && s.active && !!s.meta.path;

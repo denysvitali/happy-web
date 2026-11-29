@@ -369,6 +369,12 @@ for (const vp of VIEWPORTS) {
       await page.waitForTimeout(200);
       await shot(page, "19c-files-dist-dark");
       await page.emulateMedia({ colorScheme: "light" });
+      await page.getByRole("button", { name: /^screenshot\.png/ }).click();
+      await expect(page.locator('img[alt="screenshot.png"]')).toBeVisible();
+      await page.waitForTimeout(300);
+      await shot(page, "19g-files-image");
+      await page.keyboard.press("Escape");
+      await expect(page.getByRole("dialog")).toBeHidden();
       await page.locator('input[type="file"]').setInputFiles([{ name: "index.html", mimeType: "text/html", buffer: Buffer.from("<p>") }]);
       await expect(page.getByRole("dialog", { name: "Replace index.html?" })).toBeVisible();
       await page.waitForTimeout(300);

@@ -1,6 +1,7 @@
 // A session's working directory, browsed over the session's own file RPCs
 // (src/lib/sync/files.ts). Directories navigate (`?path=` relative to the
-// session root); files download, large ones in chunks with progress. Files
+// session root); images open in a viewer, other files download, large ones
+// in chunks with progress. Files
 // picked with the upload button or dropped on the page go to the open folder.
 // The header makes folders; each row's menu deletes.
 import { Link, useNavigate, useParams, useSearch } from "@tanstack/react-router";
@@ -8,14 +9,15 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Menu, Text } from "@mantine/core";
 import { modals } from "@mantine/modals";
 import { notifications } from "@mantine/notifications";
-import { ChevronLeft, CornerLeftUp, Download, Ellipsis, File, Folder, FolderPlus, FolderX, LoaderCircle, Trash2, Upload, X } from "lucide-react";
-import { useEffect, useMemo, useRef, useState, type DragEvent } from "react";
+import { ChevronLeft, CornerLeftUp, Download, Ellipsis, File, FileImage, Folder, FolderPlus, FolderX, LoaderCircle, Trash2, Upload, X } from "lucide-react";
+import { lazy, Suspense, useEffect, useMemo, useRef, useState, type DragEvent } from "react";
 import { useAccount } from "@/app/auth";
 import { useNow, useSessions } from "@/app/hooks";
 import chat from "@/components/chat/chat.module.css";
 import { RenameForm } from "@/components/sessions/RenameForm";
 import { sessionTitle } from "@/lib/sync/decode";
-import { absPath, canBrowseFiles, childPath, DOWNLOAD_LIMIT, fetchFile, formatSize, makeDir, parentPath, removePath, saveBlob, splitRel, UPLOAD_LIMIT, uploadFile, validName, type FileEntry, type FileRpc } from "@/lib/sync/files";
+import type { ViewerImage } from "@/components/files/ImageViewer";
+import { absPath, canBrowseFiles, childPath, DOWNLOAD_LIMIT, fetchFile, formatSize, imageType, makeDir, parentPath, PREVIEW_LIMIT, removePath, saveBlob, splitRel, UPLOAD_LIMIT, uploadFile, validName, type FileEntry, type FileRpc } from "@/lib/sync/files";
 import { formatAgo } from "@/lib/sync/sessionList";
 import { CopyButton } from "@/ui/CopyButton";
 import { EmptyState } from "@/ui/EmptyState";
@@ -38,8 +40,12 @@ interface Upload extends Transfer {
   size: number;
 }
 
+const ImageViewer = lazy(() => import("@/components/files/ImageViewer"));
+
 const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
+
+const viewable = (e: FileEntry) => e.type === "file" && e.size <= PREVIEW_LIMIT && !!imageType(e.name);
 
 /** Dropped folders show up as files that cannot be read. */
 function droppedFiles(e: DragEvent): { files: File[]; folders: number } {
@@ -68,6 +74,7 @@ export function FilesScreen() {
   const [transfers, setTransfers] = useState<ReadonlyMap<string, Transfer>>(new Map());
   const [uploads, setUploads] = useState<readonly Upload[]>([]);
   const [dragging, setDragging] = useState(false);
+  const [viewer, setViewer] = useState<{ images: ViewerImage[]; start: number } | null>(null);
   const picker = useRef<HTMLInputElement>(null);
   const qc = useQueryClient();
   // Leaving the page cancels running transfers.
@@ -122,6 +129,12 @@ export function FilesScreen() {
       aborts.current.delete(abort);
       setTransfer(path, undefined);
     }
+  };
+
+  /** Opens the viewer on `e`, paging through the folder's (filtered) images. */
+  const view = (e: FileEntry) => {
+    const images = entries.filter(viewable).map((i) => ({ name: i.name, path: absPath(root, childPath(rel, i.name)), size: i.size }));
+    setViewer({ images, start: Math.max(0, images.findIndex((i) => i.name === e.name)) });
   };
 
   const patchUpload = (id: string, patch: Partial<Upload> | null) =>
@@ -242,6 +255,11 @@ export function FilesScreen() {
         <IconButton size="sm" label={`Actions for ${e.name}`} icon={<Ellipsis size={16} />} />
       </Menu.Target>
       <Menu.Dropdown>
+        {viewable(e) && (
+          <Menu.Item leftSection={<Download size={14} />} onClick={() => void download(e)}>
+            Download
+          </Menu.Item>
+        )}
         <Menu.Item color="red" leftSection={<Trash2 size={14} />} onClick={() => remove(e)}>
           Delete…
         </Menu.Item>
@@ -364,12 +382,13 @@ export function FilesScreen() {
                 if (e.type !== "file") return <ListRow key={e.name} title={e.name} subtitle="Not a regular file" leading={<File size={18} className={classes.icon} />} accessory={rowMenu(e)} dimmed />;
                 const size = e.size;
                 const pct = t && size ? Math.floor((t.done / size) * 100) : 0;
+                const image = viewable(e);
                 return (
                   <ListRow
                     key={e.name}
                     title={e.name}
                     subtitle={[formatSize(size), when].filter(Boolean).join(" · ")}
-                    leading={<File size={18} className={classes.icon} />}
+                    leading={image ? <FileImage size={18} className={classes.icon} /> : <File size={18} className={classes.icon} />}
                     dimmed={size > DOWNLOAD_LIMIT}
                     accessory={rowMenu(e)}
                     trailing={
@@ -378,11 +397,11 @@ export function FilesScreen() {
                           {pct}%
                           <X size={14} />
                         </span>
-                      ) : size > DOWNLOAD_LIMIT ? undefined : (
+                      ) : image || size > DOWNLOAD_LIMIT ? undefined : (
                         <Download size={16} className={classes.icon} aria-label="Download" />
                       )
                     }
-                    onClick={() => void download(e)}
+                    onClick={() => (image && !t ? view(e) : void download(e))}
                   />
                 );
               })}
@@ -391,6 +410,11 @@ export function FilesScreen() {
           )}
         </div>
       </div>
+      {viewer && (
+        <Suspense fallback={null}>
+          <ImageViewer rpc={rpc} images={viewer.images} start={viewer.start} onClosed={() => setViewer(null)} />
+        </Suspense>
+      )}
     </>
   );
 }
