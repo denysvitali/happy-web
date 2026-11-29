@@ -11,6 +11,7 @@ import { Clip, CopyIcon, KeyValues, ResultView, Section, useClip } from "../prim
 import {
   asText,
   commandOf,
+  remoteShellInput,
   editDiffs,
   editRows,
   field,
@@ -74,11 +75,12 @@ export function BashBody({ b }: ToolViewProps) {
 /** MCP shells (ssh_execute, run_command, …): a remote terminal with a
  * `user@host:cwd$` prompt; other arguments (timeouts, ids) sit under it. */
 export function RemoteShellBody({ b }: ToolViewProps) {
-  const t = shellTarget(b.input);
+  const input = remoteShellInput(b.input);
+  const t = shellTarget(input);
   const where = t.host ? `${t.user ? `${t.user}@` : ""}${t.host}` : t.user;
   const prompt = where ? `${where}${t.cwd ? `:${t.cwd}` : ""}$` : "$";
   const meta = Object.entries(t.rest).map(([k, v]) => `${k} ${inlineValue(v, 60)}`);
-  return <Terminal b={b} prompt={prompt} cwd={where ? undefined : t.cwd} meta={meta} />;
+  return <Terminal b={{ ...b, input }} prompt={prompt} cwd={where ? undefined : t.cwd} meta={meta} />;
 }
 
 function Terminal({ b, prompt, cwd, meta = [] }: ToolViewProps & { prompt: string; cwd?: string | undefined; meta?: string[] }) {

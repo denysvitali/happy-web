@@ -23,6 +23,7 @@ import type { ToolBlock } from "@/lib/sync/chat";
 import {
   baseName,
   commandOf,
+  remoteShellInput,
   diffStats,
   editDiffs,
   field,
@@ -318,15 +319,25 @@ const mcpShell: ToolView = {
   ...mcp,
   icon: SquareTerminal,
   kind: "shell",
-  summary: (b) => firstLine(commandOf(b.input) ?? "") || (mcp.summary?.(b) ?? ""),
+  summary: (b) => firstLine(commandOf(remoteShellInput(b.input)) ?? "") || (mcp.summary?.(b) ?? ""),
   badge: shell.badge,
   Body: RemoteShellBody,
+};
+
+const ssh: ToolView = {
+  ...mcpShell,
+  title: "SSH",
+  chip: (b) => {
+    const server = parseMcpName(b.name)?.server;
+    return server?.toLowerCase() === "ssh" ? undefined : server;
+  },
 };
 
 const lower = new Map(Object.entries(toolViews).map(([k, v]) => [k.toLowerCase(), v]));
 
 export function viewFor(name: string): ToolView {
-  const m = name.startsWith("mcp__") ? parseMcpName(name) : undefined;
+  const m = parseMcpName(name);
+  if ((m?.tool ?? name).toLowerCase() === "ssh_execute") return ssh;
   if (m) return MCP_SHELL.test(m.tool) ? mcpShell : mcp;
   return toolViews[name] ?? lower.get(name.toLowerCase()) ?? fallback;
 }

@@ -272,8 +272,10 @@ export const opsRecords: unknown[] = [
   results([out("o1", "staging into /var/tmp/stage\nmkinitfs: using config /etc/mkinitfs/mkinitfs.conf\nboot-deploy: not found\nExit code 1", true)]),
   say([think("The script failed as designed and kernel.release is missing. Check what the stage dir holds.\nIf it is empty, mkinitfs never ran."), ssh("o2", "ls -la /var/tmp/stage/initramfs")]),
   results([sshOut("o2", "total 0\ndrwxr-xr-x 2 root root 40 Nov 19 09:58 .\ndrwxr-xr-x 4 root root 80 Nov 19 09:58 ..\n")]),
-  say([think("The output directory is empty, though mkinitfs logged a config. Compare /boot timestamps."), ssh("o3", "ls -la --time-style=+%m-%d /boot/"), ssh("o4", "ls -la /boot/ 2>&1 | head -20")]),
-  results([sshOut("o3", "-rw-r--r-- 1 root root 7340032 11-03 initramfs\n-rw-r--r-- 1 root root 9175040 11-03 vmlinuz\n"), sshOut("o4", "", 2, "ls: /boot/dtbs: Permission denied\n")]),
+  say([think("The output directory is empty, though mkinitfs logged a config. Compare /boot timestamps."), ssh("o3", "ls -la --time-style=+%m-%d /boot/")]),
+  codex({ type: "tool-call", name: "ssh_execute", callId: "o4", input: { arguments: { host: "galaxy", user: "root", command: "ls -la /boot/ 2>&1 | head -20" } } }),
+  results([sshOut("o3", "-rw-r--r-- 1 root root 7340032 11-03 initramfs\n-rw-r--r-- 1 root root 9175040 11-03 vmlinuz\n")]),
+  codex({ type: "tool-call-result", callId: "o4", output: { structuredContent: { stdout: "", stderr: "ls: /boot/dtbs: Permission denied\n", exit_code: 2 } } }),
   say([think("/boot hasn't changed since Nov 3, good. mkinitfs calls boot-deploy by bare name, so a stub on PATH keeps it from touching /boot."), ssh("o5", "strings $(command -v mkinitfs) | grep -n boot-deploy")], {}, opus),
   results([out("o5", "412:boot-deploy -i initramfs -k vmlinuz -d /boot")]),
   say([call("o6", "TodoWrite", { todos: [

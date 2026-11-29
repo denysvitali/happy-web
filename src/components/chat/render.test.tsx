@@ -147,6 +147,29 @@ describe("ACP and cross-harness tools", () => {
     return renderToString(<MantineProvider><Body b={t} /></MantineProvider>);
   };
 
+  it("renders Codex and namespaced SSH calls through the same terminal", () => {
+    const input = { command: "pwd\nls -la", user: "root", host: "galaxy", cwd: "/tmp" };
+    const result = { stdout: "/tmp\ntotal 0", stderr: "Permission denied", exit_code: 2 };
+    const messages = [
+      codex({ type: "tool-call", callId: "ssh", name: "ssh_execute", input: { arguments: input } }),
+      codex({ type: "tool-call-result", callId: "ssh", output: {
+        content: [{ type: "text", text: JSON.stringify(result) }],
+        structuredContent: result,
+      } }),
+    ].map((record, i) => ({ id: `ssh-${i}`, seq: i + 1, createdAt: i, norm: normalizeRecord(record) }));
+    const [call] = tools(buildView(addMessages(emptyChat, messages), { requests: {}, completedRequests: {} }).blocks);
+    const view = viewFor(call!.name);
+    expect(view).toBe(viewFor("mcp__ssh__ssh_execute"));
+    expect(view.title).toBe("SSH");
+    expect(view.summary?.(call!)).toBe("pwd");
+    const html = body(call!);
+    for (const part of ["root@galaxy:/tmp$", "pwd\nls -la", "/tmp\ntotal 0", "Permission denied", "exit 2"]) {
+      expect(html).toContain(part);
+    }
+    expect(html).not.toContain("exit_code");
+    expect(html).not.toContain("Arguments");
+  });
+
   it("shows commands with output, file reads, writes, patches, and file diffs consistently", () => {
     const [sh, rd, ed, agyEd, agyWr, harRd, grokRd, grokLs, codexPatch] = all();
     expect([sh!.name, rd!.name, ed!.name, agyEd!.name, agyWr!.name, harRd!.name, grokRd!.name, grokLs!.name, codexPatch!.name]).toEqual([

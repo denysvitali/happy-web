@@ -271,12 +271,22 @@ export interface ShellOutput {
   signal?: string | undefined;
 }
 
+function isShellResult(value: unknown): value is Obj {
+  return isObj(value) && ["stdout", "Stdout", "stderr", "Stderr", "exit_code", "exitCode", "ExitCode", "CommandOutput", "signal_name"].some((key) => key in value);
+}
+
 /** Shell results: plain text (Claude, Antigravity, Grok), ACP/MCP content block
  * arrays (Har, DeepSeek, PrimeAgent), or `{stdout, stderr, exit_code}` records
  * (Codex, Grok, MCP exec tools). */
 export function shellOutput(output: unknown): ShellOutput {
   let o = output;
-  if (isObj(o) && Array.isArray(o.content)) o = o.content;
+  if (isObj(o)) {
+    const structured = o.structuredContent ?? o.structured_content;
+    if (isShellResult(structured)) o = structured;
+    else if (isShellResult(o.result)) o = o.result;
+    else if (Array.isArray(o.content) && o.content.length > 0) o = o.content;
+    else if (o.error !== undefined) return { stdout: "", stderr: field(o.error, "message") ?? asText(o.error) };
+  }
   if (Array.isArray(o)) {
     const texts: string[] = [];
     let allText = o.length > 0;
@@ -293,7 +303,7 @@ export function shellOutput(output: unknown): ShellOutput {
   }
   if (typeof o === "string") {
     const j = jsonOf(o);
-    if (isObj(j) && ("stdout" in j || "Stdout" in j || "exit_code" in j || "exitCode" in j || "ExitCode" in j || "CommandOutput" in j)) o = j;
+    if (isShellResult(j)) o = j;
   }
   if (isObj(o)) {
     const code = num(o.exit_code) ?? num(o.exitCode) ?? num(o.ExitCode) ?? num(o.code);
@@ -310,6 +320,16 @@ export function shellOutput(output: unknown): ShellOutput {
   const grok = /^exit: (\d+)\n/.exec(text);
   if (grok) return { stdout: text.slice(grok[0].length), stderr: "", exitCode: Number(grok[1]) };
   return { stdout: text, stderr: "" };
+}
+
+/** Codex generic MCP events wrap the actual tool input in `arguments`. */
+export function remoteShellInput(input: unknown): unknown {
+  if (!isObj(input)) return input;
+  const args = typeof input.arguments === "string" ? jsonOf(input.arguments) : input.arguments;
+  if (!isObj(args)) return input;
+  const fields = { ...input, ...args };
+  delete fields.arguments;
+  return fields;
 }
 
 /** Where an MCP shell call runs (`ssh_execute {host, user, cwd}`), for a
