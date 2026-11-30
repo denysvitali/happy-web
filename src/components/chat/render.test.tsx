@@ -7,9 +7,11 @@ import { addMessages, buildView, emptyChat, type Block, type ToolBlock } from "@
 import { normalizeRecord } from "@/lib/sync/normalize";
 import { BlockList } from "./blocks";
 import { WorkingRow } from "./working";
+import { PlanChip } from "./plan";
 import { demoChat, opsAgentState, opsRecords } from "./fixtures";
 import { agentInfo, agentStatus } from "./tools/format";
 import { viewFor } from "./tools/registry";
+import { latestPlan } from "./tools/steps";
 
 const view = () => {
   const { state, agentState } = demoChat();
@@ -146,6 +148,29 @@ describe("ACP and cross-harness tools", () => {
     const { Body } = viewFor(t.name);
     return renderToString(<MantineProvider><Body b={t} /></MantineProvider>);
   };
+
+  it("shows Antigravity's titled step update as a checklist and composer plan", () => {
+    const norm = normalizeRecord(acp({
+      type: "tool-call",
+      callId: "plan",
+      name: "Run update_steps",
+      kind: "other",
+      input: { steps: [
+        { title: "Sync with main", status: "done" },
+        { title: "Unify the modules", status: "in_progress" },
+        { title: "Add Wayland support", status: "pending" },
+      ] },
+    }));
+    const { blocks } = buildView(addMessages(emptyChat, [{ id: "plan", seq: 1, createdAt: 1, norm }]), {});
+    const plan = latestPlan(blocks);
+    expect(plan?.name).toBe("TodoWrite");
+    const checklist = body(plan!);
+    expect(checklist).toContain('data-status="completed"');
+    expect(checklist).toContain("Add Wayland support");
+    const chip = renderToString(<MantineProvider><PlanChip plan={plan} /></MantineProvider>);
+    expect(chip).toContain('aria-label="Plan: 1 of 3 done"');
+    expect(chip).toContain('title="Unify the modules"');
+  });
 
   it("renders Codex and namespaced SSH calls through the same terminal", () => {
     const input = { command: "pwd\nls -la", user: "root", host: "galaxy", cwd: "/tmp" };

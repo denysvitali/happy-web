@@ -85,6 +85,8 @@ export function acpTool(kind: string | undefined, name: string, input: unknown):
   if (name.startsWith("mcp__")) return undefined;
   const i = isObj(input) ? input : {};
   const low = name.trim().toLowerCase();
+  // Antigravity can send this display title instead of the bare tool name.
+  if (low === "run update_steps" && Array.isArray(i.steps)) return { name: "TodoWrite", input: i };
   // Preserve native Claude/Codex names when no ACP kind was set and arguments
   // are already canonical (only rewrite alias tool names or ACP-typed calls).
   if (!kind && (name === "Bash" || name === "shell" || name === "exec_command" || name === "CodexBash" || name === "CodexPatch" || name === "apply_patch")) {
