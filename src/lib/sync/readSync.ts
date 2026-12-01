@@ -16,7 +16,12 @@ export const READ_VERSION = 1;
 /** Inbox entries kept in the document, newest `at` first. */
 const MAX_INBOX = 2000;
 const MAX_ATTEMPTS = 5;
-const DEBOUNCE_MS = 1000;
+/** Seen marks move on every agent reply in an open chat, and each write re-uploads
+ * the whole ~90 KB document (then fans out to every browser), so they ride along at
+ * most this often; hiding the tab flushes at once. */
+export const SEEN_SYNC_MS = 30_000;
+/** Inbox triage is a deliberate action other devices should show soon. */
+export const TRIAGE_SYNC_MS = 2_000;
 
 export interface ReadDoc {
   seen: Record<string, number>;
@@ -85,6 +90,7 @@ export class ReadSync {
   /** False until loaded, and for good on a newer or unreadable document. */
   private writable = false;
   private timer: ReturnType<typeof setTimeout> | undefined;
+  private due = Infinity;
   private chain: Promise<unknown> = Promise.resolve();
   private loaded!: () => void;
   /**
@@ -115,17 +121,23 @@ export class ReadSync {
     if (version > this.version) this.adopt(value ?? null, version);
   }
 
-  /** The local state changed: write it soon. */
-  schedule(): void {
+  /** The local state changed: write it within `withinMs`. Coalesces: a pending
+   * write is only ever brought forward, never pushed back, so a steady stream of
+   * changes still gets written. */
+  schedule(withinMs = SEEN_SYNC_MS): void {
     if (!this.writable) return;
+    const due = Date.now() + withinMs;
+    if (due >= this.due) return;
     clearTimeout(this.timer);
-    this.timer = setTimeout(() => void this.flush(), DEBOUNCE_MS);
+    this.due = due;
+    this.timer = setTimeout(() => void this.flush(), withinMs);
   }
 
   /** Writes now (the tab is being hidden). */
   flush(): Promise<void> {
     clearTimeout(this.timer);
     this.timer = undefined;
+    this.due = Infinity;
     const run = this.chain.then(() => this.write());
     this.chain = run.catch(() => undefined);
     return run.catch(() => undefined);
@@ -133,6 +145,8 @@ export class ReadSync {
 
   stop(): void {
     clearTimeout(this.timer);
+    this.timer = undefined;
+    this.due = Infinity;
   }
 
   private adopt(value: string | null, version: number): void {
@@ -147,7 +161,7 @@ export class ReadSync {
     if (!doc) return;
     this.remote = doc;
     this.hooks.apply(doc);
-    if (differs(this.next(), doc)) this.schedule();
+    if (differs(this.next(), doc)) this.schedule(TRIAGE_SYNC_MS);
   }
 
   private next(): ReadDoc {

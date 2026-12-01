@@ -33,7 +33,7 @@ import { buildProviderSwitchRequest, buildSpawnRequest, newSessionId, parseRepoB
 import { InboxTriage, localTriageStorage } from "./inbox";
 import { changedSinceFor, checkRows, emptyList, FULL_SYNC_MS, ID_CHECK_MS, loadListCache, MAX_REFETCH, mergeRows, saveListCache, type ListState } from "./listCache";
 import { Store } from "./store";
-import { newerEntry, READ_KV_KEY, ReadSync } from "./readSync";
+import { newerEntry, READ_KV_KEY, ReadSync, TRIAGE_SYNC_MS } from "./readSync";
 import { isReply, localSeenStorage, parseSeen, Unread } from "./unread";
 import { tracer } from "../trace/tracer";
 
@@ -164,7 +164,7 @@ export class Account {
     this.unread = new Unread({ load: seen.load, save: (v) => (seen.save(v), this.reads.schedule()) });
     const triage = localTriageStorage(serverUrl);
     this.inboxKey = triage.key;
-    this.inbox = new InboxTriage({ load: triage.load, save: (v) => (triage.save(v), this.reads.schedule()) });
+    this.inbox = new InboxTriage({ load: triage.load, save: (v) => (triage.save(v), this.reads.schedule(TRIAGE_SYNC_MS)) });
     this.folders = new FolderSync(this.api, keys, () => this.machineCiphers);
     this.realtime = new Realtime(serverUrl, token, {
       onUpdate: (b) => void this.onUpdate(b),

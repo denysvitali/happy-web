@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { ApiClient, KvWrite } from "../api/client";
 import { decodeBase64, encodeBase64 } from "../crypto/base64";
 import { decryptLegacyJson, encryptLegacyJson } from "../crypto/primitives";
-import { differs, mergeReadDocs, newerEntry, parseReadDoc, pruneReadDoc, READ_KV_KEY, ReadSync, type ReadDoc } from "./readSync";
+import { differs, mergeReadDocs, newerEntry, parseReadDoc, pruneReadDoc, READ_KV_KEY, ReadSync, SEEN_SYNC_MS, TRIAGE_SYNC_MS, type ReadDoc } from "./readSync";
 
 const secret = new Uint8Array(32).fill(7);
 const seal = (v: unknown) => encodeBase64(encryptLegacyJson(v, secret));
@@ -97,5 +97,32 @@ describe("ReadSync", () => {
     await s.flush();
     expect(applied).toEqual([]);
     expect(kv.api.putKv).not.toHaveBeenCalled();
+  });
+
+  it("coalesces seen marks into one write per window, brought forward by triage", async () => {
+    vi.useFakeTimers();
+    try {
+      const kv = fakeKv();
+      const local: ReadDoc = { seen: { a: 1 }, inbox: {} };
+      const { s } = sync(kv.api, local);
+      await s.load();
+      // An agent replying every 3s must not push the write back forever.
+      for (let t = 0; t < SEEN_SYNC_MS; t += 3_000) {
+        local.seen.a = (local.seen.a ?? 0) + 1;
+        s.schedule();
+        await vi.advanceTimersByTimeAsync(3_000);
+      }
+      expect(kv.puts).toHaveLength(1);
+      local.seen.a = 99;
+      s.schedule();
+      await vi.advanceTimersByTimeAsync(TRIAGE_SYNC_MS);
+      expect(kv.puts).toHaveLength(1);
+      s.schedule(TRIAGE_SYNC_MS);
+      await vi.advanceTimersByTimeAsync(TRIAGE_SYNC_MS);
+      expect(kv.puts).toHaveLength(2);
+      s.stop();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
