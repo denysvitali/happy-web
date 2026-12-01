@@ -115,11 +115,37 @@ describe("Realtime reconnects", () => {
     // Engine.IO opens and server keeps pinging, but socket.on("connect") never fires.
     s.io.fire("open");
     s.io.fire("ping");
-    vi.advanceTimersByTime(7_000);
-    // Connect deadline tears down the half-open socket and schedules a fresh one.
+    vi.advanceTimersByTime(2_500);
+    // Connect deadline tears down the half-open socket and dials a fresh one at once.
     expect(s.disconnect).toHaveBeenCalled();
-    vi.advanceTimersByTime(1_000);
     expect(fake.sockets).toHaveLength(2);
+  });
+
+  it("replaces stalled dials at once with growing patience, reset by a connect or wake", () => {
+    const { rt, s } = start();
+    vi.advanceTimersByTime(2_500);
+    expect(fake.sockets).toHaveLength(2); // stall 1: 2.5 s
+    vi.advanceTimersByTime(4_999);
+    expect(fake.sockets).toHaveLength(2);
+    vi.advanceTimersByTime(1);
+    expect(fake.sockets).toHaveLength(3); // stall 2: 5 s
+    vi.advanceTimersByTime(10_000);
+    expect(fake.sockets).toHaveLength(4); // stall 3: capped at 10 s
+    vi.advanceTimersByTime(10_000);
+    expect(fake.sockets).toHaveLength(5);
+    expect(s.disconnect).toHaveBeenCalled();
+    // A wake restores short patience for the next dial.
+    rt.nudge({ reason: "visible", force: true });
+    expect(fake.sockets).toHaveLength(6);
+    vi.advanceTimersByTime(2_500);
+    expect(fake.sockets).toHaveLength(7);
+    // So does a successful connect.
+    connect(fake.latest);
+    fake.latest.connected = false;
+    fake.latest.fire("disconnect", "transport close");
+    fake.latest.io.fire("reconnect_attempt", 1);
+    vi.advanceTimersByTime(2_500);
+    expect(fake.sockets).toHaveLength(8);
   });
 
   it("watchdog recovers a socket stuck disconnected with no retry firing", () => {
@@ -128,7 +154,7 @@ describe("Realtime reconnects", () => {
     s.connected = false;
     // socket.active stays true, simulating socket.io failing to fire reconnect_attempt after OS sleep.
     s.fire("disconnect", "transport close");
-    vi.advanceTimersByTime(15_000);
+    vi.advanceTimersByTime(10_000);
     expect(fake.sockets).toHaveLength(2);
   });
 

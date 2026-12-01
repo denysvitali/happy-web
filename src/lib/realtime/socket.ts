@@ -36,10 +36,16 @@ const QUIET_MS = 20_000;
 const STALE_MS = 55_000;
 const PROBE_MS = 2_500;
 const WATCHDOG_MS = 5_000;
-/** Bound a single dial/namespace handshake (catches both engine.io silent
- * closes during "opening" and a dropped Socket.IO 40 CONNECT ack while
- * engine.io keeps pinging). */
-const CONNECT_DEADLINE_MS = 7_000;
+/** Bound a single dial/namespace handshake (also catches a dropped Socket.IO
+ * 40 CONNECT ack while engine.io keeps pinging). A healthy dial lands in well
+ * under a second, even over Tailscale on a phone; one still pending after
+ * DIAL_STALL_MIN_MS is almost always one iOS opened before its network/VPN
+ * came back from sleep, and it never recovers. So it is replaced at once by a
+ * fresh dial, and patience doubles per consecutive stall (slow links still
+ * get through) up to DIAL_STALL_MAX_MS. socket.io's own timeout sits above
+ * that so this deadline always decides. */
+const DIAL_STALL_MIN_MS = 2_500;
+const DIAL_STALL_MAX_MS = 10_000;
 /** If a disconnected socket hasn't dialed or progressed in this long while
  * visible, tear it down and dial a fresh instance. */
 const CONNECT_STUCK_MS = 10_000;
@@ -90,6 +96,8 @@ export class Realtime {
   private dialSpan: Span | null = null;
   private reconnectSpan: Span | null = null;
   private reconnectAttempts = 0;
+  /** Consecutive dials that stalled past their deadline; scales the next deadline. */
+  private stalls = 0;
 
   constructor(
     private readonly serverUrl: string,
@@ -115,6 +123,8 @@ export class Realtime {
   nudge(opts: NudgeOptions = {}): void {
     if (!this.started) return;
     const reason = opts.reason ?? "nudge";
+    // A wake or network change is a fresh start: the next dial gets short patience again.
+    this.stalls = 0;
     const socket = this.socket;
     if (!socket) {
       this.openSocket(reason);
@@ -236,7 +246,7 @@ export class Realtime {
       reconnectionDelay: 300,
       reconnectionDelayMax: 3_000,
       randomizationFactor: 0.5,
-      timeout: 6_000,
+      timeout: DIAL_STALL_MAX_MS + 2_000,
     });
     this.socket = socket;
 
@@ -266,6 +276,7 @@ export class Realtime {
       this.retryTimer = undefined;
       heard();
       this.retryMs = RETRY_MIN_MS;
+      this.stalls = 0;
       this.probing = false;
       this.endDialSpanOk();
       this.endReconnectSpanOk();
@@ -312,21 +323,23 @@ export class Realtime {
 
   private armConnectDeadline(sg: number): void {
     clearTimeout(this.connectDeadline);
+    const patienceMs = Math.min(DIAL_STALL_MIN_MS * 2 ** this.stalls, DIAL_STALL_MAX_MS);
     this.connectDeadline = setTimeout(() => {
       this.connectDeadline = undefined;
       if (!this.started || this.socketGen !== sg) return;
       const socket = this.socket;
       if (!socket || socket.connected) return;
+      this.stalls++;
       this.beginReconnectSpan("connect_timeout");
       this.endDialSpanError("connect deadline exceeded");
       this.reconnectSpan?.addEvent("connect.deadline_exceeded", {
+        "happy.ws.patience_ms": patienceMs,
         "happy.ws.browser_online": browserOnline(),
         "happy.ws.visibility": browserVisibility(),
       });
-      // Tear down the hung socket and schedule a fresh instance with bounded backoff.
-      this.teardownSocket("connect_timeout");
-      this.scheduleFreshRetry("connect_timeout");
-    }, CONNECT_DEADLINE_MS);
+      // A stalled dial never recovers; replace it now (the growing deadline bounds the rate).
+      this.redial("dial_stalled");
+    }, patienceMs);
   }
 
   private retry(sg: number, reason: string): void {
