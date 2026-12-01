@@ -92,6 +92,9 @@ export class Realtime {
   private heardAt = 0;
   /** When the current connection/reconnect attempt started. */
   private dialStartedAt = 0;
+  /** When the handshake now in flight started; 0 while none is (e.g. socket.io
+   * is waiting out its backoff after a failed dial). Only these are coalesced. */
+  private handshakeAt = 0;
   private probing = false;
   private dialSpan: Span | null = null;
   private reconnectSpan: Span | null = null;
@@ -145,7 +148,10 @@ export class Realtime {
       this.redial(`${reason}_retry`);
       return;
     }
-    if (!opts.force && this.dialStartedAt > 0 && Date.now() - this.dialStartedAt < DIAL_GRACE_MS) {
+    // Coalesce only onto a handshake actually in flight. A wake while socket.io
+    // sits in backoff (iOS fails every dial instantly while the app is hidden,
+    // pushing its delay to ~3-4 s) must dial now, not wait for that timer.
+    if (!opts.force && this.handshakeAt > 0 && Date.now() - this.handshakeAt < DIAL_GRACE_MS) {
       this.reconnectSpan?.addEvent("nudge.coalesced", { "happy.ws.reason": reason });
       return;
     }
@@ -233,6 +239,7 @@ export class Realtime {
     this.probeGen++;
     this.probing = false;
     this.dialStartedAt = Date.now();
+    this.handshakeAt = this.dialStartedAt;
     this.handlers.onStatus("connecting");
     this.startDialSpan(reason, sg);
 
@@ -263,6 +270,7 @@ export class Realtime {
     socket.io?.on?.("reconnect_attempt", (attempt: unknown) => {
       if (this.socketGen !== sg) return;
       this.dialStartedAt = Date.now();
+      this.handshakeAt = this.dialStartedAt;
       this.endDialSpanError("retry_superseded");
       this.startDialSpan("reconnect_attempt", sg, typeof attempt === "number" ? attempt : undefined);
       this.armConnectDeadline(sg);
@@ -274,6 +282,7 @@ export class Realtime {
       this.connectDeadline = undefined;
       clearTimeout(this.retryTimer);
       this.retryTimer = undefined;
+      this.handshakeAt = 0;
       heard();
       this.retryMs = RETRY_MIN_MS;
       this.stalls = 0;
@@ -346,6 +355,7 @@ export class Realtime {
     if (this.socketGen !== sg) return;
     clearTimeout(this.connectDeadline);
     this.connectDeadline = undefined;
+    this.handshakeAt = 0;
     this.handlers.onStatus("connecting");
     const socket = this.socket;
     if (!socket) return;

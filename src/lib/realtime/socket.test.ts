@@ -175,6 +175,18 @@ describe("Realtime reconnects", () => {
     expect(fake.latest).not.toBe(s2);
   });
 
+  it("a wake dials at once while socket.io waits out its backoff after a failed dial", () => {
+    const { rt, s } = start();
+    connect(s);
+    s.connected = false;
+    s.fire("disconnect", "transport close"); // app hidden; socket.io keeps retrying
+    s.io.fire("reconnect_attempt", 1);
+    s.fire("connect_error", new Error("websocket error")); // iOS fails it instantly
+    vi.advanceTimersByTime(100);
+    rt.nudge({ reason: "visible" });
+    expect(fake.sockets).toHaveLength(2);
+  });
+
   it("coalesces burst nudges while a fresh dial is in flight unless forced", () => {
     const { rt } = start();
     expect(fake.sockets).toHaveLength(1);
