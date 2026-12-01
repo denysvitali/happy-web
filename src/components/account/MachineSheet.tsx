@@ -23,7 +23,8 @@ import {
   type ProviderStatus,
   type Reply,
 } from "@/lib/sync/machineUpdates";
-import { isMachineOnline } from "@/lib/sync/sessionList";
+import { formatAgo, isMachineOnline } from "@/lib/sync/sessionList";
+import { CopyButton } from "@/ui/CopyButton";
 import { FormRow, FormSection } from "@/ui/FormSection";
 import { ListRow } from "@/ui/List";
 import { openSheet, SheetBody } from "@/ui/Sheet";
@@ -287,6 +288,7 @@ function MachineContent({ account, id, close }: { account: Account; id: string; 
         <FormRow label="Status" trailing>
           <span className={classes.value}>
             <PresenceDot online={online} label={online ? "online" : "offline"} /> {online ? "Online" : "Offline"}
+            {!online && m.activeAt > 0 && ` · seen ${formatAgo(m.activeAt, now)}`}
           </span>
         </FormRow>
         {m.meta.host && (
@@ -299,6 +301,10 @@ function MachineContent({ account, id, close }: { account: Account; id: string; 
             <span className={classes.value}>{m.meta.platform}</span>
           </FormRow>
         )}
+        {/* Server logs name machines only by id. */}
+        <FormRow label="Machine ID" hint={<Code>{m.id}</Code>} trailing>
+          <CopyButton value={m.id} label="Copy machine ID" />
+        </FormRow>
       </FormSection>
       <Software account={account} machine={m} online={online} />
       <AgentSignIns account={account} machine={m} online={online} />
