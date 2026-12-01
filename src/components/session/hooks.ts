@@ -1,7 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { useMemo, useState } from "react";
 import { useAccount } from "@/app/auth";
-import { useAccountSettings } from "@/app/hooks";
+import { useAccountSettings, useMachines } from "@/app/hooks";
 import type { Account, SessionItem } from "@/lib/sync/account";
 import {
   agentKind,
@@ -29,17 +29,21 @@ export function fetchProviderUsage(account: Account, provider: UsageProvider, ma
 
 /** The machine's plan limits for the session's agent, polled every 60s while
  * the tab is visible. Only for sessions on the agent's own login: a gateway or
- * API-key profile is not billed against the plan. `null`/error: render nothing. */
+ * API-key profile is not billed against the plan, and only while the machine
+ * is connected (an offline one just answers `handler_offline` after a round
+ * trip). `null`/error: render nothing. */
 export function useUsageLimits(session: SessionItem) {
   const account = useAccount();
   const profiles = useAccountSettings().data?.profiles ?? [];
   const onPlan = usesAccountLogin(sessionProfileId(session.meta), profiles);
   const provider = onPlan ? usageProvider(session.meta.flavor) : null;
   const machineId = session.meta.machineId;
+  // Unknown (list not loaded yet) counts as connected; the RPC decides.
+  const machineUp = useMachines().data?.find((m) => m.id === machineId)?.active ?? true;
   return useQuery<UsageSummary | null>({
     queryKey: ["usage-limits", provider, machineId],
     queryFn: () => fetchProviderUsage(account, provider!, machineId!),
-    enabled: !!provider && !!machineId,
+    enabled: !!provider && !!machineId && machineUp,
     refetchInterval: 60_000,
     refetchIntervalInBackground: false,
     staleTime: 30_000,
