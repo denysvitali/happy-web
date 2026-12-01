@@ -336,6 +336,7 @@ for (const vp of VIEWPORTS) {
       await expect(page.getByRole("search")).toHaveCount(0);
       await page.goto("/#/s/s4");
       await expect(page.getByRole("button", { name: "Unarchive" })).toBeVisible();
+      await expect(page.getByText(/auto-restart failed/)).toBeVisible();
       await page.waitForTimeout(300);
       await shot(page, "15-archived");
       // Inbox: list, then a question with suggested replies (light + dark).

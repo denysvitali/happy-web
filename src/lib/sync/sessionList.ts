@@ -155,6 +155,25 @@ function requestSummary(s: SessionItem, pending: number): string {
   return "";
 }
 
+export interface LifecycleNotice {
+  tone: "info" | "warning" | "danger";
+  title: string;
+  text: string;
+}
+
+/**
+ * The daemon's `lifecycleStateError` (start failures, failed auto-restarts,
+ * restart handoffs) as something to show. `starting` + an error is the daemon
+ * handing the session to its replacement, not a failure.
+ */
+export function lifecycleNotice(meta: SessionMetadata): LifecycleNotice | null {
+  const text = meta.lifecycleStateError?.trim();
+  if (!text) return null;
+  if (meta.lifecycleState === "starting") return { tone: "info", title: "Restarting", text };
+  if (meta.lifecycleState === "errored") return { tone: "danger", title: "Session failed", text };
+  return { tone: "warning", title: "Session stopped", text };
+}
+
 /**
  * Derives a plain-English status line from everything the session already
  * carries in encrypted metadata: pending approvals/questions, unresolved Inbox
@@ -187,8 +206,9 @@ export function deriveSessionSummary(
     }
   }
 
-  if (!s.archived && s.meta.lifecycleStateError?.trim()) {
-    return { statusLine: `Error: ${compactLine(s.meta.lifecycleStateError)}`, gitDirty, gitAhead, waitingQuestion: false };
+  const notice = s.archived ? null : lifecycleNotice(s.meta);
+  if (notice) {
+    return { statusLine: `${notice.tone === "info" ? notice.title : "Error"}: ${compactLine(notice.text)}`, gitDirty, gitAhead, waitingQuestion: false };
   }
 
   const todos = sessionTodos(s.meta.todos);

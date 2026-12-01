@@ -4,6 +4,7 @@ import { sessionStatus, type SessionMetadata } from "./decode";
 import { folderRows, hasFolders } from "./folderList";
 import type { FolderDoc } from "./folders";
 import {
+  lifecycleNotice,
   agentOf,
   deriveViews,
   facets,
@@ -381,5 +382,15 @@ describe("ListOrder", () => {
     o.held.set(true);
     const [v] = deriveViews(items, status, machines, NOW, undefined, o);
     expect(v!.rank).toBe(T);
+  });
+});
+
+describe("lifecycleNotice", () => {
+  it("maps the daemon's lifecycle error to a tone", () => {
+    expect(lifecycleNotice({})).toBeNull();
+    expect(lifecycleNotice({ lifecycleState: "errored", lifecycleStateError: "  " })).toBeNull();
+    expect(lifecycleNotice({ lifecycleState: "starting", lifecycleStateError: "daemon shutting down" })).toEqual({ tone: "info", title: "Restarting", text: "daemon shutting down" });
+    expect(lifecycleNotice({ lifecycleState: "errored", lifecycleStateError: "exec failed" })?.tone).toBe("danger");
+    expect(lifecycleNotice({ lifecycleState: "archived", lifecycleStateError: "auto-restart failed: x" })?.tone).toBe("warning");
   });
 });

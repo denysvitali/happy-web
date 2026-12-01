@@ -28,7 +28,8 @@ import { PlanChip } from "@/components/chat/plan";
 import { backgroundJobs, latestPlan, liveActivity } from "@/components/chat/tools/steps";
 import { useLink } from "@/components/shell/connection";
 import { sessionTodos } from "@/lib/sync/todos";
-import { agentOf } from "@/lib/sync/sessionList";
+import { agentOf, lifecycleNotice, type LifecycleNotice } from "@/lib/sync/sessionList";
+import { Callout } from "@/ui/Callout";
 import { selectionLabel } from "@/lib/sync/models";
 import type { SessionItem } from "@/lib/sync/account";
 
@@ -68,6 +69,7 @@ function Messages({
   working,
   online,
   offline,
+  notice,
   find,
 }: {
   store: ChatStore;
@@ -77,6 +79,8 @@ function Messages({
   /** The session is up (its background jobs can still be running). */
   online: boolean;
   offline: boolean;
+  /** Why the daemon stopped/is restarting the session (`lifecycleStateError`). */
+  notice: LifecycleNotice | null;
   find: Find | null;
 }) {
   const state = useStore(store.state);
@@ -306,6 +310,11 @@ function Messages({
               </UnstyledButton>
             </div>
           )}
+          {notice && (
+            <Callout tone={notice.tone} title={notice.title}>
+              {notice.text}
+            </Callout>
+          )}
         </div>
       </div>
       {(find || offline) && (
@@ -429,6 +438,7 @@ export function ChatScreen() {
   const plan = useMemo(() => (view ? latestPlan(view.blocks) : undefined), [view]);
   const status = session ? statusOf(session, presence, now) : "idle";
   const offline = useLink(account) === "offline";
+  const notice = useMemo(() => (session ? lifecycleNotice(session.meta) : null), [session]);
   const history = useMemo(() => (view ? sentHistory(view.blocks) : []), [view]);
   const starting = useStore(account.spawning).get(sessionId);
   const sid = session?.id;
@@ -508,7 +518,7 @@ export function ChatScreen() {
       <ResendContext.Provider value={session.archived ? null : resend}>
         {store && view ? (
           <AgentSession.Provider value={session.id}>
-            <Messages store={store} view={view} onPermission={onPermission} working={status === "thinking"} online={status === "thinking" || status === "active"} offline={offline} find={find} />
+            <Messages store={store} view={view} onPermission={onPermission} working={status === "thinking"} online={status === "thinking" || status === "active"} offline={offline} notice={notice} find={find} />
           </AgentSession.Provider>
         ) : (
           <div className={classes.scroller}>
