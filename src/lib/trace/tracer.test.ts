@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { normalizeOtlpEndpoint } from "../config";
-import { formatTraceparent, FrontendTracer, normalizeApiPath } from "./tracer";
+import { formatTraceparent, FrontendTracer, normalizeApiPath, nowMs } from "./tracer";
 
 describe("FrontendTracer", () => {
   beforeEach(() => {
@@ -138,5 +138,23 @@ describe("normalizeOtlpEndpoint", () => {
     expect(normalizeOtlpEndpoint("https://otel.example/otlp/")).toBe("https://otel.example/otlp/v1/traces");
     expect(normalizeOtlpEndpoint("https://otel.example/v1/traces")).toBe("https://otel.example/v1/traces");
     expect(normalizeOtlpEndpoint("https://otel.example/custom", true)).toBe("https://otel.example/custom");
+  });
+});
+
+describe("nowMs", () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  it("follows wall time when performance.now() paused during an iOS suspend", () => {
+    let wall = 1_000_000;
+    let perf = 500;
+    vi.spyOn(Date, "now").mockImplementation(() => wall);
+    vi.spyOn(performance, "now").mockImplementation(() => perf);
+    expect(nowMs()).toBe(1_000_000);
+    perf += 10.25;
+    wall += 10;
+    expect(nowMs()).toBeCloseTo(1_000_010.25); // sub-ms resolution kept
+    wall += 30_000; // slept: the page's clock did not advance
+    perf += 1;
+    expect(nowMs()).toBe(wall);
   });
 });

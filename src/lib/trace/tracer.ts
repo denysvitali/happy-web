@@ -77,13 +77,22 @@ function randomHex(byteCount: number): string {
   return out;
 }
 
-/** Monotonic wall-clock epoch milliseconds (falls back to Date.now). */
-function nowMs(): number {
+/** Re-anchor when the high-resolution clock drifts this far from wall time. */
+const CLOCK_RESYNC_MS = 50;
+let perfEpochMs: number | undefined;
+
+/** Wall-clock epoch milliseconds with sub-ms resolution. `performance.now()`
+ * pauses while iOS suspends the page, so `timeOrigin + now()` falls behind
+ * real time by every sleep (seen: 8 s after a few lock/unlock cycles),
+ * misdating later spans and shortening any that cross a sleep. It is
+ * re-anchored to `Date.now()` whenever the two disagree. */
+export function nowMs(): number {
   const perf = globalThis.performance;
-  if (perf && typeof perf.timeOrigin === "number" && typeof perf.now === "function") {
-    return perf.timeOrigin + perf.now();
-  }
-  return Date.now();
+  const wall = Date.now();
+  if (!perf || typeof perf.now !== "function") return wall;
+  const p = perf.now();
+  if (perfEpochMs === undefined || Math.abs(perfEpochMs + p - wall) > CLOCK_RESYNC_MS) perfEpochMs = wall - p;
+  return perfEpochMs + p;
 }
 
 /** Exact decimal nanosecond timestamp string (avoids IEEE-754 precision loss). */
