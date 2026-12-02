@@ -375,7 +375,7 @@ describe("background agents", () => {
   });
 
   it("surfaces a running agent spawned before the loaded history through its progress ticks", () => {
-    const tick = (status: string) => msg(lifecycle("task_progress", { task_id: "task-9", tool_use_id: "old", status, description: "Port slot C" }));
+    const tick = (status: string) => msg(lifecycle("task_progress", { task_id: "task-9", tool_use_id: "old", parent_tool_use_id: "old", status, description: "Port slot C" }));
     expect(normalizeRecord(lifecycle("task_progress", { task_id: "task-9", tool_use_id: "old", description: "Port slot C" })).items[0]).toMatchObject({ title: "Port slot C" });
     let s = addMessages(emptyChat, [tick("running")]);
     const agent = () => findTool(buildView(s, {}).blocks, "old")!;
@@ -384,6 +384,9 @@ describe("background agents", () => {
     expect(agentStatus(agent())).toBe("running");
     // A finished one from old history never opens a card.
     expect(findTool(buildView(addMessages(emptyChat, [tick("completed")]), {}).blocks, "old")).toBeUndefined();
+    // Nor does a background shell job (the daemon stamps its own id as parent).
+    const shell = addMessages(emptyChat, [msg(lifecycle("task_started", { task_id: "bh1", tool_use_id: "sh", parent_tool_use_id: "sh", task_type: "local_bash", description: "Flash" }))]);
+    expect(findTool(buildView(shell, {}).blocks, "sh")).toBeUndefined();
     s = addMessages(s, [tick("completed")]);
     expect(agentStatus(agent())).toBe("completed");
   });

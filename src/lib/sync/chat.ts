@@ -398,7 +398,11 @@ export function buildView(state: ChatState, agentState: AgentState, halted = fal
 
   const pushItem = (item: Placed, key: string, at: number) => {
     const meta = item.agentMetadata;
-    const parentAnchor = item.parent ? anchor(item.parent, at) : undefined;
+    // happy-cli-go stamps task_* rows with their own tool id as the parent:
+    // that names the task, not a thread. Taken as one, a backgrounded Bash
+    // whose call predates the loaded history became a phantom "Sub-agent".
+    const parent = item.kind === "task" && item.parent === item.id ? undefined : item.parent;
+    const parentAnchor = parent ? anchor(parent, at) : undefined;
     const to = parentAnchor ? parentAnchor.children : top;
     switch (item.kind) {
       case "text":
