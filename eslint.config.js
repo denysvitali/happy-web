@@ -19,6 +19,7 @@ export default tseslint.config(
         { selector: "JSXAttribute[name.name='dangerouslySetInnerHTML']", message: "Never render raw HTML." },
       ],
       "@typescript-eslint/no-unused-vars": ["error", { argsIgnorePattern: "^_", varsIgnorePattern: "^_", ignoreRestSiblings: true }],
+      "no-restricted-properties": ["error", { object: "modals", property: "open", message: "Use openModal (src/ui/modal.tsx): it resets state on every open." }],
       "no-console": ["error", { allow: ["warn", "error"] }],
     },
   },

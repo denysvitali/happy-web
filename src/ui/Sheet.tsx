@@ -1,5 +1,6 @@
 import { Modal } from "@mantine/core";
 import { modals } from "@mantine/modals";
+import { openModal } from "./modal";
 import { X } from "lucide-react";
 import type { ReactNode } from "react";
 import { IconButton } from "./IconButton";
@@ -12,7 +13,7 @@ import classes from "./Sheet.module.css";
  */
 export function openSheet({ title, size = 520, children }: { title: ReactNode; size?: number; children: (close: () => void) => ReactNode }): string {
   const close = () => modals.close(id);
-  const id = modals.open({
+  const id = openModal({
     size,
     padding: 0,
     classNames: { root: classes.root, inner: classes.inner, content: classes.content, body: classes.sheetBody },

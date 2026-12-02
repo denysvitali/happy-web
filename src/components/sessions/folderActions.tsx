@@ -2,6 +2,7 @@
 // at once (FolderSync is optimistic); a failed write rolls back and notifies.
 import { Text } from "@mantine/core";
 import { modals } from "@mantine/modals";
+import { openModal } from "@/ui/modal";
 import { notifications } from "@mantine/notifications";
 import { useMemo } from "react";
 import { useAccount } from "@/app/auth";
@@ -44,7 +45,7 @@ function edit(account: Account, title: string, op: (d: FolderDoc) => void): bool
 function askName(title: string, initial: string, submitLabel: string): Promise<string | undefined> {
   const modalId = `folder-name-${Math.random().toString(36).slice(2)}`;
   return new Promise((resolve) => {
-    modals.open({
+    openModal({
       modalId,
       title,
       onClose: () => resolve(undefined),
@@ -128,7 +129,7 @@ function createActions(account: Account): FolderActions {
       const file = (folderId: string | null) => {
         if (actions.assign(items, folderId)) onMoved?.();
       };
-      modals.open({
+      openModal({
         modalId,
         title: items.length > 1 ? `Move ${items.length} sessions` : "Move to folder",
         children: (

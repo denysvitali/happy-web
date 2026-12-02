@@ -3,6 +3,7 @@
 // settings (`customModelModes`, shared with the Happy app's picker).
 import { Button, Stack, Text, TextInput } from "@mantine/core";
 import { modals } from "@mantine/modals";
+import { openModal } from "@/ui/modal";
 import { X } from "lucide-react";
 import { useState } from "react";
 import type { Account } from "@/lib/sync/account";
@@ -85,5 +86,5 @@ function CustomModelForm({ account, kind, recent, onPick, close }: { account: Ac
 
 export function openCustomModel(o: { account: Account; kind: AgentKind; recent: string[]; onPick: (id: string) => void }): void {
   const close = () => modals.close(mid);
-  const mid = modals.open({ title: "Custom model", size: 440, children: <CustomModelForm {...o} close={close} /> });
+  const mid = openModal({ title: "Custom model", size: 440, children: <CustomModelForm {...o} close={close} /> });
 }

@@ -4,6 +4,7 @@
 // and from a session's menu (lazily, through ./open.ts).
 import { Button, Code, Loader, Text } from "@mantine/core";
 import { modals } from "@mantine/modals";
+import { openModal } from "@/ui/modal";
 import { notifications } from "@mantine/notifications";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect } from "react";
@@ -243,7 +244,7 @@ function NameRow({ account, machine }: { account: Account; machine: MachineItem 
   const name = machineName(machine.meta, machine.id);
   const open = () => {
     const modalId = `rename-machine-${machine.id}`;
-    modals.open({
+    openModal({
       modalId,
       title: "Rename machine",
       children: (

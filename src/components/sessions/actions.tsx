@@ -3,6 +3,7 @@
 // and notify on failure.
 import { Text } from "@mantine/core";
 import { modals } from "@mantine/modals";
+import { openModal } from "@/ui/modal";
 import { notifications } from "@mantine/notifications";
 import { useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { useRouter } from "@tanstack/react-router";
@@ -106,7 +107,7 @@ function createActions(account: Account, qc: QueryClient, isViewing: (id: string
     rename(s) {
       const id = `rename-${s.id}`;
       const initial = sessionTitle(s.meta, s.id);
-      modals.open({
+      openModal({
         modalId: id,
         title: "Rename session",
         children: (
@@ -134,7 +135,7 @@ function createActions(account: Account, qc: QueryClient, isViewing: (id: string
       const machineId = s.meta.machineId;
       if (!machineId) return;
       const id = `startup-resume-${s.id}`;
-      modals.open({
+      openModal({
         modalId: id,
         title: "Continue after restart",
         children: (

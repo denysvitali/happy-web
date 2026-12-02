@@ -5,6 +5,7 @@
 // cannot sign that agent in (old daemons, agy off Kubernetes, Claude on macOS).
 import { Button, Group, Loader, Stack, Text, TextInput } from "@mantine/core";
 import { modals } from "@mantine/modals";
+import { openModal } from "@/ui/modal";
 import { notifications } from "@mantine/notifications";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
@@ -208,7 +209,7 @@ function DeviceCodeStep({ account, agent, machineId, flow, close, done, fail }: 
 
 function openSignIn(account: Account, agent: AuthAgent, machineId: string) {
   const modalId = `${agent}-sign-in-${machineId}`;
-  modals.open({
+  openModal({
     modalId,
     title: `Sign in to ${AUTH_AGENTS[agent].label}`,
     children: <SignInDialog account={account} agent={agent} machineId={machineId} close={() => modals.close(modalId)} />,

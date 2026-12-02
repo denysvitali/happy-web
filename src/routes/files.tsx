@@ -8,6 +8,7 @@ import { Link, useNavigate, useParams, useSearch } from "@tanstack/react-router"
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Menu, Text } from "@mantine/core";
 import { modals } from "@mantine/modals";
+import { openModal } from "@/ui/modal";
 import { notifications } from "@mantine/notifications";
 import { ChevronLeft, CornerLeftUp, Download, Ellipsis, File, FileImage, Folder, FolderPlus, FolderX, LoaderCircle, Trash2, Upload, X } from "lucide-react";
 import { lazy, Suspense, useEffect, useMemo, useRef, useState, type DragEvent } from "react";
@@ -203,7 +204,7 @@ export function FilesScreen() {
   const newFolder = () => {
     const target = dir;
     const id = "new-directory";
-    modals.open({
+    openModal({
       modalId: id,
       title: "New directory",
       children: (
