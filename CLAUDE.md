@@ -65,6 +65,8 @@ Server wins over Flutter; record every discrepancy in README.md.
   (`shellTarget`); their JSON envelopes unpack via `shellOutput`.
   ACP calls (agy/OpenCode: title as name + `kind`, agy's PascalCase args) map onto
   Bash/Read/Edit/Write/Grep in `lib/sync/acpTools.ts`; agy edits carry ACP diff blocks in the result.
+  agy image Reads return no pixels, so the card fetches the file from the running session
+  (`tools/sessionImage.tsx`, same RPCs as Files).
   A call with no result is closed as interrupted once a later `ready` ends its turn or the
   session is halted (`isHalted`); questions, pending permissions and background agents wait.
   A pending AskUserQuestion is answered in the card (no Allow/Deny bar): picks go back on the

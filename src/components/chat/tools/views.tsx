@@ -32,6 +32,8 @@ import {
   type Obj,
   type Question,
 } from "./format";
+import { imageType } from "@/lib/sync/files";
+import { SessionImage } from "./sessionImage";
 import classes from "../chat.module.css";
 
 export interface ToolViewProps {
@@ -139,6 +141,8 @@ export function ReadBody({ b }: ToolViewProps) {
   const path = toolPath(b.input) ?? "";
   const r = b.result;
   const parsed = r && !r.isError ? readOutput(r.output) : undefined;
+  // Some agents (Antigravity) show the model an image but return no pixels.
+  const fetchImage = !!parsed && !!imageType(path);
   return (
     <>
       {path && <code className={classes.path}>{path}</code>}
@@ -147,10 +151,11 @@ export function ReadBody({ b }: ToolViewProps) {
           <Clip text={parsed.text} />
         </Section>
       ) : parsed?.kind === "empty" ? (
-        <span className={classes.dim}>Empty file</span>
+        !fetchImage && <span className={classes.dim}>Empty file</span>
       ) : (
         <Result b={b} label="Content" />
       )}
+      {fetchImage && <SessionImage path={path} />}
     </>
   );
 }

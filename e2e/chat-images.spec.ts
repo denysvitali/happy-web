@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { createMock, linkAndOpen } from "./mock";
+import { createMock, linkAndOpen, watchCsp } from "./mock";
 
 // Read on an image file returns a base64 image block; it must show as a
 // picture, and Claude Code's "[Image: …]" note records must not render.
@@ -85,4 +85,39 @@ test("Antigravity starting pod lists models immediately and supports picture att
   await dialog.getByRole("button", { name: /^Advanced/ }).click();
   await dialog.getByLabel("Model").click();
   await expect(dialog.getByRole("option", { name: "Gemini 4 Neon (High)" })).toBeVisible();
+});
+
+// Antigravity shows the model an image but returns an empty Read result; the
+// card fetches the file from the session instead.
+test("Antigravity image reads fetch the file from the session", async ({ page }) => {
+  const violations = watchCsp(page);
+  const mock = createMock();
+  const now = Date.now();
+  const acp = (data: object) => ({ role: "agent", content: { type: "acp", provider: "agy", data } });
+  const records = [
+    { role: "user", content: { type: "text", text: "Check the screenshot" } },
+    acp({ type: "tool-call", callId: "v1", name: "view_file", kind: "read", input: { AbsolutePath: "/home/denys/src/app/dist/screenshot.png" } }),
+    acp({ type: "tool-result", callId: "v1", output: "" }),
+    acp({ type: "message", message: "Looks right." }),
+  ];
+  mock.sessions.unshift({
+    ...mock.sessions[0]!,
+    id: "s-agy-img",
+    metadata: mock.enc({ path: "/home/denys/src/app", host: "laptop", machineId: "m-laptop", flavor: "agy", summary: { text: "Agy image read" } }),
+    agentState: null,
+    agentStateVersion: 0,
+    lastSeq: records.length,
+  });
+  mock.messages["s-agy-img"] = records.map((r, i) => ({ id: `g${i}`, seq: i + 1, localId: null, createdAt: now - (records.length - i) * 1000, content: JSON.stringify({ t: "encrypted", c: mock.enc(r) }) }));
+  await mock.install(page);
+  await linkAndOpen(page, mock);
+  await page.goto("/#/s/s-agy-img");
+  await expect(page.getByText("Looks right.")).toBeVisible();
+  await page.getByRole("button", { name: /screenshot\.png/ }).first().click();
+  const img = page.locator('main img[src^="data:image/png"]').first();
+  await expect(img).toBeVisible();
+  expect(await img.evaluate((i: HTMLImageElement) => i.naturalWidth)).toBeGreaterThan(0);
+  expect(mock.rpcCalls.find((c) => c.method === "s-agy-img:readFile")?.params).toEqual({ path: "/home/denys/src/app/dist/screenshot.png" });
+  await expect(page.getByText("Empty file")).toHaveCount(0);
+  expect(violations).toEqual([]);
 });
