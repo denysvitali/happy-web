@@ -717,7 +717,7 @@ export function agentInfo(b: ToolBlock): AgentInfo {
   if (sandbox) settings.push(["Sandbox", SANDBOX[sandbox] ?? sandbox]);
   if (approval) settings.push(["Approval", APPROVAL[approval] ?? approval]);
   return {
-    title: field(i, "description") ?? str(m.nickname) ?? field(i, "agentId") ?? (b.synthetic ? "Sub-agent" : b.name),
+    title: field(i, "description") ?? str(m.nickname) ?? b.task?.title ?? field(i, "agentId") ?? (b.synthetic ? "Sub-agent" : b.name),
     type: session ? "Happy session" : (str(m.role) ?? sub),
     model: str(m.model) ?? (native ? undefined : str(i.model)),
     effort: str(m.reasoningEffort),

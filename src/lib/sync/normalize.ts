@@ -29,8 +29,8 @@ export type Item =
     }
   /** Background-agent lifecycle (Claude `system` task_* rows, legacy
    * `<task-notification>` user rows). `id` is the Task's tool-use id; legacy
-   * rows may only carry the task id. */
-  | { kind: "task"; id?: string; taskId?: string; status: string; summary?: string }
+   * rows may only carry the task id. `title` is an agent task's description. */
+  | { kind: "task"; id?: string; taskId?: string; status: string; summary?: string; title?: string }
   | { kind: "event"; text: string }
   /** An agent asks the user to sign it in (lib/sync/signIn.ts). */
   | { kind: "sign-in"; request: SignInRequest }
@@ -157,6 +157,8 @@ function taskEvent(data: Obj): Item | undefined {
   if (!id && !(shell && taskId)) return undefined;
   const item: Extract<Item, { kind: "task" }> = { kind: "task", status: s(data.status) ?? "running" };
   if (id) item.id = id;
+  const title = shell ? undefined : s(data.description);
+  if (title) item.title = title;
   return withTask(item, taskId, s(data.summary));
 }
 

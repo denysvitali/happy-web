@@ -217,3 +217,26 @@ export function backgroundJobs(blocks: readonly Block[]): ToolBlock[] {
   walk(blocks);
   return out;
 }
+
+export interface RunningAgent {
+  b: ToolBlock;
+  /** How many running agents it sits under. */
+  depth: number;
+}
+
+/** Sub-agents still running anywhere in the loaded chat, in transcript order. */
+export function runningAgents(blocks: readonly Block[]): RunningAgent[] {
+  const out: RunningAgent[] = [];
+  const walk = (bs: readonly Block[], depth: number) => {
+    for (const b of bs) {
+      if (b.type === "steps" || b.type === "work") walk(b.items, depth);
+      else if (b.type === "tool" && isAgent(b)) {
+        const live = agentStatus(b) === "running";
+        if (live) out.push({ b, depth });
+        walk(b.children, depth + (live ? 1 : 0));
+      }
+    }
+  };
+  walk(blocks, 0);
+  return out;
+}

@@ -25,7 +25,8 @@ import classes from "@/components/chat/chat.module.css";
 import type { ChatView, ToolBlock } from "@/lib/sync/chat";
 import type { ChatStore, OutgoingImage } from "@/lib/sync/chatStore";
 import { PlanChip } from "@/components/chat/plan";
-import { backgroundJobs, latestPlan, liveActivity } from "@/components/chat/tools/steps";
+import { backgroundJobs, latestPlan, liveActivity, runningAgents } from "@/components/chat/tools/steps";
+import { AgentsButton } from "@/components/chat/agents";
 import { useLink } from "@/components/shell/connection";
 import { sessionTodos } from "@/lib/sync/todos";
 import { agentOf, lifecycleNotice, type LifecycleNotice } from "@/lib/sync/sessionList";
@@ -437,6 +438,9 @@ export function ChatScreen() {
   const view = useChatView(store, session);
   const plan = useMemo(() => (view ? latestPlan(view.blocks) : undefined), [view]);
   const status = session ? statusOf(session, presence, now) : "idle";
+  const online = status === "thinking" || status === "active";
+  // A stopped session's agents are not running, whatever their last row said.
+  const agents = useMemo(() => (view && online ? runningAgents(view.blocks) : []), [view, online]);
   const offline = useLink(account) === "offline";
   const notice = useMemo(() => (session ? lifecycleNotice(session.meta) : null), [session]);
   const history = useMemo(() => (view ? sentHistory(view.blocks) : []), [view]);
@@ -529,11 +533,16 @@ export function ChatScreen() {
 
   return (
     <>
-      <SessionHeader session={session} status={status} onFind={() => setFindQuery((q) => (q === null ? "" : null))} />
+      <SessionHeader
+        session={session}
+        status={status}
+        onFind={() => setFindQuery((q) => (q === null ? "" : null))}
+        actions={<AgentsButton sessionId={session.id} agents={agents} />}
+      />
       <ResendContext.Provider value={session.archived ? null : resend}>
         {store && view ? (
           <AgentSession.Provider value={session.id}>
-            <Messages store={store} view={view} onPermission={onPermission} working={status === "thinking"} online={status === "thinking" || status === "active"} offline={offline} notice={notice} find={find} />
+            <Messages store={store} view={view} onPermission={onPermission} working={status === "thinking"} online={online} offline={offline} notice={notice} find={find} />
           </AgentSession.Provider>
         ) : (
           <div className={classes.scroller}>

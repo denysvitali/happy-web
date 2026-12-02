@@ -145,6 +145,9 @@ export interface ToolResult {
 export interface TaskState {
   status: string;
   summary?: string | undefined;
+  /** The task's description: names the agent when its spawn row is older
+   * than the loaded history. */
+  title?: string | undefined;
   at: number;
 }
 
@@ -464,9 +467,13 @@ export function buildView(state: ChatState, agentState: AgentState, halted = fal
         break;
       }
       case "task": {
-        const t = (item.id && tools.get(item.id)) || (item.taskId && tasks.get(item.taskId)) || undefined;
+        // A running agent whose spawn row (and children) predate the loaded
+        // history still surfaces through its progress ticks.
+        const live = item.id && item.title && !TASK_TERMINAL.has(item.status) ? anchor(item.id, at) : undefined;
+        const t = live || (item.id && tools.get(item.id)) || (item.taskId && tasks.get(item.taskId)) || undefined;
         // A late progress tick never reopens an agent that already ended.
-        if (t && !(t.task && TASK_TERMINAL.has(t.task.status))) t.task = { status: item.status, summary: item.summary ?? t.task?.summary, at };
+        if (t && !(t.task && TASK_TERMINAL.has(t.task.status)))
+          t.task = { status: item.status, summary: item.summary ?? t.task?.summary, title: item.title ?? t.task?.title, at };
         return;
       }
     }
@@ -540,7 +547,7 @@ function sameTool(a: ToolBlock, b: ToolBlock): boolean {
     a.at === b.at &&
     a.synthetic === b.synthetic &&
     a.prompt === b.prompt &&
-    (a.task === b.task || (!!a.task && !!b.task && a.task.status === b.task.status && a.task.summary === b.task.summary && a.task.at === b.task.at)) &&
+    (a.task === b.task || (!!a.task && !!b.task && a.task.status === b.task.status && a.task.summary === b.task.summary && a.task.title === b.task.title && a.task.at === b.task.at)) &&
     (ar === br ||
       (!!ar && !!br && ar.output === br.output && ar.isError === br.isError && ar.status === br.status && ar.at === br.at && ar.async === br.async && ar.interrupted === br.interrupted)) &&
     (ap === bp || (!!ap && !!bp && ap.status === bp.status && ap.decision === bp.decision && ap.reason === bp.reason)) &&

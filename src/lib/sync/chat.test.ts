@@ -374,6 +374,20 @@ describe("background agents", () => {
     expect(agentStatus(agent())).toBe("completed");
   });
 
+  it("surfaces a running agent spawned before the loaded history through its progress ticks", () => {
+    const tick = (status: string) => msg(lifecycle("task_progress", { task_id: "task-9", tool_use_id: "old", status, description: "Port slot C" }));
+    expect(normalizeRecord(lifecycle("task_progress", { task_id: "task-9", tool_use_id: "old", description: "Port slot C" })).items[0]).toMatchObject({ title: "Port slot C" });
+    let s = addMessages(emptyChat, [tick("running")]);
+    const agent = () => findTool(buildView(s, {}).blocks, "old")!;
+    expect(agent()).toMatchObject({ synthetic: true });
+    expect(agentInfo(agent()).title).toBe("Port slot C");
+    expect(agentStatus(agent())).toBe("running");
+    // A finished one from old history never opens a card.
+    expect(findTool(buildView(addMessages(emptyChat, [tick("completed")]), {}).blocks, "old")).toBeUndefined();
+    s = addMessages(s, [tick("completed")]);
+    expect(agentStatus(agent())).toBe("completed");
+  });
+
   it("keeps a background shell job running until its notification, after its turn", () => {
     const receipt = (id: string, text: string, extra: object = {}) =>
       claude({ type: "user", ...extra, message: { content: [{ type: "tool_result", tool_use_id: id, content: text }] } });

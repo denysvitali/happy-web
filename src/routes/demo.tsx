@@ -6,7 +6,9 @@ import { notifications } from "@mantine/notifications";
 import { Link } from "@tanstack/react-router";
 import { Activity, Archive, Bell, ChevronDown, CircleAlert, Copy, Folder, GitBranch, History, Laptop, Pencil, Plus, Sparkles, SquarePen, Trash2, WifiOff } from "lucide-react";
 import { useMemo, useState, type ReactNode } from "react";
+import { AgentsButton } from "@/components/chat/agents";
 import { BlockList } from "@/components/chat/blocks";
+import { runningAgents } from "@/components/chat/tools/steps";
 import { Composer } from "@/components/chat/composer";
 import { demoChat } from "@/components/chat/fixtures";
 import { QrCode } from "@/components/qr";
@@ -463,7 +465,10 @@ export function DemoScreen() {
           </div>
         </Section>
 
-        <Section title="Chat" note="Every block type: messages, tools, sub-agents, thinking, permissions, events.">
+        <Section title="Chat" note="Every block type: messages, tools, sub-agents, thinking, permissions, events. The header's running-agents button lists the live ones.">
+          <Group gap="xs">
+            <AgentsButton sessionId="demo" agents={runningAgents(view.blocks)} />
+          </Group>
           <Box style={{ borderRadius: "var(--happy-radius-xl)", background: "var(--happy-bg)", boxShadow: "var(--happy-shadow-md)", overflow: "hidden" }}>
             <Stack gap="sm" p="md">
               <BlockList blocks={view.blocks} onPermission={async (id, approved, decision) => void note(`permission ${id}: ${approved ? "allow" : "deny"}${decision ? ` (${decision})` : ""}`)} />

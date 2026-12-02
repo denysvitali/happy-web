@@ -1,6 +1,6 @@
 import { Ellipsis, GitCompare, Search } from "lucide-react";
 import { useNavigate } from "@tanstack/react-router";
-import { useMemo } from "react";
+import { useMemo, type ReactNode } from "react";
 import { useMachines, useNow } from "@/app/hooks";
 import { NavButton } from "@/components/shell/NavButton";
 import { PodBadge, SessionAvatar } from "@/components/status";
@@ -13,8 +13,9 @@ import { IconButton } from "@/ui/IconButton";
 import { SessionMenu } from "./SessionMenu";
 
 /** Chat pane header: back (phones), agent, title, and a status · project ·
- * machine line, so a truncated title still says which session this is. */
-export function SessionHeader({ session, status, onFind }: { session: SessionItem; status: SessionStatus; onFind?: () => void }) {
+ * machine line, so a truncated title still says which session this is.
+ * `actions` lead the trailing buttons. */
+export function SessionHeader({ session, status, onFind, actions }: { session: SessionItem; status: SessionStatus; onFind?: () => void; actions?: ReactNode }) {
   const navigate = useNavigate();
   const machines = useMachines().data;
   const now = useNow();
@@ -39,6 +40,7 @@ export function SessionHeader({ session, status, onFind }: { session: SessionIte
       </div>
       <div className={classes.headerTrailing}>
         <PodBadge pod={v.pod} />
+        {actions}
         {onFind && <IconButton label="Find in session" icon={<Search size={17} />} onClick={onFind} />}
         {canBrowseFiles(session) && (
           <IconButton label="Review Git changes" title="Review Git changes" icon={<GitCompare size={17} />} onClick={() => void navigate({ to: "/s/$sessionId/review", params: { sessionId: session.id } })} />

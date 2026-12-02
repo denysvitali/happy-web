@@ -238,6 +238,16 @@ for (const vp of VIEWPORTS) {
       await page.waitForTimeout(200);
       await shot(page, "10b-ops-dark");
       await page.emulateMedia({ colorScheme: "light" });
+      // Running agents: the header button lists them; a row opens the agent's page.
+      await page.getByRole("button", { name: "2 running agents" }).click();
+      const row = page.getByRole("dialog").getByRole("link", { name: /Tail the rebuild log/ });
+      await expect(row).toBeVisible();
+      await page.waitForTimeout(200);
+      await shot(page, "10d-ops-agents");
+      await row.click();
+      await expect(page.getByRole("link", { name: "Back to the chat" })).toBeVisible();
+      await page.getByRole("link", { name: "Back to the chat" }).click();
+      await expect(page.getByRole("button", { name: /^Question / })).toBeVisible();
       // A pending question with picks made (not sent).
       await page.getByRole("radio", { name: /Flash now/ }).click();
       await page.getByRole("checkbox", { name: /initramfs/ }).click();

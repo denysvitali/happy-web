@@ -64,7 +64,7 @@ export function AgentGlyph({ info, kind, size = 14 }: { info: AgentInfo; kind: "
 }
 
 /** "Grep s6e3fa7 in /etc/…": the agent's latest step, while it runs. */
-function Activity({ children }: { children: readonly Block[] }) {
+export function Activity({ children }: { children: readonly Block[] }) {
   const a = latestActivity(children);
   if (!a) return <span className={classes.agentNow}>Starting…</span>;
   if (a.kind === "text") return <span className={classes.agentNow}>{a.text}</span>;

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Block, ToolBlock } from "@/lib/sync/chat";
-import { backgroundJobs, liveActivity } from "./steps";
+import { backgroundJobs, liveActivity, runningAgents } from "./steps";
 
 const tool = (id: string, name: string, input: unknown, at: number, done?: number, extra: Partial<ToolBlock> = {}): ToolBlock => ({
   type: "tool",
@@ -49,5 +49,19 @@ describe("backgroundJobs", () => {
       job("agent", { name: "Agent" }),
     ];
     expect(backgroundJobs(blocks).map((b) => b.id)).toEqual(["live"]);
+  });
+});
+
+describe("runningAgents", () => {
+  it("lists running agents in order, nested ones deeper, through folds", () => {
+    const inner = tool("in", "Agent", { description: "Inner" }, 3);
+    const outer = tool("out", "Agent", { description: "Outer" }, 2, undefined, { children: [inner] });
+    const done = tool("done", "Agent", { description: "Done" }, 1, 5, { children: [tool("x", "Agent", { description: "Under done" }, 2)] });
+    const list = runningAgents([{ type: "work", key: "w", items: [done] }, user, outer]);
+    expect(list.map((a) => [a.b.id, a.depth])).toEqual([
+      ["x", 0],
+      ["out", 0],
+      ["in", 1],
+    ]);
   });
 });
