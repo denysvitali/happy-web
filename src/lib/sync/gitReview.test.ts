@@ -8,11 +8,14 @@ import { reviewChanges, reviewCommit, reviewCommits, reviewOutgoing, reviewPatch
 it("reviews Git from a nested session directory with literal filenames and separate index and working-tree patches", async () => {
   const root = mkdtempSync(join(tmpdir(), "happy-git-review-"));
   const cwd = join(root, "nested");
-  const git = (...args: string[]) => execFileSync("git", args, { cwd: root, encoding: "utf8" }).trim();
+  // A git hook (`commit -a`) exports GIT_INDEX_FILE and friends; they must
+  // not point the scratch repo's git at the outer one.
+  const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith("GIT_")));
+  const git = (...args: string[]) => execFileSync("git", args, { cwd: root, encoding: "utf8", env }).trim();
   const path = "change [1]'\n.txt";
   const write = (contents: string) => writeFileSync(join(root, path), contents);
   const bash: Parameters<typeof reviewChanges>[0] = async (command, stdin) => {
-    const result = spawnSync("sh", ["-c", command], { cwd, input: stdin, encoding: "utf8" });
+    const result = spawnSync("sh", ["-c", command], { cwd, input: stdin, encoding: "utf8", env });
     return { success: result.status === 0, exitCode: result.status ?? -1, stdout: result.stdout, stderr: result.stderr, error: "", stdoutTruncated: false };
   };
 
