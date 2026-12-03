@@ -62,4 +62,5 @@ it("reviews Git from a nested session directory with literal filenames and separ
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
-});
+  // Spawns ~20 real git processes: 5s is too tight on a loaded CI or dev host.
+}, 30_000);
