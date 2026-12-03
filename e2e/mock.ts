@@ -243,7 +243,9 @@ export function createMock() {
       const m = url.pathname.match(/^\/v3\/sessions\/([^/]+)\/messages$/);
       if (m && req.method() === "GET") {
         const after = Number(url.searchParams.get("after_seq") ?? 0);
-        return json({ messages: (messages[m[1]!] ?? []).filter((x) => x.seq > after), hasMore: false });
+        const limit = Number(url.searchParams.get("limit") ?? 100);
+        const rest = (messages[m[1]!] ?? []).filter((x) => x.seq > after);
+        return json({ messages: rest.slice(0, limit), hasMore: rest.length > limit });
       }
       if (m && req.method() === "POST") {
         const body = req.postDataJSON() as { messages: { content: string; localId: string }[] };

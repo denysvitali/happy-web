@@ -63,6 +63,9 @@ interface Find {
 
 const NO_REVEAL: ReadonlySet<string> = new Set();
 
+/** A row and its distance from the scroller's top edge. */
+type RowAnchor = { key: string; index: number; offset: number };
+
 function Messages({
   store,
   view,
@@ -107,23 +110,34 @@ function Messages({
   const latest = useRef(blocks);
   latest.current = blocks;
   const lastOwn = useRef<string | undefined>(undefined);
-  const anchor = useRef<{ key: string; index: number; offset: number } | null>(null);
+  const anchor = useRef<RowAnchor | null>(null);
+  /** The top visible row as of the last scroll; null while stuck to the bottom. */
+  const topRow = useRef<RowAnchor | null>(null);
+  const counted = useRef(0);
 
   useLayoutEffect(() => {
+    const count = messageCount(blocks);
+    const prev = counted.current;
+    counted.current = count;
     const last = blocks.at(-1);
     // Sending from further up brings you to your own message.
     if (last?.type === "user" && last.pending === "sending" && last.key !== lastOwn.current) {
       lastOwn.current = last.key;
       stick.current = true;
     }
-    const a = anchor.current;
+    // Older history prepended above a reader who scrolled up ("Load earlier",
+    // the open backfill): keep the row they were reading in place.
+    const explicit = anchor.current;
+    const a = explicit ?? (stick.current ? null : topRow.current);
     if (a) {
       const at = blocks.findIndex((b) => b.key === a.key);
       if (at > a.index) {
         restore(a.key, at, a.offset);
-        read.current = messageCount(blocks); // older history is not "new"
+        read.current += count - prev; // older history is not "new"
       }
-      if (at >= 0 && at !== a.index) anchor.current = null;
+      if (!explicit) {
+        if (at >= 0) topRow.current = { ...a, index: at };
+      } else if (at >= 0 && at !== a.index) anchor.current = null;
       return;
     }
     if (stick.current && blocks.length > 0) {
@@ -146,11 +160,16 @@ function Messages({
     requestAnimationFrame(() => fix(2));
   }
 
-  const loadOlder = (): Promise<void> => {
+  /** The first row whose bottom is below the scroller's top edge. */
+  function visibleTop(): RowAnchor | null {
     const el = parentRef.current;
     const top = el?.getBoundingClientRect().top ?? 0;
     const row = el && [...el.querySelectorAll<HTMLElement>("[data-key]")].find((r) => r.getBoundingClientRect().bottom > top + 1);
-    anchor.current = row ? { key: row.dataset.key!, index: Number(row.dataset.index), offset: row.getBoundingClientRect().top - top } : null;
+    return row ? { key: row.dataset.key!, index: Number(row.dataset.index), offset: row.getBoundingClientRect().top - top } : null;
+  }
+
+  const loadOlder = (): Promise<void> => {
+    anchor.current = visibleTop();
     stick.current = false;
     return store.loadOlder().finally(() => {
       // Nothing was prepended (error, or already complete): drop the anchor.
@@ -215,6 +234,7 @@ function Messages({
   const onScroll = (el: HTMLDivElement) => {
     const at = atBottom(el);
     stick.current = at;
+    topRow.current = at ? null : visibleTop();
     if (at) read.current = messageCount(latest.current);
     else if (!away) left.current = latest.current;
     setAway(!at);

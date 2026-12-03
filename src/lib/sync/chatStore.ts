@@ -21,7 +21,12 @@ import { Store } from "./store";
 import { contextUsageOf, reportedWindowsOf, type ContextUsage } from "./usage";
 import { tracer, type SpanContext } from "../trace/tracer";
 
+/** Initial window and "Load earlier" step, in messages. */
 const PAGE = 200;
+/** Newest messages fetched first on open. */
+const TAIL = 30;
+/** Older messages prepended per backfill step after the tail landed. */
+const CHUNK = 50;
 
 export interface ChatMeta {
   loading: boolean;
@@ -67,8 +72,10 @@ export class ChatStore {
   readonly windows = new Store<Record<string, number>>({});
   private chain: Promise<void> = Promise.resolve();
   private loaded = false;
-  /** open()'s first after_seq; undefined until open() is called. */
+  /** Oldest after_seq of the initial window; undefined until open(). */
   private start: number | undefined;
+  /** Where open()'s forward fill begins (newest TAIL messages). */
+  private tail: number | undefined;
   private texts = new Map<string, { text: string; opts: SendOptions | undefined; images: readonly OutgoingImage[] }>();
 
   constructor(
@@ -140,42 +147,75 @@ export class ChatStore {
   private fill(name: string): Promise<void> {
     return this.serial(() =>
       tracer.withSpan(name, { attributes: { "happy.component": "chat", "happy.session.id": this.sessionId } }, async (span) => {
-        const afterSeq = Math.max(this.start ?? 0, this.state.get().maxSeq);
+        const afterSeq = Math.max(this.tail ?? 0, this.state.get().maxSeq);
         span.setAttribute("happy.chat.after_seq", afterSeq);
         const count = await this.pageForward(afterSeq, span.context);
         span.setAttribute("happy.messages.count", count);
-        if (!this.loaded || this.meta.get().error) {
+        const firstSeq = this.firstLoaded();
+        if (!this.loaded) {
           this.loaded = true;
-          const first = this.state.get().messages[0]?.seq ?? 0;
-          this.meta.set({ loading: false, firstSeq: first });
+          const older = firstSeq - 1 > (this.start ?? 0);
+          this.meta.set({ loading: older, firstSeq });
+          if (older) void this.backfill();
+        } else if (this.meta.get().error) {
+          this.meta.update((m) => ({ ...m, error: undefined, firstSeq }));
         }
       }),
     );
   }
 
-  /** Initial load: the newest PAGE messages, then everything after them. */
+  private firstLoaded(): number {
+    return this.state.get().messages[0]?.seq ?? 0;
+  }
+
+  /** Initial load, newest first: the last TAIL messages render as soon as they
+   * land, then backfill() prepends older ones down to PAGE in CHUNK steps. */
   open(lastSeq: number | undefined): Promise<void> {
-    this.start = Math.max(0, (lastSeq ?? 0) - PAGE);
+    const last = lastSeq ?? 0;
+    this.start = Math.max(0, last - PAGE);
+    this.tail = Math.max(0, last - TAIL);
     return this.fill("chat.open");
   }
 
-  /** Prepends up to PAGE older messages in one update, so the view's scroll
-   * anchor survives even when the server splits them into several pages. */
+  /** One CHUNK of the initial window per serialized step, so catch-ups and
+   * sends interleave with it. A failure stops it; "Load earlier" remains. */
+  private backfill(): Promise<void> {
+    return this.serial(async () => {
+      const first = this.meta.get().firstSeq;
+      const start = this.start ?? 0;
+      try {
+        if (first - 1 > start) await this.prepend(Math.max(start, first - 1 - CHUNK), first);
+      } catch (e) {
+        this.meta.update((m) => ({ ...m, loading: false }));
+        throw e;
+      }
+      const more = this.meta.get().firstSeq - 1 > start;
+      if (more) void this.backfill();
+      else this.meta.update((m) => ({ ...m, loading: false }));
+    });
+  }
+
+  /** Fetches seqs in (after, before) — possibly split into several byte-capped
+   * pages — and prepends them in one update, so the view's scroll anchor
+   * holds. */
+  private async prepend(after: number, before: number): Promise<void> {
+    const rows: MessageRow[] = [];
+    for (let i = 0; i < 100 && after < before - 1; i++) {
+      const res = await this.api.getMessages(this.sessionId, after, before - 1 - after);
+      rows.push(...res.messages.filter((m) => m.seq < before));
+      const last = res.messages.at(-1);
+      if (!res.hasMore || !last || last.seq >= before - 1) break;
+      after = last.seq;
+    }
+    this.apply(await this.decryptRows(rows));
+    this.meta.update((m) => ({ ...m, firstSeq: this.firstLoaded() || m.firstSeq }));
+  }
+
+  /** "Load earlier": the PAGE messages before the oldest loaded one. */
   loadOlder(): Promise<void> {
     return this.serial(async () => {
       const first = this.meta.get().firstSeq;
-      if (first <= 1) return;
-      let after = Math.max(0, first - 1 - PAGE);
-      const rows: MessageRow[] = [];
-      for (let i = 0; i < 100; i++) {
-        const res = await this.api.getMessages(this.sessionId, after, PAGE);
-        rows.push(...res.messages.filter((m) => m.seq < first));
-        const last = res.messages.at(-1);
-        if (!res.hasMore || !last || last.seq >= first - 1) break;
-        after = last.seq;
-      }
-      this.apply(await this.decryptRows(rows));
-      this.meta.update((m) => ({ ...m, firstSeq: this.state.get().messages[0]?.seq ?? m.firstSeq }));
+      if (first > 1) await this.prepend(Math.max(0, first - 1 - PAGE), first);
     });
   }
 
