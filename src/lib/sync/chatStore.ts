@@ -67,6 +67,8 @@ export class ChatStore {
   readonly windows = new Store<Record<string, number>>({});
   private chain: Promise<void> = Promise.resolve();
   private loaded = false;
+  /** open()'s first after_seq; undefined until open() is called. */
+  private start: number | undefined;
   private texts = new Map<string, { text: string; opts: SendOptions | undefined; images: readonly OutgoingImage[] }>();
 
   constructor(
@@ -114,6 +116,9 @@ export class ChatStore {
     });
   }
 
+  /** Pages forward from `afterSeq`, applying each page as it lands: pages are
+   * byte-capped, so a long history streams in instead of arriving as one
+   * multi-MB response. */
   private async pageForward(afterSeq: number, traceParent?: SpanContext): Promise<number> {
     let after = afterSeq;
     let total = 0;
@@ -128,49 +133,55 @@ export class ChatStore {
     return total;
   }
 
-  /** Initial load: the newest PAGE messages, then everything after them. */
-  open(lastSeq: number | undefined): Promise<void> {
+  /** Forward fill shared by open and catch-up. Until the initial load has
+   * succeeded it resumes from what already landed, so a load that failed
+   * midway (timeout on a slow link) is retried by the next catch-up instead
+   * of leaving the chat dead until it is reopened. */
+  private fill(name: string): Promise<void> {
     return this.serial(() =>
-      tracer.withSpan(
-        "chat.open",
-        { attributes: { "happy.component": "chat", "happy.session.id": this.sessionId } },
-        async (span) => {
-          const start = Math.max(0, (lastSeq ?? 0) - PAGE);
-          const count = await this.pageForward(start, span.context);
+      tracer.withSpan(name, { attributes: { "happy.component": "chat", "happy.session.id": this.sessionId } }, async (span) => {
+        const afterSeq = Math.max(this.start ?? 0, this.state.get().maxSeq);
+        span.setAttribute("happy.chat.after_seq", afterSeq);
+        const count = await this.pageForward(afterSeq, span.context);
+        span.setAttribute("happy.messages.count", count);
+        if (!this.loaded || this.meta.get().error) {
           this.loaded = true;
           const first = this.state.get().messages[0]?.seq ?? 0;
           this.meta.set({ loading: false, firstSeq: first });
-          span.setAttribute("happy.messages.count", count);
-        },
-      ),
+        }
+      }),
     );
   }
 
+  /** Initial load: the newest PAGE messages, then everything after them. */
+  open(lastSeq: number | undefined): Promise<void> {
+    this.start = Math.max(0, (lastSeq ?? 0) - PAGE);
+    return this.fill("chat.open");
+  }
+
+  /** Prepends up to PAGE older messages in one update, so the view's scroll
+   * anchor survives even when the server splits them into several pages. */
   loadOlder(): Promise<void> {
     return this.serial(async () => {
       const first = this.meta.get().firstSeq;
       if (first <= 1) return;
-      const after = Math.max(0, first - 1 - PAGE);
-      const res = await this.api.getMessages(this.sessionId, after, PAGE);
-      this.apply(await this.decryptRows(res.messages.filter((m) => m.seq < first)));
+      let after = Math.max(0, first - 1 - PAGE);
+      const rows: MessageRow[] = [];
+      for (let i = 0; i < 100; i++) {
+        const res = await this.api.getMessages(this.sessionId, after, PAGE);
+        rows.push(...res.messages.filter((m) => m.seq < first));
+        const last = res.messages.at(-1);
+        if (!res.hasMore || !last || last.seq >= first - 1) break;
+        after = last.seq;
+      }
+      this.apply(await this.decryptRows(rows));
       this.meta.update((m) => ({ ...m, firstSeq: this.state.get().messages[0]?.seq ?? m.firstSeq }));
     });
   }
 
   catchUp(): Promise<void> {
-    if (!this.loaded) return this.chain;
-    return this.serial(() =>
-      tracer.withSpan(
-        "chat.catch_up",
-        { attributes: { "happy.component": "chat", "happy.session.id": this.sessionId } },
-        async (span) => {
-          const afterSeq = this.state.get().maxSeq;
-          span.setAttribute("happy.chat.after_seq", afterSeq);
-          const count = await this.pageForward(afterSeq, span.context);
-          span.setAttribute("happy.messages.count", count);
-        },
-      ),
-    );
+    if (this.start === undefined) return this.chain;
+    return this.fill("chat.catch_up");
   }
 
   /** Socket `new-message`; a seq gap triggers an HTTP catch-up. */

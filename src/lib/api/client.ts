@@ -17,6 +17,11 @@ import {
   type UsageQueryResponse,
 } from "./schemas";
 
+/** Byte budget per message page (server `max_bytes`): a long chat arrives as
+ * several small responses that each finish quickly on a slow link and render
+ * as they land, instead of one multi-MB body. */
+export const MESSAGE_PAGE_BYTES = 256 * 1024;
+
 export interface UsageQueryParams {
   sessionId?: string;
   startTime?: number;
@@ -120,10 +125,12 @@ export class ApiClient {
     return this.get(usageQueryResponse, "/v1/usage/query", { method: "POST", body: params, signal });
   }
 
-  /** GET /v3 messages strictly after `afterSeq` (server caps limit at 500). */
+  /** GET /v3 messages strictly after `afterSeq` (server caps limit at 500).
+   * Pages are also cut at MESSAGE_PAGE_BYTES, so `hasMore` can be true with
+   * fewer than `limit` rows: callers page on `hasMore`, never on the count. */
   getMessages(sessionId: string, afterSeq: number, limit = 200, signal?: AbortSignal, traceParent?: SpanContext) {
     return this.get(messagesV3Response, `/v3/sessions/${encodeURIComponent(sessionId)}/messages`, {
-      query: { after_seq: Math.max(0, afterSeq), limit },
+      query: { after_seq: Math.max(0, afterSeq), limit, max_bytes: MESSAGE_PAGE_BYTES },
       signal,
       traceParent,
     });
