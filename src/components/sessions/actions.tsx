@@ -87,7 +87,17 @@ function createActions(account: Account, qc: QueryClient, isViewing: (id: string
     );
   const doUnarchive = (s: SessionItem, errTitle: string | null = "Couldn't unarchive session") =>
     optimistic(qc, s.id, (x) => ({ ...x, archived: false }), (x) => ({ ...x, archived: true }), () => account.unarchive(s), errTitle);
-  const doStop = (s: SessionItem) => account.stopSession(s.meta.machineId!, s.id);
+  // One stop per session at a time. A stop can take a while (the daemon
+  // waits until the Pod is gone); a repeated Stop joins the running one
+  // instead of racing it into a confusing second result.
+  const stopping = new Map<string, Promise<{ message: string }>>();
+  const doStop = (s: SessionItem) => {
+    const running = stopping.get(s.id);
+    if (running) return running;
+    const p = account.stopSession(s.meta.machineId!, s.id).finally(() => stopping.delete(s.id));
+    stopping.set(s.id, p);
+    return p;
+  };
   const doDelete = async (s: SessionItem, errTitle: string | null = "Couldn't delete session"): Promise<boolean> => {
     if (isViewing(s.id)) goHome();
     await qc.cancelQueries({ queryKey: sessionsKey });
@@ -157,16 +167,23 @@ function createActions(account: Account, qc: QueryClient, isViewing: (id: string
     stop(s) {
       const machineId = s.meta.machineId;
       if (!machineId) return;
+      if (stopping.has(s.id)) {
+        notifications.show({ message: "Already stopping this session…", autoClose: 2000 });
+        return;
+      }
       modals.openConfirmModal({
         title: "Stop this session?",
         children: <Text size="sm">The agent process is stopped. The conversation is kept; send a message later to continue it.</Text>,
         labels: { confirm: "Stop", cancel: "Cancel" },
         confirmProps: { color: "red" },
-        onConfirm: () =>
+        onConfirm: () => {
+          const id = notifications.show({ loading: true, autoClose: false, withCloseButton: false, message: "Stopping session…" });
           void doStop(s).then(
-            () => notifications.show({ message: "Session stopped", autoClose: 2000 }),
-            (e: unknown) => fail("Couldn't stop session", e),
-          ),
+            (res) => notifications.update({ id, loading: false, autoClose: 2000, withCloseButton: true, message: res.message || "Session stopped" }),
+            (e: unknown) =>
+              notifications.update({ id, loading: false, autoClose: false, withCloseButton: true, color: "red", title: "Couldn't stop session", message: e instanceof Error ? e.message : String(e) }),
+          );
+        },
       });
     },
 
