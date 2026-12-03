@@ -3,8 +3,10 @@
 // ciphertext.
 import { normalizeApiPath, tracer, type SpanContext } from "../trace/tracer";
 
-/** Bounds requests so half-open HTTP/2 connections after sleep/network switch
- * fail and retry instead of hanging the session list or chat catch-up forever. */
+/** Bounds silence, not total duration: the response headers must arrive, and
+ * then the body must keep making progress, within this window. That still
+ * fails half-open HTTP/2 connections after sleep/network switch, but never a
+ * slow link mid-download (a 200-message page can be ~1 MB). */
 export const DEFAULT_HTTP_TIMEOUT_MS = 20_000;
 
 export class HttpError extends Error {
@@ -114,13 +116,17 @@ async function attempt(baseUrl: string, path: string, method: string, opts: Requ
     if (opts.signal.aborted) ctrl.abort(opts.signal.reason);
     else opts.signal.addEventListener("abort", onCallerAbort, { once: true });
   }
-  const timer =
-    timeoutMs > 0
-      ? setTimeout(() => {
-          timedOut = true;
-          ctrl.abort();
-        }, timeoutMs)
-      : undefined;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  // Re-armed on every body chunk, so only a stalled transfer times out.
+  const arm = () => {
+    if (timeoutMs <= 0) return;
+    clearTimeout(timer);
+    timer = setTimeout(() => {
+      timedOut = true;
+      ctrl.abort();
+    }, timeoutMs);
+  };
+  arm();
 
   try {
     const res = await fetch(url, {
@@ -147,9 +153,9 @@ async function attempt(baseUrl: string, path: string, method: string, opts: Requ
       span.recordError(err);
       throw err;
     }
+    const out = res.status === 204 ? null : (JSON.parse(await readBody(res, arm)) as unknown);
     span.setOk();
-    if (res.status === 204) return null;
-    return await res.json();
+    return out;
   } catch (err) {
     if (err instanceof HttpError) throw err;
     if (timedOut) {
@@ -163,5 +169,19 @@ async function attempt(baseUrl: string, path: string, method: string, opts: Requ
     clearTimeout(timer);
     opts.signal?.removeEventListener("abort", onCallerAbort);
     span.end();
+  }
+}
+
+/** Reads the body as text, calling `progress` on every received chunk. */
+async function readBody(res: Response, progress: () => void): Promise<string> {
+  if (!res.body) return await res.text();
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  let text = "";
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) return text + decoder.decode();
+    progress();
+    text += decoder.decode(value, { stream: true });
   }
 }

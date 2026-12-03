@@ -60,6 +60,51 @@ describe("requestJson", () => {
     expect(span?.attributes["happy.http.timed_out"]).toBe(true);
   });
 
+  /** A 200 whose body arrives as `chunks`, one every `everyMs`; then stalls if `stall`. */
+  function slowBody(chunks: string[], everyMs: number, stall = false) {
+    return vi.fn((_url: URL, init?: RequestInit) => {
+      const enc = new TextEncoder();
+      let i = 0;
+      let t: ReturnType<typeof setTimeout> | undefined;
+      const body = new ReadableStream<Uint8Array>({
+        start(c) {
+          init?.signal?.addEventListener("abort", () => {
+            clearTimeout(t);
+            c.error(new DOMException("aborted", "AbortError"));
+          });
+        },
+        pull(c) {
+          if (i === chunks.length) {
+            if (!stall) c.close();
+            return stall ? new Promise<void>(() => {}) : undefined;
+          }
+          return new Promise<void>((resolve) => {
+            t = setTimeout(() => {
+              c.enqueue(enc.encode(chunks[i++]));
+              resolve();
+            }, everyMs);
+          });
+        },
+      });
+      return Promise.resolve(new Response(body, { status: 200 }));
+    });
+  }
+
+  it("keeps a slow but progressing download alive past timeoutMs", async () => {
+    vi.stubGlobal("fetch", slowBody(['{"messages":', "[1,2", ",3]", "}"], 4_000));
+    const p = requestJson("https://h.example", "/v3/sessions/x/messages", { timeoutMs: 5_000, retries: 0 });
+    await vi.advanceTimersByTimeAsync(16_000);
+    await expect(p).resolves.toEqual({ messages: [1, 2, 3] });
+  });
+
+  it("times out a body that stops making progress", async () => {
+    vi.stubGlobal("fetch", slowBody(['{"messages":'], 1_000, true));
+    const p = requestJson("https://h.example", "/v3/sessions/x/messages", { timeoutMs: 5_000, retries: 0 });
+    const caught = p.catch((e: unknown) => e);
+    await vi.advanceTimersByTimeAsync(6_000);
+    expect(await caught).toBeInstanceOf(TimeoutError);
+  });
+
   it("retries a GET once after a timeout (rollout routed it to a dying pod)", async () => {
     let calls = 0;
     vi.stubGlobal(
