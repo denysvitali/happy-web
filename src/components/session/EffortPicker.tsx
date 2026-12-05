@@ -68,9 +68,9 @@ export function EffortPicker({ sw }: { sw: SessionSwitch }) {
               disabled={steps.length < 2}
               marks={steps.map((s, i) => ({ value: i, label: SHORT[s.value] ?? s.label }))}
               thumbLabel="Reasoning effort"
-              thumbProps={{ "aria-valuetext": current.label }}
+              thumbValueText={(v) => steps[v]?.label ?? ""}
             />
-            <Text size="xs" c="dimmed" mt={28}>
+            <Text size="xs" c="dimmed" mt={36}>
               {sw.effortPending ? "Switches with your next message." : joined ? "Higher thinks longer and costs more. Auto uses the model's own default." : "Higher thinks longer and costs more."}
             </Text>
           </>

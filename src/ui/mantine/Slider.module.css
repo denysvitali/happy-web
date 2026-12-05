@@ -1,7 +1,7 @@
-/* iOS slider: thin fill track, accent bar, raised white thumb, quiet ticks. */
+/* iOS slider: thin fill track, accent bar, raised white thumb, quiet ticks.
+   Track and thumb sizes are theme `vars` (src/theme.ts). Ticks are 6px dots
+   centred on the 4px track. */
 .root {
-  --slider-size: 4px;
-  --slider-thumb-size: 22px;
   --slider-radius: var(--happy-radius-pill);
   --slider-color: var(--happy-accent);
   --slider-track-bg: var(--happy-fill-2);
@@ -14,6 +14,7 @@
 }
 .thumb:focus-visible { outline: none; box-shadow: var(--happy-focus-ring); }
 .mark { width: 6px; height: 6px; border: 0; background-color: var(--happy-separator-strong); transform: translateX(-1px) translateY(-1px); }
-.mark[data-filled] { background-color: var(--happy-on-accent); opacity: 0.85; }
+/* Under the bar the ticks would read as holes: the bar alone shows the value. */
+.mark[data-filled] { opacity: 0; }
 .markLabel { margin-top: 8px; font-size: var(--happy-text-caption); color: var(--happy-label-3); white-space: nowrap; }
 .label { background-color: var(--happy-tooltip-bg); color: var(--happy-tooltip-label); font-size: var(--happy-text-caption); }

@@ -45,7 +45,8 @@ export const theme = createTheme({
     Pill: Pill.extend({ classNames: pill }),
     Popover: Popover.extend({ classNames: popover, defaultProps: { shadow: "lg", offset: 8, transitionProps: { transition: "pop", duration: 160 } } }),
     Checkbox: Checkbox.extend({ classNames: checkbox }),
-    Slider: Slider.extend({ classNames: slider }),
+    // Size vars go through `vars`: Mantine writes them inline, over any class.
+    Slider: Slider.extend({ classNames: slider, vars: () => ({ root: { "--slider-size": "4px", "--slider-thumb-size": "22px" } }) }),
     Switch: Switch.extend({ classNames: switchClasses, defaultProps: { size: "md", withThumbIndicator: false } }),
     Kbd: Kbd.extend({ classNames: kbd }),
     CloseButton: CloseButton.extend({ classNames: closeButton }),
