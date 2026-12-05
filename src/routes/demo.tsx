@@ -1,6 +1,6 @@
 // /components-demo: the design system's building blocks with sample data, no
 // account needed. Every src/ui piece appears here with its states.
-import { ActionIcon, Autocomplete, Badge, Box, Button, Checkbox, Code, Group, Kbd, Loader, Menu, Popover, SegmentedControl, Select, Stack, Switch, TagsInput, Text, Textarea, TextInput, Tooltip, useMantineColorScheme } from "@mantine/core";
+import { ActionIcon, Autocomplete, Badge, Box, Button, Checkbox, Code, Group, Kbd, Loader, Menu, Popover, SegmentedControl, Select, Slider, Stack, Switch, TagsInput, Text, Textarea, TextInput, Tooltip, useMantineColorScheme } from "@mantine/core";
 import { modals } from "@mantine/modals";
 import { notifications } from "@mantine/notifications";
 import { Link } from "@tanstack/react-router";
@@ -275,6 +275,7 @@ export function DemoScreen() {
               <Kbd>Ctrl/⌘</Kbd> <Kbd>Enter</Kbd> to send
             </Text>
           </Group>
+          <Slider maw={280} mx="sm" mb="lg" min={0} max={3} defaultValue={2} label={null} marks={["Auto", "Low", "Med", "High"].map((label, value) => ({ value, label }))} thumbLabel="Slider" />
         </Section>
 
         <Section title="Menus & popovers" note="Menus highlight in accent; destructive rows in red. Rows grow to 40px on touch screens.">

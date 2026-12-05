@@ -7,6 +7,7 @@ import { contextWindowFor, findProfile, sessionProfileId } from "@/lib/sync/prof
 import { canSwitchProvider } from "@/lib/sync/spawn";
 import { ContextMeter } from "./ContextMeter";
 import { DaybreakPicker } from "./DaybreakPicker";
+import { EffortPicker } from "./EffortPicker";
 import type { SessionSwitch } from "./hooks";
 import { ModelPicker } from "./ModelPicker";
 import { PermissionPicker } from "./PermissionPicker";
@@ -27,7 +28,8 @@ function Model({ sw, store }: { sw: SessionSwitch; store: ChatStore }) {
   return <ModelPicker sw={sw} running={useStore(store.context)?.model} />;
 }
 
-/** One row above the composer: controls (permission mode, provider, model)
+/** One row above the composer: controls (permission mode, provider, model,
+ * effort)
  * on the left, status (`children`, e.g. the plan, then context) on the right. */
 export function SessionToolbar({ session, sw, store, children }: { session: SessionItem; sw: SessionSwitch; store: ChatStore | null; children?: ReactNode }) {
   return (
@@ -35,6 +37,7 @@ export function SessionToolbar({ session, sw, store, children }: { session: Sess
       <PermissionPicker sw={sw} />
       {canSwitchProvider(session) && <ProviderPicker session={session} sw={sw} />}
       {store ? <Model sw={sw} store={store} /> : <ModelPicker sw={sw} />}
+      <EffortPicker sw={sw} />
       {sw.kind === "codex" && session.meta.codexCyberAccess && <DaybreakPicker status={session.meta.codexCyberAccess} sw={sw} />}
       <span className={classes.spacer} />
       {children}

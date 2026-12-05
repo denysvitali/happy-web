@@ -75,11 +75,12 @@ export interface ModelChoice {
 }
 
 export interface ModelGroup {
+  /** The base selection (no effort). */
   id: string;
   label: string;
   description?: string | undefined;
-  /** The base model, then its effort variants. */
-  choices: ModelChoice[];
+  /** Claude/Codex: the efforts this model takes, lowest first. */
+  efforts: Effort[];
 }
 
 export interface Catalog {
@@ -90,16 +91,9 @@ export interface Catalog {
   notice?: string | undefined;
 }
 
-function group(id: string, label: string, efforts: string[], description?: string): ModelGroup {
-  return {
-    id,
-    label,
-    description,
-    choices: [{ value: id, label }, ...efforts.map((e) => ({ value: withEffort(id, e), label: `${label} · ${effortLabel(e)}` }))],
-  };
-}
+const sortEfforts = (raw: unknown[]): Effort[] => EFFORTS.filter((e) => raw.includes(e));
 
-const defaultGroup = (): ModelGroup => ({ id: DEFAULT_MODEL, label: "Default", choices: [{ value: DEFAULT_MODEL, label: "Default" }] });
+const defaultGroup = (): ModelGroup => ({ id: DEFAULT_MODEL, label: "Default", efforts: [] });
 
 const CLAUDE_TIERS: [string, string][] = [
   ["opus", "Opus"],
@@ -109,7 +103,8 @@ const CLAUDE_TIERS: [string, string][] = [
 ];
 
 /** `metadata.claudeModels` = `[{id, name, description?, efforts}]`; without a
- * catalog, the built-in tiers. */
+ * catalog, the built-in tiers. Default never takes an effort: happy-cli-go
+ * rewrites `default:<effort>` to a fixed model (`NormalizeClaudeModel`). */
 export function claudeCatalog(raw: unknown[] | undefined): Catalog {
   const groups = [defaultGroup()];
   const seen = new Set([DEFAULT_MODEL]);
@@ -120,10 +115,9 @@ export function claudeCatalog(raw: unknown[] | undefined): Catalog {
     if (id === DEFAULT_MODEL) groups[0]!.description ??= str(m.description);
     if (!id || seen.has(id)) continue;
     seen.add(id);
-    const efforts = Array.isArray(m.efforts) ? [...new Set(m.efforts.filter((e): e is Effort => typeof e === "string" && isEffort(e)))] : [];
-    groups.push(group(id, str(m.name) ?? id, efforts, str(m.description)));
+    groups.push({ id, label: str(m.name) ?? id, description: str(m.description), efforts: sortEfforts(Array.isArray(m.efforts) ? m.efforts : []) });
   }
-  if (groups.length === 1) for (const [id, label] of CLAUDE_TIERS) groups.push(group(id, label, []));
+  if (groups.length === 1) for (const [id, label] of CLAUDE_TIERS) groups.push({ id, label, efforts: [] });
   return { groups };
 }
 
@@ -142,16 +136,10 @@ export function codexCatalog(res: unknown): Catalog | null {
     if (m.showInPicker === false || m.hidden === true || HIDDEN.has(String(m.visibility ?? "").toLowerCase())) continue;
     seen.add(slug);
     const levels = Array.isArray(m.supported_reasoning_levels) ? m.supported_reasoning_levels : Array.isArray(m.supportedReasoningEfforts) ? m.supportedReasoningEfforts : [];
-    const efforts = [
-      ...new Set(
-        levels
-          .map((l) => (typeof l === "string" ? l : isObj(l) ? str(l.effort) : undefined))
-          .filter((e): e is Effort => typeof e === "string" && isEffort(e)),
-      ),
-    ];
+    const efforts = sortEfforts(levels.map((l) => (typeof l === "string" ? l : isObj(l) ? str(l.effort) : undefined)));
     const def = str(m.default_reasoning_level) ?? str(m.defaultReasoningEffort);
     const label = str(m.display_name) ?? str(m.displayName) ?? slug;
-    groups.push(group(slug, label, efforts, def && isEffort(def) ? `Default effort: ${effortLabel(def)}` : str(m.description)));
+    groups.push({ id: slug, label, efforts, description: def && isEffort(def) ? `Default effort: ${effortLabel(def)}` : str(m.description) });
   }
   return { groups, notice: str(res.error) };
 }
@@ -169,19 +157,18 @@ function idNameList(raw: unknown[] | undefined): ModelChoice[] {
   return out;
 }
 
+const plainGroups = (list: ModelChoice[]): ModelGroup[] => list.map((c) => ({ id: c.value, label: c.label, efforts: [] }));
+
 /** Prime Agent: model ids may contain colons, so efforts never ride in the
  * selection string; they are sent as `meta.reasoning_effort`. */
 export function primeCatalog(models: unknown[] | undefined, efforts: unknown[] | undefined): Catalog {
-  return {
-    groups: idNameList(models).map((c) => ({ id: c.value, label: c.label, choices: [c] })),
-    efforts: idNameList(efforts),
-  };
+  return { groups: plainGroups(idNameList(models)), efforts: idNameList(efforts) };
 }
 
 /** OpenCode (`metadata.opencodeModels`) and Antigravity (`agyModels`): the
  * `{id, name}` list the agent advertises over ACP. */
 export function listedCatalog(models: unknown[] | undefined): Catalog {
-  return { groups: idNameList(models).map((c) => ({ id: c.value, label: c.label, choices: [c] })) };
+  return { groups: plainGroups(idNameList(models)) };
 }
 
 /** `get-agy-models` → `{success, models: [{id, name}], error?}`; fetched from
@@ -192,36 +179,47 @@ export function agyCatalog(res: unknown): Catalog | null {
   return { ...listedCatalog(res.models), notice: str(res.error) };
 }
 
-export function findChoice(catalog: Catalog, value: string): ModelChoice | undefined {
-  for (const g of catalog.groups) {
-    const c = g.choices.find((x) => x.value === value);
-    if (c) return c;
-  }
-  return undefined;
+export const findGroup = (catalog: Catalog, id: string): ModelGroup | undefined => catalog.groups.find((g) => g.id === id);
+
+/** Claude and Codex carry the effort inside the model selection. */
+export const effortInSelection = (kind: AgentKind) => kind === "claude" || kind === "codex";
+
+/** A selection split into model and effort, per the agent's grammar. */
+export function splitSelection(kind: AgentKind, sel: string): { base: string; effort?: string | undefined } {
+  return effortInSelection(kind) ? parseSelection(sel) : { base: sel };
+}
+
+/** The effort steps (lowest first) for a model, or none. A model the user
+ * typed in (`picked`) that the catalog does not know gets every step: the
+ * daemon parses them all. An unlisted *active* id gets none: it may be a stale
+ * guess (`chipLabel`), and an effort-only switch would pin it. */
+export function effortScale(kind: AgentKind, catalog: Catalog, base: string, picked = false): ModelChoice[] {
+  if (kind === "prime") return catalog.efforts ?? [];
+  if (!effortInSelection(kind) || base === DEFAULT_MODEL) return [];
+  const efforts = findGroup(catalog, base)?.efforts ?? (picked ? EFFORTS : []);
+  return efforts.map((e) => ({ value: e, label: effortLabel(e) }));
 }
 
 /** Human label for a selection, even one the catalog does not list. */
 export function selectionLabel(catalog: Catalog, sel: string | undefined): string {
   if (!sel || sel === DEFAULT_MODEL) return "Default";
-  const hit = findChoice(catalog, sel);
+  const hit = findGroup(catalog, sel);
   if (hit) return hit.label;
   const { base, effort } = parseSelection(sel);
-  const baseLabel = catalog.groups.find((g) => g.id === base)?.label ?? base;
+  const baseLabel = findGroup(catalog, base)?.label ?? base;
   return effort ? `${baseLabel} · ${effortLabel(effort)}` : baseLabel;
 }
 
-/** The picker chip: the selection, except where the transcript knows better.
- * "Default" shows the model that answers (`running`, the newest main-thread
- * `message.model`), and so does a concrete id the catalog does not offer:
- * such ids may be a stale guess (older daemons recorded `claude-sonnet-5-5`
- * for every Default spawn) and `running` is what actually answers. */
-export function chipLabel(catalog: Catalog, sel: string, running: string | undefined): string {
-  const actual = running && running !== "<synthetic>" ? (findChoice(catalog, running)?.label ?? modelLabel(running)) : undefined;
-  if (!actual) return selectionLabel(catalog, sel);
-  if (sel === DEFAULT_MODEL) return actual;
-  const { base, effort } = parseSelection(sel);
-  if (findChoice(catalog, sel) || catalog.groups.some((g) => g.id === base)) return selectionLabel(catalog, sel);
-  return effort ? `${actual} · ${effortLabel(effort)}` : actual;
+/** The model chip (`base`: no effort): the selection, except where the
+ * transcript knows better. "Default" shows the model that answers (`running`,
+ * the newest main-thread `message.model`), and so does a concrete id the
+ * catalog does not offer: such ids may be a stale guess (older daemons
+ * recorded `claude-sonnet-5-5` for every Default spawn) and `running` is what
+ * actually answers. */
+export function chipLabel(catalog: Catalog, base: string, running: string | undefined): string {
+  const actual = running && running !== "<synthetic>" ? (findGroup(catalog, running)?.label ?? modelLabel(running)) : undefined;
+  if (!actual || (base !== DEFAULT_MODEL && findGroup(catalog, base))) return selectionLabel(catalog, base);
+  return actual;
 }
 
 // ---- permission modes ---------------------------------------------------------
@@ -280,13 +278,32 @@ export function codexCyberProgram(value: string | undefined): CodexCyberProgram 
   return value !== undefined && Object.hasOwn(CODEX_CYBER_PROGRAMS, value) ? value as CodexCyberProgram : undefined;
 }
 
-export interface Switch {
-  codexCyberAccessProgram?: CodexCyberProgram | undefined;
-  /** Pending model selection, if the user picked one. */
+/** A model/effort pick not sent yet, over what the session runs. */
+export interface Pick {
+  /** Base selection (no effort). */
   model?: string | undefined;
-  /** Prime Agent reasoning effort, if the user picked one. */
-  reasoningEffort?: string | undefined;
+  /** "" = the model's own default (no effort). */
+  effort?: string | undefined;
+}
+
+export interface Switch extends Pick {
+  codexCyberAccessProgram?: CodexCyberProgram | undefined;
+  /** The selection the session runs (Claude/Codex: may carry an effort). */
+  activeModel: string;
+  /** Prime Agent: the effort the session reports. */
+  activeEffort?: string | undefined;
   permissionMode: string;
+}
+
+/** What the pickers show: the pick over the active selection. A model switch
+ * keeps the effort (picked or carried) only if the new model takes it. */
+export function resolvePick(kind: AgentKind, catalog: Catalog, sw: Switch): { model: string; effort: string | undefined; efforts: ModelChoice[] } {
+  const active = splitSelection(kind, sw.activeModel);
+  const model = sw.model ?? active.base;
+  const efforts = effortScale(kind, catalog, model, sw.model !== undefined);
+  let effort = sw.effort !== undefined ? sw.effort || undefined : effortInSelection(kind) ? active.effort : sw.activeEffort;
+  if (sw.model !== undefined && effort && !efforts.some((e) => e.value === effort)) effort = undefined;
+  return { model, effort, efforts };
 }
 
 /** What `ChatStore.send` puts on the user message. `model: null` = no change. */
@@ -297,17 +314,20 @@ export interface SendOptions {
   reasoningEffort?: string | undefined;
 }
 
-/** Resolves a switch for sending. `default` and models the agent cannot
- * take become `model: null` ("no change"). */
+/** Resolves a switch for sending. Picks that change nothing, `default` and
+ * models the agent cannot take become `model: null` ("no change"). */
 export function sendOptions(kind: AgentKind, catalog: Catalog, sw: Switch): SendOptions {
-  let model: string | null = sw.model && sw.model !== DEFAULT_MODEL ? sw.model : null;
-  if (model && (kind === "opencode" || kind === "agy" || kind === "prime") && !findChoice(catalog, model)) model = null;
-  if (kind === "other") model = null;
+  let model: string | null = null;
+  if (effortInSelection(kind) && (sw.model !== undefined || sw.effort !== undefined)) {
+    const r = resolvePick(kind, catalog, sw);
+    const sel = r.effort && r.model !== DEFAULT_MODEL ? withEffort(r.model, r.effort) : r.model;
+    model = sel === DEFAULT_MODEL || sel === sw.activeModel ? null : sel;
+  } else if (sw.model && sw.model !== DEFAULT_MODEL && (kind === "opencode" || kind === "agy" || kind === "prime") && findGroup(catalog, sw.model)) {
+    model = sw.model;
+  }
   const out: SendOptions = { model, permissionMode: sw.permissionMode };
   if (kind === "codex" && sw.codexCyberAccessProgram) out.codexCyberAccessProgram = sw.codexCyberAccessProgram;
-  if (kind === "prime" && sw.reasoningEffort && catalog.efforts?.some((e) => e.value === sw.reasoningEffort)) {
-    out.reasoningEffort = sw.reasoningEffort;
-  }
+  if (kind === "prime" && sw.effort && catalog.efforts?.some((e) => e.value === sw.effort)) out.reasoningEffort = sw.effort;
   return out;
 }
 

@@ -10,13 +10,20 @@ import {
   codexCatalog,
   currentPermissionMode,
   DEFAULT_MODEL,
+  effortInSelection,
   listedCatalog,
   primeCatalog,
+  resolvePick,
+  selectionLabel,
   sendOptions,
+  splitSelection,
   type AgentKind,
   type Catalog,
   type CodexCyberProgram,
+  type ModelChoice,
+  type Pick,
   type SendOptions,
+  type Switch,
 } from "@/lib/sync/models";
 import { findProfile, gatewayModels, sessionProfileId, usesAccountLogin } from "@/lib/sync/profiles";
 import { parseAgyUsage, parseClaudeUsage, parseCodexUsage, usageProvider, type UsageProvider, type UsageSummary } from "@/lib/sync/usage";
@@ -110,11 +117,8 @@ export function useCatalog(session: SessionItem, kind: AgentKind): { catalog: Ca
   return { catalog, loading };
 }
 
-interface Local {
+interface Local extends Pick {
   sessionId: string;
-  /** Picked, not yet sent. */
-  model?: string | undefined;
-  effort?: string | undefined;
   /** Sent with a message; shown until metadata moves off `sentOver`. */
   sentModel?: string | undefined;
   sentEffort?: string | undefined;
@@ -127,15 +131,25 @@ export interface SessionSwitch {
   kind: AgentKind;
   catalog: Catalog;
   catalogLoading: boolean;
-  /** The model the session runs (or will run once the sent switch lands). */
+  /** The selection the session runs (or will once the sent switch lands);
+   * Claude/Codex: may carry an effort. */
   activeModel: string;
-  /** What the picker shows: pending, else active. */
+  /** What the pickers show: the pick, else the active model (no effort)… */
   model: string;
+  /** …and its effort (undefined: the model's own default). */
   effort: string | undefined;
-  /** A switch is waiting for the next message. */
+  /** Effort steps the shown model takes, lowest first. */
+  efforts: ModelChoice[];
+  /** A model switch is waiting for the next message. */
   pending: boolean;
+  /** An effort switch is waiting for the next message. */
+  effortPending: boolean;
+  /** What the next message switches to ("Opus · High effort"), if anything. */
+  pendingLabel: string | undefined;
   permissionMode: string;
+  /** A base model; Claude/Codex selections with an effort set both. */
   setModel(v: string): void;
+  /** "" = the model's own default. */
   setEffort(v: string): void;
   setPermissionMode(v: string): void;
   cyberProgram: CodexCyberProgram | undefined;
@@ -157,35 +171,37 @@ export function useSessionSwitch(session: SessionItem): SessionSwitch {
   const update = (patch: Partial<Local>) => setLocal((p) => ({ ...(p.sessionId === session.id ? p : { sessionId: session.id }), ...patch }));
 
   const metaModel = session.meta.model || DEFAULT_MODEL;
-  const metaEffort = session.meta.reasoningEffort;
   const sentValid = local.sentOver === metaModel;
   const activeModel = (sentValid ? local.sentModel : undefined) ?? metaModel;
-  const activeEffort = (sentValid ? local.sentEffort : undefined) ?? metaEffort;
+  const activeEffort = (sentValid ? local.sentEffort : undefined) ?? session.meta.reasoningEffort;
   const permissionMode = local.mode ?? currentPermissionMode(kind, session.meta.permissionMode);
-  const model = local.model ?? activeModel;
-  const effort = local.effort ?? activeEffort;
+  const sw = (p: Pick): Switch => ({ ...p, activeModel, activeEffort, permissionMode, codexCyberAccessProgram: session.meta.codexCyberAccess && local.cyberProgram?.value });
+  const shown = resolvePick(kind, catalog, sw(local));
+  const active = splitSelection(kind, activeModel);
+  const activeEff = (effortInSelection(kind) ? active.effort : activeEffort) ?? "";
 
   return {
     kind,
     catalog,
     catalogLoading: loading,
     activeModel,
-    model,
-    effort,
-    pending: local.model !== undefined || local.effort !== undefined,
+    model: shown.model,
+    effort: shown.effort,
+    efforts: shown.efforts,
+    pending: local.model !== undefined,
+    effortPending: local.effort !== undefined,
+    pendingLabel: pendingLabel(catalog, local, shown),
     permissionMode,
-    setModel: (v) => update({ model: v === activeModel ? undefined : v }),
-    setEffort: (v) => update({ effort: v === activeEffort ? undefined : v }),
+    setModel: (v) => {
+      const { base, effort } = splitSelection(kind, v);
+      update({ model: base === active.base ? undefined : base, ...(effort ? { effort: effort === activeEff ? undefined : effort } : {}) });
+    },
+    setEffort: (v) => update({ effort: v === activeEff ? undefined : v }),
     setPermissionMode: (v) => update({ mode: v }),
     cyberProgram: local.cyberProgram?.value,
     setCyberProgram: (value) => update({ cyberProgram: { value } }),
     clearModel: () => update({ model: undefined, effort: undefined, sentModel: undefined, sentEffort: undefined, sentOver: undefined, cyberProgram: undefined }),
-    options: () => sendOptions(kind, catalog, {
-      model: local.model,
-      reasoningEffort: local.effort,
-      permissionMode,
-      codexCyberAccessProgram: session.meta.codexCyberAccess && local.cyberProgram?.value,
-    }),
+    options: () => sendOptions(kind, catalog, sw(local)),
     markSent: (o) =>
       setLocal((p) => {
         if (p.sessionId !== session.id) return p;
@@ -202,4 +218,11 @@ export function useSessionSwitch(session: SessionItem): SessionSwitch {
         return next;
       }),
   };
+}
+
+function pendingLabel(catalog: Catalog, pick: Pick, shown: { model: string; effort: string | undefined; efforts: ModelChoice[] }): string | undefined {
+  const parts: string[] = [];
+  if (pick.model !== undefined) parts.push(selectionLabel(catalog, shown.model));
+  if (pick.effort !== undefined) parts.push(`${shown.efforts.find((e) => e.value === shown.effort)?.label ?? "Auto"} effort`);
+  return parts.length ? parts.join(" · ") : undefined;
 }

@@ -1,4 +1,4 @@
-import { ActionIcon, Alert, Autocomplete, Badge, Button, Checkbox, CloseButton, Code, Collapse, Combobox, createTheme, Input, InputWrapper, Kbd, Loader, Menu, Modal, MultiSelect, Notification, Paper, Pill, Popover, SegmentedControl, Select, Switch, TagsInput, Tooltip } from "@mantine/core";
+import { ActionIcon, Alert, Autocomplete, Badge, Button, Checkbox, CloseButton, Code, Collapse, Combobox, createTheme, Input, InputWrapper, Kbd, Loader, Menu, Modal, MultiSelect, Notification, Paper, Pill, Popover, SegmentedControl, Select, Slider, Switch, TagsInput, Tooltip } from "@mantine/core";
 import actionIcon from "@/ui/mantine/ActionIcon.module.css";
 import alert from "@/ui/mantine/Alert.module.css";
 import badge from "@/ui/mantine/Badge.module.css";
@@ -15,6 +15,7 @@ import notification from "@/ui/mantine/Notification.module.css";
 import paper from "@/ui/mantine/Paper.module.css";
 import pill from "@/ui/mantine/Pill.module.css";
 import popover from "@/ui/mantine/Popover.module.css";
+import slider from "@/ui/mantine/Slider.module.css";
 import segmented from "@/ui/mantine/SegmentedControl.module.css";
 import switchClasses from "@/ui/mantine/Switch.module.css";
 import tooltip from "@/ui/mantine/Tooltip.module.css";
@@ -44,6 +45,7 @@ export const theme = createTheme({
     Pill: Pill.extend({ classNames: pill }),
     Popover: Popover.extend({ classNames: popover, defaultProps: { shadow: "lg", offset: 8, transitionProps: { transition: "pop", duration: 160 } } }),
     Checkbox: Checkbox.extend({ classNames: checkbox }),
+    Slider: Slider.extend({ classNames: slider }),
     Switch: Switch.extend({ classNames: switchClasses, defaultProps: { size: "md", withThumbIndicator: false } }),
     Kbd: Kbd.extend({ classNames: kbd }),
     CloseButton: CloseButton.extend({ classNames: closeButton }),

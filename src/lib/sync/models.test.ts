@@ -11,6 +11,7 @@ import {
   permissionModes,
   modelLabel,
   primeCatalog,
+  resolvePick,
   selectionLabel,
   chipLabel,
   sendOptions,
@@ -43,7 +44,7 @@ describe("catalogs", () => {
       "junk",
     ]);
     expect(c.groups.map((g) => g.id)).toEqual(["default", "opus[1m]", "haiku"]);
-    expect(c.groups[1]!.choices.map((x) => x.value)).toEqual(["opus[1m]", "opus:low[1m]", "opus:high[1m]"]);
+    expect(c.groups[1]!.efforts).toEqual(["low", "high"]);
     expect(c.groups[1]!.description).toBe("Most capable");
     expect(selectionLabel(c, "opus:high[1m]")).toBe("Opus (1M) · High");
     expect(selectionLabel(c, "opus[1m]:xhigh")).toBe("Opus (1M) · Extra high");
@@ -54,7 +55,8 @@ describe("catalogs", () => {
   it("keeps what the CLI's default resolves to as the Default hint", () => {
     const c = claudeCatalog([{ id: "default", name: "Default (recommended)", description: "Opus 5.5 · Best for everyday tasks", efforts: ["high"] }]);
     expect(c.groups[0]).toMatchObject({ id: "default", label: "Default", description: "Opus 5.5 · Best for everyday tasks" });
-    expect(c.groups[0]!.choices).toHaveLength(1);
+    // `default:<effort>` would pin a fixed model daemon-side.
+    expect(c.groups[0]!.efforts).toEqual([]);
   });
 
   it("labels the chip with the model that answers when the selection does not say", () => {
@@ -62,7 +64,7 @@ describe("catalogs", () => {
     expect(chipLabel(c, "default", undefined)).toBe("Default");
     expect(chipLabel(c, "default", "claude-opus-5-5")).toBe("Opus 5.5");
     expect(chipLabel(c, "default", "<synthetic>")).toBe("Default");
-    expect(chipLabel(c, "opus:high", "claude-opus-5-5")).toBe("Opus · High");
+    expect(chipLabel(c, "opus", "claude-opus-5-5")).toBe("Opus");
     // A stale guess recorded by an older daemon.
     expect(chipLabel(c, "claude-sonnet-5-5", "claude-opus-5-5")).toBe("Opus 5.5");
     expect(chipLabel(c, "claude-sonnet-5-5", undefined)).toBe("claude-sonnet-5-5");
@@ -86,9 +88,9 @@ describe("catalogs", () => {
       ],
     });
     expect(c?.groups.map((g) => g.id)).toEqual(["default", "gpt-5.5", "mini"]);
-    expect(c?.groups[1]!.choices.map((x) => x.value)).toEqual(["gpt-5.5", "gpt-5.5:low", "gpt-5.5:high"]);
+    expect(c?.groups[1]!.efforts).toEqual(["low", "high"]);
     expect(c?.groups[1]!.description).toBe("Default effort: High");
-    expect(c?.groups[2]!.choices.map((x) => x.value)).toEqual(["mini", "mini:medium"]);
+    expect(c?.groups[2]!.efforts).toEqual(["medium"]);
     expect(c?.notice).toBe("using cached catalog");
     expect(codexCatalog({ success: false, error: "codex missing" })).toBeNull();
   });
@@ -117,24 +119,57 @@ describe("catalogs", () => {
 });
 
 describe("sending a switch", () => {
-  const claude = claudeCatalog(undefined);
+  const claude = claudeCatalog([
+    { id: "default", name: "Default", efforts: ["high"] },
+    { id: "opus", name: "Opus", efforts: ["max", "low", "high"] },
+    { id: "haiku", name: "Haiku", efforts: [] },
+  ]);
+  const on = (activeModel: string) => ({ activeModel, permissionMode: "plan" });
 
-  it("sends the selection, default as null", () => {
-    expect(sendOptions("claude", claude, { model: "opus:high", permissionMode: "plan" })).toEqual({ model: "opus:high", permissionMode: "plan" });
-    expect(sendOptions("claude", claude, { model: "default", permissionMode: "default" })).toEqual({ model: null, permissionMode: "default" });
-    expect(sendOptions("codex", { groups: [] }, { permissionMode: "yolo" })).toEqual({ model: null, permissionMode: "yolo" });
+  it("sends nothing until something is picked; default as null", () => {
+    expect(sendOptions("claude", claude, on("opus:high"))).toEqual({ model: null, permissionMode: "plan" });
+    expect(sendOptions("claude", claude, { ...on("default"), model: "default" }).model).toBeNull();
+    expect(sendOptions("codex", { groups: [] }, on("default"))).toEqual({ model: null, permissionMode: "plan" });
+  });
+
+  it("composes model and effort, keeping the effort across models that take it", () => {
+    expect(sendOptions("claude", claude, { ...on("default"), model: "opus", effort: "max" }).model).toBe("opus:max");
+    expect(sendOptions("claude", claude, { ...on("opus:high"), effort: "low" }).model).toBe("opus:low");
+    expect(sendOptions("claude", claude, { ...on("opus:high"), effort: "" }).model).toBe("opus");
+    expect(sendOptions("claude", claude, { ...on("opus:high"), effort: "high" }).model).toBeNull();
+    expect(sendOptions("claude", claude, { ...on("sonnet"), model: "opus" }).model).toBe("opus");
+    expect(sendOptions("claude", claude, { ...on("opus:high"), model: "haiku" }).model).toBe("haiku");
+    expect(sendOptions("claude", claude, { ...on("opus:high[1m]"), effort: "max" }).model).toBe("opus:max[1m]");
+    // Typed-in ids keep their effort; unknown ones get every step.
+    expect(sendOptions("claude", claude, { ...on("opus"), model: "claude-x", effort: "xhigh" }).model).toBe("claude-x:xhigh");
+    expect(resolvePick("claude", claude, { ...on("opus"), model: "claude-x" }).efforts.map((e) => e.value)).toEqual(["low", "medium", "high", "xhigh", "max"]);
+    // A picked effort the new model lacks is dropped, not sent.
+    expect(sendOptions("claude", claude, { ...on("opus"), effort: "max", model: "haiku" }).model).toBe("haiku");
+    // An unlisted active id (maybe a stale guess) offers no effort switch.
+    expect(resolvePick("claude", claude, on("claude-sonnet-5-5")).efforts).toEqual([]);
+    expect(sendOptions("codex", { groups: [] }, { ...on("gpt-5:high"), model: "gpt-6" }).model).toBe("gpt-6:high");
+    // Default never takes an effort (happy-cli-go would pin a fixed model).
+    expect(sendOptions("claude", claude, { ...on("default"), effort: "high" }).model).toBeNull();
+  });
+
+  it("resolves what the pickers show", () => {
+    expect(resolvePick("claude", claude, on("opus:high"))).toEqual({ model: "opus", effort: "high", efforts: ["low", "high", "max"].map((e) => ({ value: e, label: e[0]!.toUpperCase() + e.slice(1) })) });
+    expect(resolvePick("claude", claude, { ...on("opus:high"), model: "haiku" })).toMatchObject({ model: "haiku", effort: undefined, efforts: [] });
+    expect(resolvePick("claude", claude, { ...on("opus:high"), effort: "" }).effort).toBeUndefined();
+    const p = primeCatalog([{ id: "p:m" }], [{ id: "low" }, { id: "high" }]);
+    expect(resolvePick("prime", p, { ...on("p:m"), activeEffort: "low" })).toMatchObject({ model: "p:m", effort: "low" });
   });
 
   it("sends OpenCode and Prime models only when listed, Prime effort separately", () => {
     const oc = listedCatalog([{ id: "a/b" }]);
-    expect(sendOptions("opencode", oc, { model: "a/b", permissionMode: "default" }).model).toBe("a/b");
-    expect(sendOptions("opencode", oc, { model: "c/d", permissionMode: "default" }).model).toBeNull();
+    expect(sendOptions("opencode", oc, { ...on("default"), model: "a/b" }).model).toBe("a/b");
+    expect(sendOptions("opencode", oc, { ...on("default"), model: "c/d" }).model).toBeNull();
     const agy = listedCatalog([{ id: "gemini-3-pro", name: "Gemini 3 Pro" }]);
-    expect(sendOptions("agy", agy, { model: "gemini-3-pro", permissionMode: "default" }).model).toBe("gemini-3-pro");
-    expect(sendOptions("agy", agy, { model: "opus", permissionMode: "default" }).model).toBeNull();
+    expect(sendOptions("agy", agy, { ...on("default"), model: "gemini-3-pro" }).model).toBe("gemini-3-pro");
+    expect(sendOptions("agy", agy, { ...on("default"), model: "opus" }).model).toBeNull();
     const p = primeCatalog([{ id: "p:m" }], [{ id: "high" }]);
-    expect(sendOptions("prime", p, { model: "p:m", reasoningEffort: "high", permissionMode: "default" })).toEqual({ model: "p:m", reasoningEffort: "high", permissionMode: "default" });
-    expect(sendOptions("prime", p, { reasoningEffort: "ultra", permissionMode: "default" }).reasoningEffort).toBeUndefined();
+    expect(sendOptions("prime", p, { ...on("default"), model: "p:m", effort: "high" })).toEqual({ model: "p:m", reasoningEffort: "high", permissionMode: "plan" });
+    expect(sendOptions("prime", p, { ...on("default"), effort: "ultra" }).reasoningEffort).toBeUndefined();
   });
 
   it("writes the full user message meta", () => {

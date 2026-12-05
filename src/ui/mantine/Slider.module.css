@@ -1,0 +1,19 @@
+/* iOS slider: thin fill track, accent bar, raised white thumb, quiet ticks. */
+.root {
+  --slider-size: 4px;
+  --slider-thumb-size: 22px;
+  --slider-radius: var(--happy-radius-pill);
+  --slider-color: var(--happy-accent);
+  --slider-track-bg: var(--happy-fill-2);
+}
+.thumb {
+  border: 0;
+  background-color: #fff;
+  box-shadow: 0 0 0 0.5px rgba(0, 0, 0, 0.04), 0 2px 6px rgba(0, 0, 0, 0.16), 0 1px 1px rgba(0, 0, 0, 0.08);
+  transition: transform var(--happy-dur-fast) var(--happy-ease-out);
+}
+.thumb:focus-visible { outline: none; box-shadow: var(--happy-focus-ring); }
+.mark { width: 6px; height: 6px; border: 0; background-color: var(--happy-separator-strong); transform: translateX(-1px) translateY(-1px); }
+.mark[data-filled] { background-color: var(--happy-on-accent); opacity: 0.85; }
+.markLabel { margin-top: 8px; font-size: var(--happy-text-caption); color: var(--happy-label-3); white-space: nowrap; }
+.label { background-color: var(--happy-tooltip-bg); color: var(--happy-tooltip-label); font-size: var(--happy-text-caption); }

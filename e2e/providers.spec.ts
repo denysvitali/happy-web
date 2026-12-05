@@ -95,7 +95,8 @@ test("custom model: typed id rides on the next message and is remembered", async
   const dialog = page.getByRole("dialog", { name: "Custom model" });
   await dialog.getByLabel("Model id").fill("claude-opus-5-5:high");
   await dialog.getByRole("button", { name: "Use model" }).click();
-  await expect(page.getByRole("button", { name: "Model: claude-opus-5-5 · High" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Model: claude-opus-5-5" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Reasoning effort: High" })).toBeVisible();
   await expect.poll(() => (mock.settings.doc as Doc).customModelModes).toEqual(["claude-opus-5-5:high"]);
 
   await page.getByRole("textbox", { name: /message/i }).fill("hi");

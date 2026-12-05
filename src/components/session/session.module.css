@@ -134,24 +134,12 @@
 /* "Manage providers…", "Custom model…": set apart from the choices. */
 .footerOption { margin-top: 4px; box-shadow: 0 -0.5px 0 var(--happy-separator); border-radius: 0; color: var(--happy-label-2); }
 
-.efforts { display: flex; flex-wrap: wrap; gap: 4px; padding: 2px 8px 8px 30px; }
-.effort {
-  height: 22px;
-  padding: 0 8px;
-  border-radius: var(--happy-radius-pill);
-  border: 0.5px solid var(--happy-separator-strong);
-  background: transparent;
-  color: var(--happy-label);
-  font: inherit;
-  font-size: var(--happy-text-caption);
-  cursor: pointer;
-}
-.effort:hover, .effort[data-combobox-selected] { background: var(--happy-hover); }
-.effort[data-active] {
-  border-color: var(--happy-accent);
-  color: var(--happy-accent);
-  background: var(--happy-accent-tint);
-}
+/* Effort slider popover. Side margins keep the edge tick labels inside. */
+.effortPanel { padding: 12px 14px 14px; }
+.effortHead { display: flex; align-items: baseline; justify-content: space-between; margin-bottom: 14px; }
+.effortTitle { font-size: var(--happy-text-footnote); font-weight: 600; color: var(--happy-label-2); }
+.effortValue { font-size: var(--happy-text-subhead); font-weight: 600; color: var(--happy-accent); }
+.effortSlider { margin: 0 12px; }
 
 /* Provider switch confirmation: what the restart will use. */
 .facts {

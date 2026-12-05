@@ -31,7 +31,6 @@ import { useLink } from "@/components/shell/connection";
 import { sessionTodos } from "@/lib/sync/todos";
 import { agentOf, lifecycleNotice, type LifecycleNotice } from "@/lib/sync/sessionList";
 import { Callout } from "@/ui/Callout";
-import { selectionLabel } from "@/lib/sync/models";
 import type { SessionItem } from "@/lib/sync/account";
 
 const reducedMotion = () => window.matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -440,7 +439,7 @@ function ComposerArea({
           onSend={(t, images) => void run(() => send(t, images))}
           canAttach={!TEXT_ONLY.has(agentOf(session.meta.flavor))}
           disabled={!store}
-          placeholder={sw.pending ? `Message · switches to ${selectionLabel(sw.catalog, sw.model)}` : undefined}
+          placeholder={sw.pendingLabel ? `Message · switches to ${sw.pendingLabel}` : undefined}
         />
       </div>
     </div>
