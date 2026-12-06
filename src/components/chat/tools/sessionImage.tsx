@@ -1,12 +1,13 @@
 // An image a Read call looked at whose result carries no pixels (Antigravity
 // feeds the image to its model and returns an empty result): fetched from the
-// session's own file RPCs, like the file browser, while the session runs.
+// session's own file RPCs while the session runs (over `bash`, which unlike
+// readFile reaches outside the session's cwd, where agy keeps its scratch).
 // It shows the file as it is now, which may differ from what the agent saw.
 import { useQuery } from "@tanstack/react-query";
 import { use } from "react";
 import { useAccount } from "@/app/auth";
 import { useSessions } from "@/app/hooks";
-import { fetchFile, formatSize, imageType, PREVIEW_LIMIT, type FileRpc } from "@/lib/sync/files";
+import { fetchAnyFile, imageType, PREVIEW_LIMIT, type FileRpc } from "@/lib/sync/files";
 import { ImageStrip } from "../images";
 import { AgentSession } from "./agent-session";
 import classes from "../chat.module.css";
@@ -28,17 +29,14 @@ function Fetched({ sessionId, path }: { sessionId: string; path: string }) {
     staleTime: Infinity,
     retry: false,
     queryFn: async ({ signal }) => {
-      const slash = path.lastIndexOf("/");
-      const name = path.slice(slash + 1);
-      const entry = (await account.listDirectory(sessionId, path.slice(0, slash) || "/")).find((e) => e.name === name);
-      if (!entry || entry.type !== "file") throw new Error("file not found");
-      if (entry.size > PREVIEW_LIMIT) throw new Error(`too big to preview (${formatSize(entry.size)})`);
       const rpc: FileRpc = {
         readFile: (p) => account.readFile(sessionId, p),
         bash: (c, stdin) => account.bash(sessionId, c, stdin),
         writeFile: () => Promise.reject(new Error("read-only")),
       };
-      const blob = await fetchFile(rpc, path, entry.size, undefined, signal);
+      // The agent may read outside the session's cwd (agy's brain dir).
+      const blob = await fetchAnyFile(rpc, path, PREVIEW_LIMIT, signal);
+      const name = path.slice(path.lastIndexOf("/") + 1);
       // A data: URL needs no revoking; the query cache drops it with the rest.
       return dataUrl(new Blob([blob], { type: imageType(name) ?? "" }));
     },

@@ -66,7 +66,7 @@ Server wins over Flutter; record every discrepancy in README.md.
   ACP calls (agy/OpenCode: title as name + `kind`, agy's PascalCase args) map onto
   Bash/Read/Edit/Write/Grep in `lib/sync/acpTools.ts`; agy edits carry ACP diff blocks in the result.
   agy image Reads return no pixels, so the card fetches the file from the running session
-  (`tools/sessionImage.tsx`, same RPCs as Files).
+  (`tools/sessionImage.tsx`, `fetchAnyFile` over `bash`: agy reads outside the cwd, e.g. its brain dir).
   The header's bot button (`chat/agents.tsx`, count badge) lists running sub-agents
   (`runningAgents`) and links each to its page; it reads only the loaded chat, never pages
   history in: Claude `task_*` ticks (their `description` as title) open an anchor for an

@@ -126,6 +126,22 @@ export async function fetchFile(rpc: FileRpc, path: string, size: number, onProg
     onProgress?.(bytes.length);
     return new Blob([bytes]);
   }
+  return fetchChunks(rpc, path, size, onProgress, signal);
+}
+
+/** Reads any file the session's user can, cwd or not: `readFile` and
+ * `listDirectory` are confined to the session's cwd, `bash` (run from it) is
+ * not. For what the agent itself read, e.g. Antigravity's brain dir. */
+export async function fetchAnyFile(rpc: FileRpc, path: string, limit: number, signal?: AbortSignal): Promise<Blob> {
+  const r = await rpc.bash('IFS= read -r f && [ -f "$f" ] && wc -c < "$f"', `${path}\n`);
+  const size = Number(r.stdout.trim());
+  if (!r.success || !r.stdout.trim() || !Number.isFinite(size)) throw new FileError("file not found");
+  if (size > limit) throw new FileError(`too big to preview (${formatSize(size)})`);
+  if (size === 0) return new Blob([]);
+  return fetchChunks(rpc, path, size, undefined, signal);
+}
+
+async function fetchChunks(rpc: FileRpc, path: string, size: number, onProgress?: (done: number) => void, signal?: AbortSignal): Promise<Blob> {
   const count = Math.ceil(size / CHUNK_BYTES);
   const parts: Uint8Array<ArrayBuffer>[] = new Array(count);
   let next = 0;

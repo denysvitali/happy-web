@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { absPath, CHUNK_BYTES, chunkCommand, childPath, DOWNLOAD_LIMIT, fetchFile, formatSize, imageType, makeDir, parentPath, removePath, UPLOAD_CHUNK, uploadFile, validName, type FileRpc } from "./files";
+import { absPath, CHUNK_BYTES, chunkCommand, childPath, DOWNLOAD_LIMIT, fetchAnyFile, fetchFile, formatSize, imageType, makeDir, parentPath, removePath, UPLOAD_CHUNK, uploadFile, validName, type FileRpc } from "./files";
 
 const b64 = (bytes: Uint8Array) => btoa(String.fromCharCode(...bytes));
 
@@ -13,6 +13,10 @@ function daemon(file: Uint8Array, opts: { truncate?: boolean } = {}) {
     },
     writeFile: async () => ({ success: true, error: "" }),
     bash: async (command, stdin) => {
+      if (command.includes("wc -c")) {
+        calls.push(`size ${stdin.trim()}`);
+        return { success: true, stdout: `${file.length}\n`, stderr: "", error: "", exitCode: 0, stdoutTruncated: false };
+      }
       const i = Number(/skip=(\d+)/.exec(command)![1]);
       calls.push(`chunk ${i} ${stdin.trim()}`);
       const part = file.subarray(i * CHUNK_BYTES, (i + 1) * CHUNK_BYTES);
@@ -80,6 +84,17 @@ describe("fetchFile", () => {
     const a = new AbortController();
     a.abort();
     await expect(fetchFile(daemon(bytes(CHUNK_BYTES * 3)).rpc, "/r/x", CHUNK_BYTES * 3, undefined, a.signal)).rejects.toThrow(/cancelled/);
+  });
+});
+
+describe("fetchAnyFile", () => {
+  it("never uses the cwd-confined readFile", async () => {
+    const f = bytes(1000);
+    const d = daemon(f);
+    const blob = await fetchAnyFile(d.rpc, "/home/u/.gemini/x.png", 10_000);
+    expect(new Uint8Array(await blob.arrayBuffer())).toEqual(f);
+    expect(d.calls).toEqual(["size /home/u/.gemini/x.png", "chunk 0 /home/u/.gemini/x.png"]);
+    await expect(fetchAnyFile(d.rpc, "/x", 999)).rejects.toThrow(/too big/);
   });
 });
 
