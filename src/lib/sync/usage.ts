@@ -42,7 +42,7 @@ function isoMs(v: unknown): number | undefined {
   const s = str(v);
   if (!s) return undefined;
   const t = Date.parse(s);
-  return Number.isNaN(t) ? undefined : t;
+  return Number.isNaN(t) || t <= 0 ? undefined : t;
 }
 
 const CLAUDE_WINDOWS: [string, string][] = [
@@ -210,7 +210,7 @@ export function parseAgyUsage(res: unknown): UsageSummary | null {
   if (Array.isArray(data.groups)) {
     for (const g of data.groups) {
       if (!isObj(g) || !Array.isArray(g.buckets)) continue;
-      const groupName = agyGroupShortName(str(g.displayName));
+      const groupName = agyGroupShortName(str(g.displayName) ?? str(g.name));
       if (groupName.toLowerCase().includes("gemini")) hasGeminiGroup = true;
       // Put 5-hour windows before weekly windows so the shorter window leads on ties.
       const sorted = [...g.buckets].filter(isObj).sort((a, b) => {
@@ -218,14 +218,15 @@ export function parseAgyUsage(res: unknown): UsageSummary | null {
         return rank(a.window) - rank(b.window);
       });
       for (const b of sorted) {
-        const rem = num(b.remainingFraction);
+        const rem = num(b.remainingFraction ?? b.remaining_fraction);
         if (rem === undefined) continue;
         const win = str(b.window);
-        const label = agyWindowLabel(win, str(b.displayName), groupName);
+        const label = agyWindowLabel(win, str(b.displayName) ?? str(b.name), groupName);
         if (seen.has(label.toLowerCase())) continue;
         seen.add(label.toLowerCase());
-        let resetsAt = isoMs(b.resetTime);
+        let resetsAt = isoMs(b.resetTime ?? b.reset_time);
         if (resetsAt === undefined && win === "5h" && groupName === "Claude & GPT") resetsAt = thirdPartyReset;
+        if (resetsAt === undefined && win === "5h" && groupName === "Gemini") resetsAt = geminiReset;
         windows.push({ label, percent: clampPct((1 - rem) * 100), resetsAt });
       }
     }

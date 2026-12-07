@@ -466,16 +466,19 @@ export function createMock() {
         tier: "Google AI Pro",
         groups: [
           {
-            displayName: "Claude and GPT models",
+            displayName: "Gemini Models",
             buckets: [
-              { bucketId: "3p-weekly", displayName: "Weekly Limit Remaining", window: "weekly", remainingFraction: 0.78 },
-              { bucketId: "3p-5h", displayName: "Five Hour Limit Remaining", window: "5h", remainingFraction: 0.92 },
+              { bucketId: "gemini-weekly", displayName: "Weekly Limit Remaining", window: "weekly", remainingFraction: 0.74, resetTime: new Date(Date.now() + 6 * 24 * 60 * min).toISOString() },
+              { bucketId: "gemini-5h", displayName: "Five Hour Limit Remaining", window: "5h", remainingFraction: 0.67, resetTime: new Date(Date.now() + 210 * min).toISOString() },
             ],
           },
-        ],
-        buckets: [
-          { modelId: "gemini-4-neon-high", remainingFraction: 0.67, resetTime: new Date(Date.now() + 210 * min).toISOString() },
-          { modelId: "claude-opus-5-5-high", remainingFraction: 0.92, resetTime: new Date(Date.now() + 280 * min).toISOString() },
+          {
+            displayName: "Claude and GPT models",
+            buckets: [
+              { bucketId: "3p-weekly", displayName: "Weekly Limit Remaining", window: "weekly", remainingFraction: 0.78, resetTime: new Date(Date.now() + 5 * 24 * 60 * min).toISOString() },
+              { bucketId: "3p-5h", displayName: "Five Hour Limit Remaining", window: "5h", remainingFraction: 0.92, resetTime: new Date(Date.now() + 280 * min).toISOString() },
+            ],
+          },
         ],
       },
       error: "",

@@ -93,7 +93,63 @@ describe("usage limits", () => {
     expect(parseCodexUsage({ success: false, error: "x" })).toBeNull();
   });
 
-  it("parses Antigravity quota groups, Gemini buckets, and tier", () => {
+  it("parses Antigravity Gemini + Claude/GPT weekly and 5-hour groups and ignores epoch-zero resets", () => {
+    const u = parseAgyUsage({
+      success: true,
+      data: {
+        tier: "Google AI Pro",
+        groups: [
+          {
+            displayName: "Gemini Models",
+            buckets: [
+              { bucketId: "gemini-weekly", displayName: "Weekly Limit Remaining", window: "weekly", remainingFraction: 0.74, resetTime: "2026-11-24T05:17:44Z" },
+              { bucketId: "gemini-5h", displayName: "Five Hour Limit Remaining", window: "5h", remainingFraction: 0.7, resetTime: "2026-11-18T14:37:38Z" },
+            ],
+          },
+          {
+            displayName: "Claude and GPT models",
+            buckets: [
+              { bucketId: "3p-weekly", displayName: "Weekly Limit Remaining", window: "weekly", remainingFraction: 0.5, resetTime: "2026-11-23T19:20:47Z" },
+              { bucketId: "3p-5h", displayName: "Five Hour Limit Remaining", window: "5h", remainingFraction: 1, resetTime: "1970-01-01T00:00:00Z" },
+            ],
+          },
+        ],
+      },
+    });
+    expect(u?.provider).toBe("agy");
+    expect(u?.windows.map((w) => [w.label, Math.round(w.percent)])).toEqual([
+      ["5-Hour Gemini", 30],
+      ["7-Day Gemini", 26],
+      ["5-Hour Claude & GPT", 0],
+      ["7-Day Claude & GPT", 50],
+    ]);
+    expect(u?.windows[0]?.resetsAt).toBe(Date.parse("2026-11-18T14:37:38Z"));
+    expect(u?.windows[1]?.resetsAt).toBe(Date.parse("2026-11-24T05:17:44Z"));
+    expect(u?.windows[2]?.resetsAt).toBeUndefined();
+    expect(u?.windows[3]?.resetsAt).toBe(Date.parse("2026-11-23T19:20:47Z"));
+    expect(u?.facts).toEqual(["Plan: Google AI Pro"]);
+    expect(u?.limitReached).toBe(false);
+  });
+
+  it("parses snake_case Antigravity CLI groups and marks exhausted windows as limitReached", () => {
+    const u = parseAgyUsage({
+      success: true,
+      data: {
+        groups: [
+          {
+            name: "Gemini Models",
+            buckets: [
+              { id: "gemini-weekly", name: "Weekly Limit Remaining", window: "weekly", remaining_fraction: 0, reset_time: "2026-11-24T05:17:44Z" },
+            ],
+          },
+        ],
+      },
+    });
+    expect(u?.windows).toEqual([{ label: "7-Day Gemini", percent: 100, resetsAt: Date.parse("2026-11-24T05:17:44Z") }]);
+    expect(u?.limitReached).toBe(true);
+  });
+
+  it("falls back to per-model Gemini buckets when summary groups omit Gemini", () => {
     const u = parseAgyUsage({
       success: true,
       data: {

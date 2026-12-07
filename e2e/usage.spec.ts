@@ -48,11 +48,13 @@ test("Antigravity session shows plan quota and context meter without unknown row
   const ctxBtn = page.getByRole("button", { name: /^Context 14% used/ });
   await expect(ctxBtn).toBeVisible();
 
-  // Plan quota meter comes from get-agy-usage RPC (Gemini 33% used leads over 8% and 22%).
-  const usageBtn = page.getByRole("button", { name: /Antigravity Gemini usage 33%/ });
+  // Plan quota meter comes from get-agy-usage RPC (5-Hour Gemini 33% used leads over 26%, 8%, and 22%).
+  const usageBtn = page.getByRole("button", { name: /Antigravity 5-Hour Gemini usage 33%/ });
   await expect(usageBtn).toBeVisible();
   await usageBtn.click();
   await expect(page.getByText("Antigravity plan usage")).toBeVisible();
+  await expect(page.getByText("5-Hour Gemini")).toBeVisible();
+  await expect(page.getByText("7-Day Gemini")).toBeVisible();
   await expect(page.getByText("5-Hour Claude & GPT")).toBeVisible();
   await expect(page.getByText("7-Day Claude & GPT")).toBeVisible();
   await expect(page.getByText("Plan: Google AI Pro")).toBeVisible();
