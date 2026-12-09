@@ -10,6 +10,19 @@ import type { FolderDoc } from "../src/lib/sync/folders";
 
 export const MOCK_SERVER = "https://mock.happy.test";
 
+/** Mirrors CHUNK_BYTES in src/lib/sync/files.ts (dd bs). */
+const MOCK_CHUNK = 768 * 1024;
+/** Big enough to take the streamed-download path (files.ts SPOOL_FROM). */
+export const BIG_FILE_SIZE = 128 * 1024 * 1024 + 123;
+/** Files the mocked `bash` serves; firmware.bin is all zeros, made on demand. */
+const MOCK_FILES: Record<string, { size: number; read(start: number, len: number): Buffer }> = {
+  "/home/denys/src/app/dist/screenshot.png": (() => {
+    const png = Buffer.from(DEMO_IMAGE, "base64");
+    return { size: png.length, read: (start, len) => png.subarray(start, start + len) };
+  })(),
+  "/home/denys/src/app/dist/firmware.bin": { size: BIG_FILE_SIZE, read: (_, len) => Buffer.alloc(len) },
+};
+
 export type RpcHandler = (params: unknown) => unknown;
 
 export interface MockOptions {
@@ -408,6 +421,7 @@ export function createMock() {
           { name: "index.html", type: "file", size: 912, modified: now - 4 * min },
           { name: "screenshot.png", type: "file", size: Math.floor((DEMO_IMAGE.length * 3) / 4), modified: now - 4 * min },
           { name: "trace.zip", type: "file", size: 9_000_000_000, modified: now - 6 * min },
+          { name: "firmware.bin", type: "file", size: BIG_FILE_SIZE, modified: now - 6 * min },
         ],
       };
       const entries = tree[path];
@@ -415,7 +429,18 @@ export function createMock() {
     },
     readFile: (p) => ({ success: true, content: (p as { path: string }).path.endsWith(".png") ? DEMO_IMAGE : btoa("<!doctype html><title>app</title>") }),
     writeFile: () => ({ success: true, hash: "0".repeat(64) }),
-    bash: () => ({ success: true, stdout: "", stderr: "", exitCode: 0 }),
+    // The download paths' `wc -c` and `dd skip=N` chunk commands (path on stdin) over MOCK_FILES.
+    bash: (p) => {
+      const { command, stdin } = p as { command: string; stdin?: string };
+      const file = MOCK_FILES[(stdin ?? "").trim()];
+      const ok = (stdout: string) => ({ success: true, stdout, stderr: "", exitCode: 0 });
+      if (!file) return command.includes("read -r f") ? { success: false, stdout: "", stderr: "no such file", exitCode: 1 } : ok("");
+      if (command.includes("wc -c")) return ok(`${file.size}\n`);
+      const skip = /skip=(\d+)/.exec(command);
+      if (!skip) return ok("");
+      const start = Number(skip[1]) * MOCK_CHUNK;
+      return ok(file.read(start, Math.min(MOCK_CHUNK, file.size - start)).toString("base64"));
+    },
     "get-claude-usage-limits": () => ({
       success: true,
       data: JSON.stringify({

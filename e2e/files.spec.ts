@@ -1,5 +1,6 @@
 import { expect, test } from "@playwright/test";
-import { createMock, linkAndOpen, watchCsp } from "./mock";
+import { statSync } from "node:fs";
+import { BIG_FILE_SIZE, createMock, linkAndOpen, watchCsp } from "./mock";
 
 test("files: browse from the session menu, download, oversize", async ({ page }) => {
   const violations = watchCsp(page);
@@ -110,4 +111,24 @@ test("files: a browser 'offline' event doesn't stall the listing", async ({ page
   await page.locator("header").getByRole("button", { name: "Session actions" }).click();
   await page.getByRole("menuitem", { name: "Browse files" }).click();
   await expect(page.getByRole("button", { name: /^README\.md/ })).toBeVisible();
+});
+
+// Big files stream through public/download-sw.js into the browser's own
+// download, never a Blob in RAM or the storage quota.
+test("files: big downloads stream through the service worker", async ({ page }) => {
+  test.setTimeout(120_000);
+  const violations = watchCsp(page);
+  const mock = createMock();
+  await mock.install(page);
+  await linkAndOpen(page, mock);
+  await page.goto("/#/s/s1/files?path=dist");
+  const download = page.waitForEvent("download", { timeout: 60_000 });
+  await page.getByRole("button", { name: /^firmware\.bin/ }).click();
+  const file = await download;
+  expect(file.suggestedFilename()).toBe("firmware.bin");
+  expect(file.url()).toMatch(/\/dl\/[0-9a-f-]{36}\/firmware\.bin$/);
+  const path = await file.path();
+  expect(statSync(path).size).toBe(BIG_FILE_SIZE);
+  await expect(page.getByRole("button", { name: /^firmware\.bin/ })).not.toContainText("%");
+  expect(violations).toEqual([]);
 });

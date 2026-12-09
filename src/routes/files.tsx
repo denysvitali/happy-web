@@ -18,7 +18,7 @@ import chat from "@/components/chat/chat.module.css";
 import { RenameForm } from "@/components/sessions/RenameForm";
 import { sessionTitle } from "@/lib/sync/decode";
 import type { ViewerImage } from "@/components/files/ImageViewer";
-import { absPath, canBrowseFiles, childPath, DOWNLOAD_LIMIT, fetchFile, formatSize, imageType, makeDir, parentPath, PREVIEW_LIMIT, pickSaveFile, removePath, saveBlob, sweepSpool, splitRel, UPLOAD_LIMIT, uploadFile, validName, type FileEntry, type FileRpc } from "@/lib/sync/files";
+import { absPath, canBrowseFiles, childPath, DOWNLOAD_LIMIT, downloadFile, formatSize, imageType, makeDir, parentPath, PREVIEW_LIMIT, removePath, sweepSpool, splitRel, UPLOAD_LIMIT, uploadFile, validName, type FileEntry, type FileRpc } from "@/lib/sync/files";
 import { formatAgo } from "@/lib/sync/sessionList";
 import { CopyButton } from "@/ui/CopyButton";
 import { EmptyState } from "@/ui/EmptyState";
@@ -119,26 +119,11 @@ export function FilesScreen() {
     const path = absPath(root, childPath(rel, e.name));
     const running = transfers.get(path);
     if (running) return running.abort.abort();
-    // Before any await: the picker needs the click's user gesture.
-    const picked = pickSaveFile(e.name, e.size);
-    let saveTo: FileSystemFileHandle | undefined;
-    if (picked) {
-      try {
-        const h = await picked;
-        if (!h) return; // cancelled
-        saveTo = h;
-      } catch (err) {
-        return void notifications.show({ color: "red", title: `Couldn't save ${e.name}`, message: message(err) });
-      }
-    }
     const abort = new AbortController();
     aborts.current.add(abort);
     setTransfer(path, { done: 0, abort });
     try {
-      const blob = await fetchFile(rpc, path, e.size, (done) => setTransfer(path, { done, abort }), abort.signal, saveTo);
-      if (abort.signal.aborted) return;
-      if (saveTo) notifications.show({ message: `Saved ${e.name}`, autoClose: 2500 });
-      else saveBlob(blob, e.name);
+      await downloadFile(rpc, path, e.name, e.size, (done) => setTransfer(path, { done, abort }), abort.signal);
     } catch (err) {
       if (!abort.signal.aborted) notifications.show({ color: "red", title: `Couldn't download ${e.name}`, message: err instanceof Error ? err.message : String(err) });
     } finally {

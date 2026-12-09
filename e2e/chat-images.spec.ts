@@ -117,7 +117,7 @@ test("Antigravity image reads fetch the file from the session", async ({ page })
   const img = page.locator('main img[src^="data:image/png"]').first();
   await expect(img).toBeVisible();
   expect(await img.evaluate((i: HTMLImageElement) => i.naturalWidth)).toBeGreaterThan(0);
-  expect(mock.rpcCalls.find((c) => c.method === "s-agy-img:readFile")?.params).toEqual({ path: "/home/denys/src/app/dist/screenshot.png" });
+  expect(mock.rpcCalls.find((c) => c.method === "s-agy-img:bash")?.params).toMatchObject({ stdin: "/home/denys/src/app/dist/screenshot.png\n" });
   await expect(page.getByText("Empty file")).toHaveCount(0);
   expect(violations).toEqual([]);
 });

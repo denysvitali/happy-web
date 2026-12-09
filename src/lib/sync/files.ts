@@ -2,11 +2,12 @@
 // `bash` RPCs (happy-cli-go internal/rpc/common_handlers.go), registered by
 // runRemoteSession for every agent and confined to the session's working
 // directory (inside the Pod for Kubernetes sessions). `readFile` stops at 1 MiB, so larger files stream through `bash` +
-// `dd` in chunks sized to the 1 MiB bash stdout cap; big ones go straight to
-// a picked file (File System Access) or, failing that, an OPFS temp file, not RAM. Uploads mirror it:
+// `dd` in chunks sized to the 1 MiB bash stdout cap; big ones stream to the
+// browser's download manager (streamDownload.ts), else an OPFS temp file, not RAM. Uploads mirror it:
 // `writeFile` for small files, else `dd seek` chunks into a hidden temp file
 // that is size-checked and renamed into place.
 import { encodeBase64 } from "@/lib/crypto/base64";
+import { streamSink } from "./streamDownload";
 import type { SessionItem } from "./account";
 
 export interface FileEntry {
@@ -122,11 +123,19 @@ export class FileError extends Error {}
 
 /** Fetches a file of (listed) `size` bytes. Small files use the confined
  * `readFile`; larger ones `PARALLEL` dd chunks at a time. */
-/** `saveTo` (from `pickSaveFile`) receives the chunks directly; the caller
- * must not save the returned Blob again. */
-export async function fetchFile(rpc: FileRpc, path: string, size: number, onProgress?: (done: number) => void, signal?: AbortSignal, saveTo?: FileSystemFileHandle): Promise<Blob> {
+/** Downloads `path` and hands it to the browser as `name`. From SPOOL_FROM
+ * it streams into the browser's download manager (streamDownload.ts) where
+ * it can, else it is assembled by `fetchFile` and saved as a Blob. */
+export async function downloadFile(rpc: FileRpc, path: string, name: string, size: number, onProgress?: (done: number) => void, signal?: AbortSignal): Promise<void> {
   if (size > DOWNLOAD_LIMIT) throw new FileError(`files over ${formatSize(DOWNLOAD_LIMIT)} can't be downloaded`);
-  if (saveTo) return fetchChunks(rpc, path, size, await writableSink(saveTo, () => removeHandle(saveTo)), onProgress, signal);
+  const stream = size >= SPOOL_FROM ? await streamSink(name, size) : undefined;
+  if (stream) return fetchChunks(rpc, path, size, stream, onProgress, signal);
+  const blob = await fetchFile(rpc, path, size, onProgress, signal);
+  if (!signal?.aborted) saveBlob(blob, name);
+}
+
+export async function fetchFile(rpc: FileRpc, path: string, size: number, onProgress?: (done: number) => void, signal?: AbortSignal): Promise<Blob> {
+  if (size > DOWNLOAD_LIMIT) throw new FileError(`files over ${formatSize(DOWNLOAD_LIMIT)} can't be downloaded`);
   if (size <= READ_FILE_LIMIT) {
     const r = await rpc.readFile(path);
     if (!r.success) throw new FileError(r.error || "read failed");
@@ -152,9 +161,11 @@ export async function fetchAnyFile(rpc: FileRpc, path: string, limit: number, si
 }
 
 /** Where downloaded chunks go; `write` resolving is the backpressure. */
-interface Sink {
+export interface Sink<T = Blob> {
   write(index: number, bytes: Uint8Array<ArrayBuffer>): Promise<void> | void;
-  finish(): Promise<Blob>;
+  /** First error: release writes still waiting (ordered sinks). */
+  fail?(): void;
+  finish(): Promise<T>;
   /** Drops what was written (failure or cancel). */
   discard(): Promise<void>;
 }
@@ -235,28 +246,7 @@ async function writableSink(handle: FileSystemFileHandle, remove: () => Promise<
   };
 }
 
-/** Deletes a picked file after a failed download (Chromium's `remove()`). */
-async function removeHandle(h: FileSystemFileHandle): Promise<void> {
-  await (h as { remove?: () => Promise<void> }).remove?.();
-}
-
-type SaveFilePicker = (opts: { suggestedName: string }) => Promise<FileSystemFileHandle>;
-
-/** For big downloads where the browser has a "Save as" picker (File System
- * Access: Chromium desktop and Android), asks where to save so chunks go
- * straight to that file: no storage quota, no second copy. Must be called
- * synchronously in the click (it needs the user gesture). Resolves null if
- * the user cancels; undefined means no picker, use `fetchFile`'s own sink. */
-export function pickSaveFile(name: string, size: number): Promise<FileSystemFileHandle | null> | undefined {
-  const picker = (globalThis as { showSaveFilePicker?: SaveFilePicker }).showSaveFilePicker;
-  if (size < SPOOL_FROM || size > DOWNLOAD_LIMIT || typeof picker !== "function") return undefined;
-  return picker({ suggestedName: name }).catch((e: unknown) => {
-    if (e instanceof DOMException && e.name === "AbortError") return null;
-    throw e;
-  });
-}
-
-async function fetchChunks(rpc: FileRpc, path: string, size: number, sink: Sink, onProgress?: (done: number) => void, signal?: AbortSignal): Promise<Blob> {
+async function fetchChunks<T>(rpc: FileRpc, path: string, size: number, sink: Sink<T>, onProgress?: (done: number) => void, signal?: AbortSignal): Promise<T> {
   const count = Math.ceil(size / CHUNK_BYTES);
   let next = 0;
   let done = 0;
@@ -279,6 +269,7 @@ async function fetchChunks(rpc: FileRpc, path: string, size: number, sink: Sink,
         await chunk(i);
       } catch (e) {
         next = count; // stop the other workers
+        sink.fail?.();
         throw e;
       }
     }
