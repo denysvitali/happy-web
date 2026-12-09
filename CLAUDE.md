@@ -44,6 +44,8 @@ Server wins over Flutter; record every discrepancy in README.md.
   full-screen with a back button (the last 3 closed chats stay loaded, socket-fed, so going
   back and in does not reload them). A sub-agent card opens its own read-only page
   (`/s/$sessionId/agent/$toolId`, built from the parent chat's store).
+- TanStack Query runs with `networkMode: "always"` (`App.tsx`): `navigator.onLine` lies on
+  VPN-only routes, and the default mode parks queries forever after a stray `offline` event.
 - Pinned deps (`save-exact`), Renovate keeps them fresh.
 - Visual inspection is required after any UI change: `pnpm screenshots` (phone + desktop,
   light + dark) and look at the PNGs. It self-provisions Chromium, even rootless (no apt

@@ -7,8 +7,15 @@ import { AuthProvider } from "@/app/auth";
 import { router } from "@/router";
 import { theme } from "@/theme";
 
+// networkMode "always": TanStack's default parks queries/mutations after any
+// `offline` event until an `online` one, but navigator.onLine lies on
+// VPN-only routes (see `linkOf`), which left e.g. the file browser on its
+// skeleton forever without ever sending the RPC. Real failures still error.
 const queryClient = new QueryClient({
-  defaultOptions: { queries: { retry: 2, refetchOnWindowFocus: false } },
+  defaultOptions: {
+    queries: { retry: 2, refetchOnWindowFocus: false, networkMode: "always" },
+    mutations: { networkMode: "always" },
+  },
 });
 
 export function App() {

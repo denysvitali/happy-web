@@ -78,7 +78,12 @@ export interface Presence {
 
 type Protos = typeof import("./rpcProtos");
 let protos: Promise<Protos> | undefined;
-const loadProtos = () => (protos ??= import("./rpcProtos"));
+/** A failed chunk load is not cached: the next RPC retries the import. */
+const loadProtos = () =>
+  (protos ??= import("./rpcProtos").catch((e: unknown) => {
+    protos = undefined;
+    throw e;
+  }));
 
 export const sessionsKey = ["sessions"] as const;
 export const machinesKey = ["machines"] as const;

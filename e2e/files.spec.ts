@@ -98,3 +98,16 @@ test("files: unavailable while the session isn't running", async ({ page }) => {
   await page.goto("/#/s/s3/files");
   await expect(page.getByText("Files unavailable")).toBeVisible();
 });
+
+// navigator.onLine lies on VPN-only routes: a stray `offline` event must not
+// park queries (TanStack's default networkMode) while the server is reachable.
+test("files: a browser 'offline' event doesn't stall the listing", async ({ page }) => {
+  const mock = createMock();
+  await mock.install(page);
+  await linkAndOpen(page, mock);
+  await page.goto("/#/s/s1");
+  await page.evaluate(() => window.dispatchEvent(new Event("offline")));
+  await page.locator("header").getByRole("button", { name: "Session actions" }).click();
+  await page.getByRole("menuitem", { name: "Browse files" }).click();
+  await expect(page.getByRole("button", { name: /^README\.md/ })).toBeVisible();
+});
