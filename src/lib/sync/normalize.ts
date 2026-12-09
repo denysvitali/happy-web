@@ -29,13 +29,30 @@ export type Item =
     }
   /** Background-agent lifecycle (Claude `system` task_* rows, legacy
    * `<task-notification>` user rows). `id` is the Task's tool-use id; legacy
-   * rows may only carry the task id. `title` is an agent task's description. */
-  | { kind: "task"; id?: string; taskId?: string; status: string; summary?: string; title?: string }
+   * rows may only carry the task id. `title` is an agent task's description.
+   * A Claude Workflow is one task; `agents` are its agents' latest rows. */
+  | { kind: "task"; id?: string; taskId?: string; status: string; summary?: string; title?: string; agents?: WorkflowAgent[] }
   | { kind: "event"; text: string }
   /** An agent asks the user to sign it in (lib/sync/signIn.ts). */
   | { kind: "sign-in"; request: SignInRequest }
   | { kind: "ready" }
   | { kind: "unknown"; type: string };
+
+/** One agent of a Claude Workflow, from its task's `workflow_progress`. Its
+ * transcript never reaches the session: this row is all there is. */
+export interface WorkflowAgent {
+  index: number;
+  /** Stable per row (same row, same object) so memoized cards can skip it. */
+  input: { description: string; prompt?: string; model?: string };
+  /** `queued` before it starts, then running / completed / failed / stopped. */
+  status: string;
+  /** The result or error preview. */
+  summary?: string;
+  /** What it is doing now: its last tool call. */
+  activity?: string;
+  startedAt?: number;
+  endedAt?: number;
+}
 
 /** An item plus the Agent anchor (tool-call id) it belongs under, if any,
  * and the child-thread metadata snapshot carried on its row. */
@@ -157,9 +174,47 @@ function taskEvent(data: Obj): Item | undefined {
   if (!id && !(shell && taskId)) return undefined;
   const item: Extract<Item, { kind: "task" }> = { kind: "task", status: s(data.status) ?? "running" };
   if (id) item.id = id;
-  const title = shell ? undefined : s(data.description);
+  const workflow = data.task_type === "local_workflow" || Array.isArray(data.workflow_progress);
+  // A Workflow's ticks name its newest agent ("Phase: label"), not itself.
+  const title = shell ? undefined : workflow && data.subtype !== "task_started" ? s(data.workflow_name) : s(data.description);
   if (title) item.title = title;
+  const agents = workflow ? workflowAgents(data.workflow_progress) : [];
+  if (agents.length) item.agents = agents;
   return withTask(item, taskId, s(data.summary));
+}
+
+const n = (v: unknown): number | undefined => (typeof v === "number" && Number.isFinite(v) ? v : undefined);
+
+/** The agent rows of a Workflow tick (Claude sends each changed row whole). */
+function workflowAgents(rows: unknown): WorkflowAgent[] {
+  if (!Array.isArray(rows)) return [];
+  const out: WorkflowAgent[] = [];
+  for (const r of rows) {
+    if (!isObj(r) || r.type !== "workflow_agent") continue;
+    const index = n(r.index);
+    const label = s(r.label);
+    if (index === undefined || !label) continue;
+    const phase = s(r.phaseTitle);
+    const input: WorkflowAgent["input"] = { description: phase ? `${phase}: ${label}` : label };
+    const prompt = s(r.promptPreview);
+    if (prompt) input.prompt = prompt;
+    const model = s(r.model);
+    if (model) input.model = model;
+    const startedAt = n(r.startedAt);
+    const state = s(r.state);
+    const status =
+      state === "done" ? (r.skipped === true ? "stopped" : "completed") : state === "error" ? "failed" : startedAt === undefined && !n(r.tokens) ? "queued" : "running";
+    const a: WorkflowAgent = { index, input, status };
+    const summary = s(r.error) ?? s(r.resultPreview);
+    if (summary) a.summary = summary;
+    const tool = s(r.lastToolName);
+    if (tool) a.activity = [tool, s(r.lastToolSummary)].filter(Boolean).join(" · ");
+    if (startedAt !== undefined) a.startedAt = startedAt;
+    const took = n(r.durationMs);
+    if (startedAt !== undefined && took !== undefined) a.endedAt = startedAt + took;
+    out.push(a);
+  }
+  return out;
 }
 
 function withTask(item: Extract<Item, { kind: "task" }>, taskId: string | undefined, summary: string | undefined): Item {

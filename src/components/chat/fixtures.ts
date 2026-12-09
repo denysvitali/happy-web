@@ -324,11 +324,34 @@ export const opsRecords: unknown[] = [
   claude({ type: "system", subtype: "task_notification", task_id: "task-bg1", tool_use_id: "bg1", status: "completed", summary: "One upstream panel change (reset timing)." }),
   claude({ type: "system", subtype: "task_started", task_id: "task-bg2", tool_use_id: "bg2", status: "running" }),
   say([ssh("bg2t1", "tail -n 50 -f /var/tmp/stage/build.log")], { parent_tool_use_id: "bg2" }),
+  // A Workflow is one task; its agents only arrive as `workflow_progress` rows.
+  say([call("wf", "Workflow", { script: "export const meta = { name: 'panel-bisect', description: 'Bisect the panel regression' }" })]),
+  claude({
+    type: "user",
+    tool_use_result: { status: "async_launched", taskId: "wf-panel", taskType: "local_workflow", workflowName: "panel-bisect" },
+    message: { content: [out("wf", "Workflow launched in background. Task ID: wf-panel\nSummary: Bisect the panel regression")] },
+  }),
+  claude({ type: "system", subtype: "task_started", task_id: "wf-panel", tool_use_id: "wf", task_type: "local_workflow", description: "Bisect the panel regression", workflow_name: "panel-bisect" }),
+  claude({
+    type: "system", subtype: "task_progress", task_id: "wf-panel", tool_use_id: "wf", task_type: "local_workflow", description: "Test: reset-delay",
+    workflow_progress: [
+      { type: "workflow_phase", index: 1, title: "Test" },
+      wfAgent(1, "reset-delay", "done", 140_000, { durationMs: 61_000, resultPreview: "5 ms reset delay reproduces the blank panel." }),
+      wfAgent(2, "power-seq", "progress", 95_000, { lastToolName: "Bash", lastToolSummary: "./flash-cycle.sh W13" }),
+      wfAgent(3, "dsi-clock", "progress", 40_000, { lastToolName: "Read", lastToolSummary: "drivers/gpu/drm/panel/panel-samsung-s6e3fa7.c" }),
+      wfAgent(4, "regulators", "start"),
+    ],
+  }),
   // A shell job left running in the background (it outlives the turn).
   say([call("bgsh", "Bash", { command: "./flash-cycle.sh W12", description: "Flash W12 and wait for the Wi-Fi result", run_in_background: true })]),
   results([out("bgsh", "Command running in background with ID: bgsh1. Output is being written to: /tmp/bgsh1.output")]),
   say([call("ask1", "AskUserQuestion", opsQuestion)]),
 ];
+
+function wfAgent(index: number, label: string, state: string, ago?: number, extra: object = {}) {
+  const startedAt = ago === undefined ? undefined : Date.now() - ago;
+  return { type: "workflow_agent", index, label, phaseIndex: 1, phaseTitle: "Test", state, model: "claude-sonnet-5-5", queuedAt: 0, startedAt, promptPreview: `Flash a 7.1.5 build with the ${label} change reverted and report whether the panel lights up.`, ...extra };
+}
 
 function backgroundLaunched(id: string, taskId: string) {
   return claude({

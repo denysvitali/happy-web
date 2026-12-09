@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { agentEndedAt, agentInfo, agentStatus, toolState } from "@/components/chat/tools/format";
+import { runningAgents } from "@/components/chat/tools/steps";
 import type { ApiClient } from "../api/client";
 import type { Cipher } from "../crypto/cipher";
 import { addMessages, addPending, addPreview, buildView as build, emptyChat, findTool, MAX_PREVIEWS, sameBlock, type Block, type ChatMessage, type ChatState, type ToolBlock } from "./chat";
@@ -544,5 +545,50 @@ describe("model transitions", () => {
       msg(ready),
     ]);
     expect(types(buildView(s, {}).blocks)).toEqual(["text", "user", "model", "work", "text"]);
+  });
+});
+
+describe("workflow agents", () => {
+  // Shapes from happy-cli-go testdata/fixtures/claude_dynamic_workflows.stdout.jsonl.
+  const tick = (subtype: string, extra: object) =>
+    msg(claude({ type: "system", subtype, task_id: "wf1", tool_use_id: "w", parent_tool_use_id: "w", ...extra }));
+  const row = (index: number, label: string, state: string, extra: object = {}) => ({
+    type: "workflow_agent", index, label, phaseTitle: "Fix", state, model: "claude-sonnet-5-5", queuedAt: 1, promptPreview: `Fix ${label}`, ...extra,
+  });
+  const launch = [
+    msg(use("w", "Workflow", { script: "export const meta = { name: 'overhaul' }" })),
+    tick("task_started", { task_type: "local_workflow", description: "Web UI overhaul", workflow_name: "overhaul" }),
+  ];
+
+  it("gives each agent of a Workflow its own running sub-agent", () => {
+    let s = addMessages(emptyChat, [
+      ...launch,
+      tick("task_progress", {
+        task_type: "local_workflow",
+        description: "Fix: logs",
+        workflow_progress: [{ type: "workflow_phase", index: 1, title: "Fix" }, row(1, "shell", "start", { startedAt: 10 }), row(2, "logs", "progress", { startedAt: 20, lastToolName: "Edit", lastToolSummary: "logs.tsx" }), row(3, "review", "start")],
+      }),
+    ]);
+    let w = buildView(s, {}).blocks[0] as ToolBlock;
+    // The Workflow keeps its own name; its ticks name the newest agent.
+    expect(agentInfo(w).title).toBe("Web UI overhaul");
+    expect(w.children.map((c) => (c as ToolBlock).id)).toEqual(["w#1", "w#2", "w#3"]);
+    const logs = findTool([w], "w#2")!;
+    expect(agentInfo(logs)).toMatchObject({ title: "Fix: logs", prompt: "Fix logs", model: "claude-sonnet-5-5" });
+    expect(logs.task?.activity).toBe("Edit · logs.tsx");
+    expect(agentStatus(findTool([w], "w#3")!)).toBe("queued");
+    expect(runningAgents([w]).map((a) => [a.b.id, a.depth])).toEqual([["w", 0], ["w#1", 1], ["w#2", 1]]);
+
+    s = addMessages(s, [tick("task_progress", { workflow_progress: [row(1, "shell", "done", { startedAt: 10, durationMs: 90, resultPreview: "Fixed" }), row(3, "review", "progress", { startedAt: 30 })] })]);
+    w = buildView(s, {}).blocks[0] as ToolBlock;
+    const shell = findTool([w], "w#1")!;
+    expect([agentStatus(shell), agentEndedAt(shell), agentInfo(shell).resultText]).toEqual(["completed", 100, "Fixed"]);
+    expect(runningAgents([w]).map((a) => a.b.id)).toEqual(["w", "w#2", "w#3"]);
+
+    // The Workflow ending stops whatever it never reported back.
+    s = addMessages(s, [tick("task_notification", { status: "killed" })]);
+    w = buildView(s, {}).blocks[0] as ToolBlock;
+    expect(w.children.map((c) => agentStatus(c as ToolBlock))).toEqual(["completed", "stopped", "stopped"]);
+    expect(runningAgents([w])).toEqual([]);
   });
 });

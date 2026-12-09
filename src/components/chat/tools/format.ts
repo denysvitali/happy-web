@@ -628,7 +628,7 @@ export function countTools(blocks: readonly Block[]): number {
   return n;
 }
 
-export type AgentStatus = "running" | "completed" | "failed" | "stopped" | "unknown";
+export type AgentStatus = "queued" | "running" | "completed" | "failed" | "stopped" | "unknown";
 
 const FAILED_STATUS = new Set(["failed", "error", "interrupted", "cancelled", "canceled"]);
 
@@ -638,6 +638,8 @@ const endedTask = (b: ToolBlock) => (b.task && TASK_TERMINAL.has(b.task.status) 
 export function agentStatus(b: ToolBlock): AgentStatus {
   const task = endedTask(b);
   if (task) return task.status === "completed" ? "completed" : task.status === "failed" ? "failed" : "stopped";
+  // A Workflow agent waiting for a free slot.
+  if (b.task?.status === "queued") return "queued";
   const r = b.result;
   // A background launch receipt is not the end, nor is a live task report.
   if (!r || r.async || b.task) return "running";

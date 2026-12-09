@@ -3,7 +3,7 @@
 // buildView() folds it into a render tree with tool results merged into their
 // calls and child-agent activity nested under its Agent anchor.
 import type { AgentState } from "./decode";
-import type { AgentMetadata, Item, Normalized, Placed } from "./normalize";
+import type { AgentMetadata, Item, Normalized, Placed, WorkflowAgent } from "./normalize";
 import type { SignInRequest } from "./signIn";
 
 export interface ChatMessage {
@@ -148,6 +148,8 @@ export interface TaskState {
   /** The task's description: names the agent when its spawn row is older
    * than the loaded history. */
   title?: string | undefined;
+  /** What a Workflow agent is doing now (its transcript never arrives). */
+  activity?: string | undefined;
   at: number;
 }
 
@@ -369,6 +371,31 @@ function settleSignIns(top: readonly Block[]): void {
   }
 }
 
+/** A Claude Workflow's agents, as synthetic Agent children of its call: they
+ * get cards, pages and a place in the running list like any sub-agent. Each
+ * tick carries whole rows, so a row simply replaces its block's state. */
+function workflowAgents(w: ToolBlock, agents: readonly WorkflowAgent[], at: number): void {
+  for (const a of agents) {
+    const id = `${w.id}#${a.index}`;
+    let b = w.children.find((c): c is ToolBlock => c.type === "tool" && c.id === id);
+    if (!b) {
+      b = { type: "tool", key: `wf:${id}`, id, name: "Agent", input: a.input, children: [], at: a.startedAt ?? at, synthetic: true };
+      w.children.push(b);
+    }
+    if (b.task && TASK_TERMINAL.has(b.task.status)) continue;
+    b.input = a.input;
+    if (a.startedAt) b.at = a.startedAt;
+    b.task = { status: a.status, summary: a.summary, activity: a.activity, at: TASK_TERMINAL.has(a.status) ? (a.endedAt ?? at) : at };
+  }
+}
+
+/** A Workflow that ended took any agent it never reported back down with it. */
+function stopWorkflowAgents(w: ToolBlock): void {
+  for (const c of w.children) {
+    if (c.type === "tool" && c.key.startsWith("wf:") && c.task && !TASK_TERMINAL.has(c.task.status)) c.task = { ...c.task, status: "stopped" };
+  }
+}
+
 /** `halted`: the session is known not to be working right now, so nothing
  * outside a background agent can still be running. */
 export function buildView(state: ChatState, agentState: AgentState, halted = false): ChatView {
@@ -476,9 +503,12 @@ export function buildView(state: ChatState, agentState: AgentState, halted = fal
         // history still surfaces through its progress ticks.
         const live = item.id && item.title && !TASK_TERMINAL.has(item.status) ? anchor(item.id, at) : undefined;
         const t = live || (item.id && tools.get(item.id)) || (item.taskId && tasks.get(item.taskId)) || undefined;
+        if (!t) return;
+        if (item.agents) workflowAgents(t, item.agents, at);
         // A late progress tick never reopens an agent that already ended.
-        if (t && !(t.task && TASK_TERMINAL.has(t.task.status)))
-          t.task = { status: item.status, summary: item.summary ?? t.task?.summary, title: item.title ?? t.task?.title, at };
+        if (!(t.task && TASK_TERMINAL.has(t.task.status)))
+          t.task = { status: item.status, summary: item.summary ?? t.task?.summary, title: t.task?.title ?? item.title, at };
+        if (TASK_TERMINAL.has(t.task.status)) stopWorkflowAgents(t);
         return;
       }
     }
@@ -552,7 +582,7 @@ function sameTool(a: ToolBlock, b: ToolBlock): boolean {
     a.at === b.at &&
     a.synthetic === b.synthetic &&
     a.prompt === b.prompt &&
-    (a.task === b.task || (!!a.task && !!b.task && a.task.status === b.task.status && a.task.summary === b.task.summary && a.task.title === b.task.title && a.task.at === b.task.at)) &&
+    (a.task === b.task || (!!a.task && !!b.task && a.task.status === b.task.status && a.task.summary === b.task.summary && a.task.title === b.task.title && a.task.activity === b.task.activity && a.task.at === b.task.at)) &&
     (ar === br ||
       (!!ar && !!br && ar.output === br.output && ar.isError === br.isError && ar.status === br.status && ar.at === br.at && ar.async === br.async && ar.interrupted === br.interrupted)) &&
     (ap === bp || (!!ap && !!bp && ap.status === bp.status && ap.decision === bp.decision && ap.reason === bp.reason)) &&

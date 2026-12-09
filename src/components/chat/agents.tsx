@@ -10,13 +10,13 @@ import { useState } from "react";
 import { IconButton } from "@/ui/IconButton";
 import { Activity, AgentGlyph, AgentTime } from "./tools/agent";
 import { agentInfo } from "./tools/format";
-import type { RunningAgent } from "./tools/steps";
+import { agentGroup, type RunningAgent } from "./tools/steps";
 import classes from "./chat.module.css";
 
 export function AgentsButton({ sessionId, agents }: { sessionId: string; agents: readonly RunningAgent[] }) {
   const [open, setOpen] = useState(false);
   if (agents.length === 0) return null;
-  const n = agents.length;
+  const n = agents.filter((a) => !agentGroup(a.b)).length;
   return (
     <Popover opened={open} onChange={setOpen} position="bottom-end" width={340} offset={6} shadow="md" radius="md" withinPortal>
       <Popover.Target>
@@ -58,7 +58,7 @@ function Row({ sessionId, agent: { b, depth }, onOpen }: { sessionId: string; ag
               <AgentTime b={b} status="running" />
             </span>
           </span>
-          <Activity>{b.children}</Activity>
+          <Activity now={b.task?.activity}>{b.children}</Activity>
         </span>
       </Link>
     </li>

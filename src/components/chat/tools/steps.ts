@@ -77,7 +77,10 @@ function runningIn(children: readonly Block[]): ToolBlock | undefined {
     if (c.type === "steps") {
       const r = runningSteps(c.items).at(-1);
       if (r) return r;
-    } else if (c.type === "tool" && !c.result && c.children.length === 0) return c;
+    } else if (c.type === "tool" && !c.result && c.children.length === 0) {
+      // A Workflow agent has no result even once it ended or while queued.
+      if (!c.task || agentStatus(c) === "running") return c;
+    }
     else if (c.type === "tool" && c.children.length > 0 && agentStatus(c) === "running") {
       const r = runningIn(c.children);
       if (r) return r;
@@ -179,7 +182,7 @@ export function liveActivity(blocks: readonly Block[]): LiveActivity {
         seen(b.result?.at);
         seen(b.task?.at);
         if (isAgent(b)) {
-          if (agentStatus(b) === "running") agents++;
+          if (agentStatus(b) === "running" && !agentGroup(b)) agents++;
           walk(b.children);
         } else steps++;
       } else if (b.type === "thinking") {
@@ -217,6 +220,11 @@ export function backgroundJobs(blocks: readonly Block[]): ToolBlock[] {
   walk(blocks);
   return out;
 }
+
+/** A running Workflow whose agents are running under it: their group, not
+ * one more agent. */
+export const agentGroup = (b: ToolBlock): boolean =>
+  b.name === "Workflow" && b.children.some((c) => c.type === "tool" && agentStatus(c) === "running");
 
 export interface RunningAgent {
   b: ToolBlock;

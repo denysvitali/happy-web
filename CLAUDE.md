@@ -73,6 +73,9 @@ Server wins over Flutter; record every discrepancy in README.md.
   (`runningAgents`) and links each to its page; it reads only the loaded chat, never pages
   history in: Claude `task_*` ticks (their `description` as title) open an anchor for an
   agent spawned before the loaded window.
+  A Claude Workflow is one task: its agents exist only as `workflow_progress` rows on its ticks,
+  which buildView turns into synthetic Agent children (`<callId>#<index>`, queued/running/done,
+  last tool as activity; no transcript), so they get cards, pages and the running list.
   A call with no result is closed as interrupted once a later `ready` ends its turn or the
   session is halted (`isHalted`); questions, pending permissions and background agents wait.
   A pending AskUserQuestion is answered in the card (no Allow/Deny bar): picks go back on the

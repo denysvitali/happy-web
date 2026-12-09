@@ -135,7 +135,11 @@ export function AgentScreen() {
           {status === "running" && (
             <div className={classes.note}>
               <LoaderCircle size={14} className={chat.spinner} aria-hidden />
-              {blocks.length > 0 ? "Still working; new steps appear here live." : "Started; waiting for its first step."}
+              {blocks.length > 0
+                ? "Still working; new steps appear here live."
+                : agent.task?.activity
+                  ? `Now: ${agent.task.activity}`
+                  : "Started; waiting for its first step."}
             </div>
           )}
           {info.resultText && (

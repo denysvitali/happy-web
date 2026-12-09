@@ -4,7 +4,7 @@
 // what it answered. Tapping it opens the agent's own page (routes/agent.tsx);
 // only requests waiting for the user surface here.
 import { Link } from "@tanstack/react-router";
-import { Bot, Check, ChevronRight, Layers, Square, X } from "lucide-react";
+import { Bot, Check, ChevronRight, Clock, Layers, Square, X } from "lucide-react";
 import { memo, useContext, useEffect, useState, type ReactNode } from "react";
 import { sameBlock, type Block, type ToolBlock } from "@/lib/sync/chat";
 import { Markdown } from "../markdown";
@@ -34,6 +34,7 @@ export function AgentTime({ b, status }: { b: ToolBlock; status: AgentStatus }) 
 }
 
 const STATUS_LABEL: Record<AgentStatus, string> = {
+  queued: "Queued",
   running: "Working",
   completed: "Done",
   failed: "Failed",
@@ -52,6 +53,8 @@ export function AgentStatusLabel({ status }: { status: AgentStatus }) {
         <Check size={12} strokeWidth={2.5} />
       ) : status === "stopped" ? (
         <Square size={9} strokeWidth={3} />
+      ) : status === "queued" ? (
+        <Clock size={12} strokeWidth={2.5} />
       ) : null}
       {STATUS_LABEL[status]}
     </span>
@@ -64,9 +67,11 @@ export function AgentGlyph({ info, kind, size = 14 }: { info: AgentInfo; kind: "
 }
 
 /** "Grep s6e3fa7 in /etc/…": the agent's latest step, while it runs. */
-export function Activity({ children }: { children: readonly Block[] }) {
+/** `now`: what the agent reports doing when its steps never reach the chat
+ * (a Workflow agent's last tool call). */
+export function Activity({ children, now }: { children: readonly Block[]; now?: string | undefined }) {
   const a = latestActivity(children);
-  if (!a) return <span className={classes.agentNow}>Starting…</span>;
+  if (!a) return <span className={classes.agentNow}>{now ?? "Starting…"}</span>;
   if (a.kind === "text") return <span className={classes.agentNow}>{a.text}</span>;
   const { title, summary } = stepLabel(a.b);
   const Icon = viewFor(a.b.name).icon;
@@ -129,7 +134,7 @@ export const AgentCard = memo(
                 </span>
               ))}
             </span>
-            {status === "running" && <Activity>{b.children}</Activity>}
+            {status === "running" && <Activity now={b.task?.activity}>{b.children}</Activity>}
           </span>
           <PermissionOutcome perm={b.permission} />
           {session && <ChevronRight size={15} className={classes.chevron} aria-hidden />}

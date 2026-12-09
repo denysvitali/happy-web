@@ -249,7 +249,7 @@ for (const vp of VIEWPORTS) {
       await shot(page, "10b-ops-dark");
       await page.emulateMedia({ colorScheme: "light" });
       // Running agents: the header button lists them; a row opens the agent's page.
-      await page.getByRole("button", { name: "2 running agents" }).click();
+      await page.getByRole("button", { name: "4 running agents" }).click();
       const row = page.getByRole("dialog").getByRole("link", { name: /Tail the rebuild log/ });
       await expect(row).toBeVisible();
       await page.waitForTimeout(200);
@@ -263,15 +263,16 @@ for (const vp of VIEWPORTS) {
       await page.getByRole("checkbox", { name: /initramfs/ }).click();
       await page.mouse.move(0, 0);
       await shot(page, "10c-ops-question");
-      // Expanded: the run of steps and one step inside it.
+      // Expanded: the run of steps and one step inside it (tall viewport: the
+      // list is virtualized, so the run must be on screen to exist).
+      await page.setViewportSize({ width: vp.width, height: 1800 });
+      await page.waitForTimeout(300);
       await page.getByRole("button", { name: /^Ran \d+ commands/ }).click();
       await page.getByRole("button", { name: /Dry-run the staging script/ }).click();
       // ssh MCP calls: remote prompt, JSON envelope unpacked (one ok, one failing).
       await page.getByRole("button", { name: /ls -la \/var\/tmp\/stage/ }).click();
       await page.getByRole("button", { name: /ls -la \/boot\/ 2>&1/ }).click();
       await page.mouse.move(0, 0);
-      await page.waitForTimeout(300);
-      await page.setViewportSize({ width: vp.width, height: 1800 });
       await page.waitForTimeout(300);
       await shot(page, "12-ops-expanded");
       // Hovering a reply shows the model that wrote it (a fallback switch sits above).
