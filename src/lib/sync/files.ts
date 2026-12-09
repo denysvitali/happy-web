@@ -2,7 +2,8 @@
 // `bash` RPCs (happy-cli-go internal/rpc/common_handlers.go), registered by
 // runRemoteSession for every agent and confined to the session's working
 // directory (inside the Pod for Kubernetes sessions). `readFile` stops at 1 MiB, so larger files stream through `bash` +
-// `dd` in chunks sized to the 1 MiB bash stdout cap. Uploads mirror it:
+// `dd` in chunks sized to the 1 MiB bash stdout cap; big ones are spooled to
+// an OPFS temp file, not RAM. Uploads mirror it:
 // `writeFile` for small files, else `dd seek` chunks into a hidden temp file
 // that is size-checked and renamed into place.
 import { encodeBase64 } from "@/lib/crypto/base64";
@@ -31,8 +32,12 @@ export interface FileRpc {
 export const READ_FILE_LIMIT = 1024 * 1024;
 /** 768 KiB encodes to exactly 1 MiB of base64, the bash stdout cap. */
 export const CHUNK_BYTES = 768 * 1024;
-/** Chunks are held in memory until the Blob is built. */
-export const DOWNLOAD_LIMIT = 512 * 1024 * 1024;
+export const DOWNLOAD_LIMIT = 8 * 1024 ** 3;
+/** Downloads at least this big spool chunks into a temp file in the origin
+ * private file system (OPFS) instead of RAM; the saved Blob is disk-backed. */
+export const SPOOL_FROM = 128 * 1024 * 1024;
+/** Without a writable OPFS, chunks are held in memory: this is the cap. */
+export const MEMORY_DOWNLOAD_LIMIT = 512 * 1024 * 1024;
 const PARALLEL = 4;
 /** Upload chunk: ~5.6 MB once base64'd and encrypted, well under the
  * server's 16 MiB WebSocket frame. Files up to this size use `writeFile`. */
@@ -98,7 +103,7 @@ export function formatSize(n: number): string {
     v /= 1024;
     i++;
   }
-  return `${v < 10 ? v.toFixed(1) : Math.round(v)} ${units[i]}`;
+  return `${v < 10 ? v.toFixed(1).replace(/\.0$/, "") : Math.round(v)} ${units[i]}`;
 }
 
 /** Reads the path from stdin so no file name ever reaches the shell source. */
@@ -126,7 +131,9 @@ export async function fetchFile(rpc: FileRpc, path: string, size: number, onProg
     onProgress?.(bytes.length);
     return new Blob([bytes]);
   }
-  return fetchChunks(rpc, path, size, onProgress, signal);
+  const spool = size >= SPOOL_FROM ? await spoolSink(size) : undefined;
+  if (!spool && size > MEMORY_DOWNLOAD_LIMIT) throw new FileError(`this browser can't save files over ${formatSize(MEMORY_DOWNLOAD_LIMIT)}`);
+  return fetchChunks(rpc, path, size, spool ?? memorySink(size), onProgress, signal);
 }
 
 /** Reads any file the session's user can, cwd or not: `readFile` and
@@ -138,12 +145,90 @@ export async function fetchAnyFile(rpc: FileRpc, path: string, limit: number, si
   if (!r.success || !r.stdout.trim() || !Number.isFinite(size)) throw new FileError("file not found");
   if (size > limit) throw new FileError(`too big to preview (${formatSize(size)})`);
   if (size === 0) return new Blob([]);
-  return fetchChunks(rpc, path, size, undefined, signal);
+  return fetchChunks(rpc, path, size, memorySink(size), undefined, signal);
 }
 
-async function fetchChunks(rpc: FileRpc, path: string, size: number, onProgress?: (done: number) => void, signal?: AbortSignal): Promise<Blob> {
+/** Where downloaded chunks go; `write` resolving is the backpressure. */
+interface Sink {
+  write(index: number, bytes: Uint8Array<ArrayBuffer>): Promise<void> | void;
+  finish(): Promise<Blob>;
+  /** Drops what was written (failure or cancel). */
+  discard(): Promise<void>;
+}
+
+function memorySink(size: number): Sink {
+  const parts: Uint8Array<ArrayBuffer>[] = new Array(Math.ceil(size / CHUNK_BYTES));
+  return {
+    write: (i, bytes) => void (parts[i] = bytes),
+    finish: async () => new Blob(parts),
+    discard: async () => undefined,
+  };
+}
+
+const SPOOL_DIR = "happy-downloads";
+/** Spooled files outlive the download (the browser still copies from them),
+ * so stale ones are swept when the next download or the page starts. */
+const SPOOL_TTL = 15 * 60_000;
+
+async function spoolDir(): Promise<FileSystemDirectoryHandle | undefined> {
+  try {
+    const root = await navigator.storage.getDirectory();
+    return await root.getDirectoryHandle(SPOOL_DIR, { create: true });
+  } catch {
+    return undefined; // no OPFS (old browser, private mode, tests)
+  }
+}
+
+/** Deletes spooled downloads older than the TTL. Never throws. */
+export async function sweepSpool(now = Date.now()): Promise<void> {
+  const dir = await spoolDir();
+  if (!dir) return;
+  try {
+    for await (const name of dir.keys()) {
+      const born = Number(name.split("-")[0]);
+      if (!(now - born < SPOOL_TTL)) await dir.removeEntry(name).catch(() => undefined);
+    }
+  } catch {
+    // best effort
+  }
+}
+
+/** A sink writing each chunk at its offset in an OPFS temp file, or
+ * undefined where OPFS can't be written from the page (older Safari). */
+async function spoolSink(size: number): Promise<Sink | undefined> {
+  const dir = await spoolDir();
+  if (!dir) return undefined;
+  await sweepSpool();
+  const { quota, usage } = await navigator.storage.estimate().catch(() => ({ quota: undefined, usage: undefined }));
+  if (quota !== undefined && usage !== undefined && quota - usage < size) {
+    throw new FileError(`not enough browser storage (needs ${formatSize(size)}, ${formatSize(Math.max(0, quota - usage))} free)`);
+  }
+  const name = `${Date.now()}-${crypto.randomUUID()}`;
+  const handle = await dir.getFileHandle(name, { create: true });
+  if (typeof handle.createWritable !== "function") {
+    await dir.removeEntry(name).catch(() => undefined);
+    return undefined;
+  }
+  const out = await handle.createWritable();
+  // One write at a time; chunks land out of order at their own offsets.
+  let queue: Promise<void> = Promise.resolve();
+  return {
+    write: (i, bytes) => (queue = queue.then(() => out.write({ type: "write", position: i * CHUNK_BYTES, data: bytes }))),
+    finish: async () => {
+      await queue;
+      await out.close();
+      return handle.getFile();
+    },
+    discard: async () => {
+      await queue.catch(() => undefined);
+      await out.abort().catch(() => undefined);
+      await dir.removeEntry(name).catch(() => undefined);
+    },
+  };
+}
+
+async function fetchChunks(rpc: FileRpc, path: string, size: number, sink: Sink, onProgress?: (done: number) => void, signal?: AbortSignal): Promise<Blob> {
   const count = Math.ceil(size / CHUNK_BYTES);
-  const parts: Uint8Array<ArrayBuffer>[] = new Array(count);
   let next = 0;
   let done = 0;
   const chunk = async (i: number) => {
@@ -153,7 +238,7 @@ async function fetchChunks(rpc: FileRpc, path: string, size: number, onProgress?
     const bytes = decode(r.stdout);
     const want = i === count - 1 ? size - i * CHUNK_BYTES : CHUNK_BYTES;
     if (bytes.length !== want) throw new FileError("the file changed while downloading");
-    parts[i] = bytes;
+    await sink.write(i, bytes);
     done += bytes.length;
     onProgress?.(done);
   };
@@ -169,8 +254,16 @@ async function fetchChunks(rpc: FileRpc, path: string, size: number, onProgress?
       }
     }
   };
-  await Promise.all(Array.from({ length: Math.min(PARALLEL, count) }, worker));
-  return new Blob(parts);
+  // Settle every worker before finishing or discarding, so no write lands
+  // after the temp file is gone.
+  const failed = (await Promise.allSettled(Array.from({ length: Math.min(PARALLEL, count) }, worker))).find((r) => r.status === "rejected");
+  try {
+    if (failed) throw failed.reason;
+    return await sink.finish();
+  } catch (e) {
+    await sink.discard();
+    throw e;
+  }
 }
 
 /** A name `read -r` and the daemon accept as one path segment. */

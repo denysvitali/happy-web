@@ -120,7 +120,8 @@ Server wins over Flutter; record every discrepancy in README.md.
   own `listDirectory`/`readFile`/`bash` RPCs, confined to its cwd (in the Pod for k8s), any agent, running sessions only.
   Images (≤64 MB) open in the chat lightbox (`components/files/ImageViewer.tsx`, pages through the
   folder's images, fetched on view); other files download. Always send absolute paths. `readFile` caps at 1 MiB, so bigger downloads stream as 768 KiB
-  `dd | base64` chunks over `bash` (path via stdin, never in the command), up to 512 MiB.
+  `dd | base64` chunks over `bash` (path via stdin, never in the command), up to 8 GiB;
+  from 128 MiB they spool into an OPFS temp file (swept after 15 min), not RAM (no OPFS: 512 MiB cap).
   Uploads (button or drop, into the open folder): `writeFile` up to 3 MiB, else parallel
   `dd seek` chunks into a hidden temp file, size-checked and `mv`'d into place; existing
   names need a Replace confirm, directories are never replaced.

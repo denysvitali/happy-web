@@ -1,5 +1,5 @@
-import { describe, expect, it } from "vitest";
-import { absPath, CHUNK_BYTES, chunkCommand, childPath, DOWNLOAD_LIMIT, fetchAnyFile, fetchFile, formatSize, imageType, makeDir, parentPath, removePath, UPLOAD_CHUNK, uploadFile, validName, type FileRpc } from "./files";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { absPath, CHUNK_BYTES, chunkCommand, childPath, DOWNLOAD_LIMIT, fetchAnyFile, fetchFile, MEMORY_DOWNLOAD_LIMIT, SPOOL_FROM, sweepSpool, formatSize, imageType, makeDir, parentPath, removePath, UPLOAD_CHUNK, uploadFile, validName, type FileRpc } from "./files";
 
 const b64 = (bytes: Uint8Array) => btoa(String.fromCharCode(...bytes));
 
@@ -49,7 +49,7 @@ describe("paths", () => {
   it("formats sizes", () => {
     expect(formatSize(12)).toBe("12 B");
     expect(formatSize(1536)).toBe("1.5 KB");
-    expect(formatSize(DOWNLOAD_LIMIT)).toBe("512 MB");
+    expect(formatSize(DOWNLOAD_LIMIT)).toBe("8 GB");
   });
 });
 
@@ -212,5 +212,95 @@ describe("imageType", () => {
     expect(imageType("png")).toBeUndefined();
     expect(imageType(".png/x")).toBeUndefined();
     expect(imageType("notes.txt")).toBeUndefined();
+  });
+});
+
+/** A fake daemon for big files: every chunk is zeros, served from two
+ * precomputed base64 strings so a 128 MiB test stays fast. */
+function bigDaemon(size: number, failAt = -1): FileRpc {
+  const count = Math.ceil(size / CHUNK_BYTES);
+  const full = btoa("\0".repeat(CHUNK_BYTES));
+  const last = btoa("\0".repeat(size - (count - 1) * CHUNK_BYTES));
+  return {
+    readFile: async () => ({ success: false, content: "", error: "unused" }),
+    writeFile: async () => ({ success: true, error: "" }),
+    bash: async (command) => {
+      const i = Number(/skip=(\d+)/.exec(command)![1]);
+      if (i === failAt) return { success: false, stdout: "", stderr: "", error: "boom", exitCode: 1, stdoutTruncated: false };
+      return { success: true, stdout: i === count - 1 ? last : full, stderr: "", error: "", exitCode: 0, stdoutTruncated: false };
+    },
+  };
+}
+
+/** Just enough OPFS: records positioned writes instead of storing bytes. */
+function fakeOpfs(free = Infinity) {
+  const files = new Map<string, { writes: [number, number][]; closed: boolean; aborted: boolean }>();
+  const dir = {
+    getFileHandle: async (name: string) => {
+      const f = { writes: [] as [number, number][], closed: false, aborted: false };
+      files.set(name, f);
+      return {
+        createWritable: async () => ({
+          write: async (w: { position: number; data: Uint8Array }) => void f.writes.push([w.position, w.data.length]),
+          close: async () => void (f.closed = true),
+          abort: async () => void (f.aborted = true),
+        }),
+        getFile: async () => new Blob([`spooled ${name}`]),
+      };
+    },
+    removeEntry: async (name: string) => void files.delete(name),
+    keys: async function* () {
+      yield* [...files.keys()];
+    },
+  };
+  vi.stubGlobal("navigator", {
+    storage: {
+      getDirectory: async () => ({ getDirectoryHandle: async () => dir }),
+      estimate: async () => ({ quota: free, usage: 0 }),
+    },
+  });
+  return files;
+}
+
+describe("big downloads", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("spool into an OPFS temp file at each chunk's offset", async () => {
+    const files = fakeOpfs();
+    const size = SPOOL_FROM + 5;
+    const blob = await fetchFile(bigDaemon(size), "/r/foo.bin", size);
+    expect(await blob.text()).toMatch(/^spooled /);
+    const [f] = [...files.values()];
+    expect(f!.closed).toBe(true);
+    const writes = f!.writes.toSorted((a, b) => a[0] - b[0]);
+    expect(writes).toHaveLength(Math.ceil(size / CHUNK_BYTES));
+    expect(writes.every(([pos], i) => pos === i * CHUNK_BYTES)).toBe(true);
+    expect(writes.reduce((n, [, len]) => n + len, 0)).toBe(size);
+  });
+
+  it("delete the temp file when a chunk fails", async () => {
+    const files = fakeOpfs();
+    await expect(fetchFile(bigDaemon(SPOOL_FROM, 7), "/r/foo.bin", SPOOL_FROM)).rejects.toThrow(/boom/);
+    expect(files.size).toBe(0);
+  });
+
+  it("check the browser's storage quota first", async () => {
+    fakeOpfs(SPOOL_FROM - 1);
+    await expect(fetchFile(bigDaemon(SPOOL_FROM), "/r/foo.bin", SPOOL_FROM)).rejects.toThrow(/not enough browser storage/);
+  });
+
+  it("without OPFS, are refused over the in-memory cap", async () => {
+    vi.stubGlobal("navigator", {});
+    await expect(fetchFile(bigDaemon(1), "/r/foo.bin", MEMORY_DOWNLOAD_LIMIT + 1)).rejects.toThrow(/this browser can't save files over 512 MB/);
+  });
+
+  it("sweep only stale spooled files", async () => {
+    const files = fakeOpfs();
+    const now = Date.now();
+    files.set(`${now - 60 * 60_000}-old`, { writes: [], closed: true, aborted: false });
+    files.set(`${now - 60_000}-fresh`, { writes: [], closed: true, aborted: false });
+    files.set("junk", { writes: [], closed: true, aborted: false });
+    await sweepSpool(now);
+    expect([...files.keys()]).toEqual([`${now - 60_000}-fresh`]);
   });
 });

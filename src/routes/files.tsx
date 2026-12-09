@@ -18,7 +18,7 @@ import chat from "@/components/chat/chat.module.css";
 import { RenameForm } from "@/components/sessions/RenameForm";
 import { sessionTitle } from "@/lib/sync/decode";
 import type { ViewerImage } from "@/components/files/ImageViewer";
-import { absPath, canBrowseFiles, childPath, DOWNLOAD_LIMIT, fetchFile, formatSize, imageType, makeDir, parentPath, PREVIEW_LIMIT, removePath, saveBlob, splitRel, UPLOAD_LIMIT, uploadFile, validName, type FileEntry, type FileRpc } from "@/lib/sync/files";
+import { absPath, canBrowseFiles, childPath, DOWNLOAD_LIMIT, fetchFile, formatSize, imageType, makeDir, parentPath, PREVIEW_LIMIT, removePath, saveBlob, sweepSpool, splitRel, UPLOAD_LIMIT, uploadFile, validName, type FileEntry, type FileRpc } from "@/lib/sync/files";
 import { formatAgo } from "@/lib/sync/sessionList";
 import { CopyButton } from "@/ui/CopyButton";
 import { EmptyState } from "@/ui/EmptyState";
@@ -82,6 +82,7 @@ export function FilesScreen() {
   const aborts = useRef(new Set<AbortController>());
   useEffect(() => {
     const all = aborts.current;
+    void sweepSpool();
     return () => all.forEach((a) => a.abort());
   }, []);
 

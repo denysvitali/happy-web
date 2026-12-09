@@ -407,7 +407,7 @@ export function createMock() {
           { name: "coverage.html", type: "file", size: 2_400_000, modified: now - 5 * min },
           { name: "index.html", type: "file", size: 912, modified: now - 4 * min },
           { name: "screenshot.png", type: "file", size: Math.floor((DEMO_IMAGE.length * 3) / 4), modified: now - 4 * min },
-          { name: "trace.zip", type: "file", size: 812_000_000, modified: now - 6 * min },
+          { name: "trace.zip", type: "file", size: 9_000_000_000, modified: now - 6 * min },
         ],
       };
       const entries = tree[path];
