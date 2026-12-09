@@ -22,7 +22,7 @@ import {
   type MachineMetadata,
   type SessionMetadata,
 } from "./decode";
-import { normalizeRecord } from "./normalize";
+import { normalizeRecord, type Normalized } from "./normalize";
 import { parseDaemon, parseProviderUpdate, parseVersions } from "./machineUpdates";
 import { parseStartupResumeReply } from "./startupResume";
 import { FolderSync } from "./folderSync";
@@ -34,7 +34,7 @@ import { InboxTriage, localTriageStorage } from "./inbox";
 import { changedSinceFor, checkRows, emptyList, FULL_SYNC_MS, ID_CHECK_MS, loadListCache, MAX_REFETCH, mergeRows, saveListCache, type ListState } from "./listCache";
 import { Store } from "./store";
 import { newerEntry, READ_KV_KEY, ReadSync, TRIAGE_SYNC_MS } from "./readSync";
-import { isReply, localSeenStorage, parseSeen, Unread } from "./unread";
+import { isReply, localSeenStorage, parseSeen, rowText, Unread } from "./unread";
 import { tracer } from "../trace/tracer";
 
 export interface SessionItem {
@@ -48,6 +48,10 @@ export interface SessionItem {
   /** Newest message (seq + time). The row's `updatedAt` also moves on
    * metadata/state writes, so it is not "last activity"; see activityAt(). */
   lastMessage?: { seq: number; at: number } | undefined;
+  /** Newest main-thread text seen (socket or fetched rows; memory only, never
+   * cached: it is plaintext). Beats `meta.lastTurn` when newer, so a busy
+   * session previews what it is saying now, not how its last turn ended. */
+  latestText?: LatestText | undefined;
   lifecycle: string;
   meta: SessionMetadata;
   metadataVersion: number;
@@ -58,6 +62,20 @@ export interface SessionItem {
   agentStateLoaded?: boolean;
   undecryptable: boolean;
 }
+
+export interface LatestText {
+  seq: number;
+  at: number;
+  text: string;
+  /** The user's own message. */
+  mine: boolean;
+}
+
+const newerText = (cur: LatestText | undefined, seq: number, at: number, n: Normalized | null): LatestText | undefined => {
+  if (cur && cur.seq >= seq) return cur;
+  const t = n && rowText(n);
+  return t ? { seq, at, ...t } : cur;
+};
 
 /** When the session last did something visible: its newest message, falling
  * back to the row's updatedAt until that is known. */
@@ -103,6 +121,8 @@ const WARM_CHATS = 3;
 const HYDRATE_TIMEOUT_MS = 2_500;
 /** Only probe on window focus if the socket has been quiet longer than this. */
 const FOCUS_QUIET_MS = 5_000;
+/** Rows read from a running session's tail to find its latest text. */
+const TAIL_ROWS = 10;
 
 interface NetworkInfoLike {
   addEventListener?(type: "change", listener: () => void): void;
@@ -141,6 +161,8 @@ export class Account {
    * lacks) that no listing has returned yet. A listing that started before
    * the row existed must not drop it again. */
   private fresh = new Map<string, SessionRow>();
+  /** Session id → lastSeq whose tail was already read for its latest text. */
+  private tailed = new Map<string, number>();
   private hydration: Promise<void> | undefined;
   private listRefresh: Promise<void> | undefined;
   /** The id check's last run (per page load) and whether the server has it. */
@@ -356,6 +378,7 @@ export class Account {
           // The socket may be ahead of the listing (new messages do not move updatedAt).
           if (cur && (cur.lastSeq ?? 0) > (it.lastSeq ?? 0)) it.lastSeq = cur.lastSeq;
           if (cur?.lastMessage && cur.lastMessage.seq > (it.lastMessage?.seq ?? 0)) it.lastMessage = cur.lastMessage;
+          it.latestText = cur?.latestText;
           return it;
         }),
       );
@@ -447,19 +470,33 @@ export class Account {
   }
 
   /** Reads each live session's newest message time (one row per session,
-   * small concurrency) and patches it into the list. */
+   * small concurrency) and patches it into the list. A running session whose
+   * `lastTurn` may be stale gets a short tail read for its latest text. */
   private async stampLastMessages(items: readonly SessionItem[]): Promise<void> {
-    const todo = items.filter((s) => !s.archived && s.lastSeq && s.lastMessage?.seq !== s.lastSeq);
+    const wantsText = (s: SessionItem) =>
+      s.active && !s.latestText && this.tailed.get(s.id) !== s.lastSeq && (s.lastMessage?.at ?? Infinity) > (s.meta.lastTurn?.updatedAt ?? 0);
+    const todo = items.filter((s) => !s.archived && s.lastSeq && (s.lastMessage?.seq !== s.lastSeq || wantsText(s)));
     let next = 0;
     const worker = async () => {
       for (let s = todo[next++]; s; s = todo[next++]) {
         const seq = s.lastSeq!;
+        const tail = wantsText(s) ? TAIL_ROWS : 1;
         try {
-          const { messages } = await this.api.getMessages(s.id, seq - 1, 1);
+          const { messages } = await this.api.getMessages(s.id, seq - tail, tail);
           const row = messages.find((m) => m.seq === seq) ?? messages.at(-1);
           if (row) this.patchSession(s.id, (x) => (x.lastMessage && x.lastMessage.seq >= row.seq ? x : { ...x, lastMessage: { seq: row.seq, at: row.createdAt } }));
+          if (tail === 1) continue;
+          this.tailed.set(s.id, seq);
+          const since = s.meta.lastTurn?.updatedAt ?? 0;
+          for (const m of messages.toReversed()) {
+            if (m.createdAt <= since) break;
+            const n = await this.decodeRow(s.id, m.content);
+            if (!n || !rowText(n)) continue;
+            this.patchSession(s.id, (x) => ({ ...x, latestText: newerText(x.latestText, m.seq, m.createdAt, n) }));
+            break;
+          }
         } catch {
-          // Best effort: the list falls back to updatedAt.
+          // Best effort: the list falls back to updatedAt and lastTurn.
         }
       }
     };
@@ -537,13 +574,13 @@ export class Account {
     }
   };
 
-  private async isReplyRow(id: string, content: string): Promise<boolean> {
+  private async decodeRow(id: string, content: string): Promise<Normalized | null> {
     const cipher = this.knownCipher(id);
-    if (!cipher) return false;
+    if (!cipher) return null;
     try {
-      return isReply(normalizeRecord(await (await cipher).decrypt(content)));
+      return normalizeRecord(await (await cipher).decrypt(content));
     } catch {
-      return false;
+      return null;
     }
   }
 
@@ -557,8 +594,11 @@ export class Account {
       for (let t = todo[next++]; t; t = todo[next++]) {
         try {
           const { messages, hasMore } = await this.api.getMessages(t.id, t.after, 200);
-          const flags = await Promise.all(messages.map((m) => this.isReplyRow(t.id, m.content)));
-          const replies = messages.filter((_, i) => flags[i]).map((m) => m.seq);
+          const rows = await Promise.all(messages.map((m) => this.decodeRow(t.id, m.content)));
+          const replies = messages.filter((_, i) => rows[i] && isReply(rows[i])).map((m) => m.seq);
+          const last = rows.findLastIndex((n) => n && rowText(n));
+          const m = messages[last];
+          if (m) this.patchSession(t.id, (x) => ({ ...x, latestText: newerText(x.latestText, m.seq, m.createdAt, rows[last]!) }));
           this.unread.addFetched(t.id, replies, messages.at(-1)?.seq ?? t.after, hasMore);
         } catch {
           // Best effort: the badge catches up on the next list refresh.
@@ -699,17 +739,20 @@ export class Account {
 
   private async onUpdate(b: UpdateBody): Promise<void> {
     switch (b.t) {
-      case "new-message":
+      case "new-message": {
         await this.chats.get(b.sid)?.store.onSocketMessage(b.message);
+        const row = await this.decodeRow(b.sid, b.message.content);
         if (this.viewing(b.sid)) this.unread.markSeen(b.sid, b.message.seq);
-        else if (await this.isReplyRow(b.sid, b.message.content)) this.unread.addLive(b.sid, b.message.seq);
+        else if (row && isReply(row)) this.unread.addLive(b.sid, b.message.seq);
         this.patchSession(b.sid, (s) => ({
           ...s,
+          latestText: newerText(s.latestText, b.message.seq, b.message.createdAt, row),
           updatedAt: b.message.createdAt,
           lastSeq: Math.max(s.lastSeq ?? 0, b.message.seq),
           lastMessage: s.lastMessage && s.lastMessage.seq > b.message.seq ? s.lastMessage : { seq: b.message.seq, at: b.message.createdAt },
         }));
         return;
+      }
       case "archive-session":
         this.patchSession(b.sid, (s) => ({ ...s, archived: b.archived, active: b.archived ? false : s.active }));
         return;

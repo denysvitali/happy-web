@@ -343,6 +343,21 @@ describe("deriveSessionSummary", () => {
     expect(by.get("in")).toMatchObject({ statusLine: "Blocked: Need API key", waitingQuestion: true });
     expect(by.get("ak")).toMatchObject({ statusLine: "Needs OK: git status" });
   });
+
+  it("previews the latest message when it is newer than lastTurn", () => {
+    const lastTurn = { text: "Fixed and pushed.", endedWithQuestion: true, updatedAt: NOW - 5 * MIN };
+    const text = (at: number, t: string, mine = false) => ({ latestText: { seq: 9, at, text: t, mine } });
+    const mid = mk("mid", { path: "/p", lastTurn }, text(NOW - MIN, "Typecheck is clean.\nNow the UI."));
+    const you = mk("you", { path: "/p", lastTurn }, text(NOW - MIN, "Raise it to 8GB", true));
+    const done = mk("done", { path: "/p", lastTurn }, text(NOW - 6 * MIN, "Typecheck is clean."));
+    const fresh = mk("fresh", { path: "/p" }, text(NOW - MIN, "Hi"));
+
+    const by = new Map(deriveViews([mid, you, done, fresh], status, machines, NOW).map((v) => [v.id, v]));
+    expect(by.get("mid")).toMatchObject({ statusLine: "Typecheck is clean. Now the UI.", waitingQuestion: false });
+    expect(by.get("you")).toMatchObject({ statusLine: "You: Raise it to 8GB" });
+    expect(by.get("done")).toMatchObject({ statusLine: "Fixed and pushed.", waitingQuestion: true });
+    expect(by.get("fresh")).toMatchObject({ statusLine: "Hi" });
+  });
 });
 
 describe("ListOrder", () => {

@@ -98,7 +98,9 @@ Server wins over Flutter; record every discrepancy in README.md.
   "Group by" in the filter menu). Order is sticky (`ListOrder`): rows rank by when their
   current burst of activity began, so busy sessions don't leapfrog; one moves up only after
   10 quiet minutes. Nothing moves under a hovering mouse or a finger (`useOrderHold`);
-  held moves land on release and slide. Touch: swipe a row left to archive it (stops a live session
+  held moves land on release and slide. Row subline: approvals/Inbox/ToDos, else the newest
+  main-thread text (`latestText`: socket + a running session's tail; plaintext, memory only)
+  when newer than `metadata.lastTurn`, else lastTurn. Touch: swipe a row left to archive it (stops a live session
   first; no confirm, Undo in the toast). Avatars are identicons (`SessionAvatar`): tint from the
   project, glyph from the session id; changing `hashString` or reordering `SESSION_GLYPHS`
   re-skins every session.

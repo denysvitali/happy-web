@@ -23,6 +23,16 @@ export function isReply(n: Normalized): boolean {
   return n.role === "agent" && n.items.some((i) => i.kind === "text" && i.role === "agent" && !i.parent && i.text.trim() !== "");
 }
 
+/** The newest main-thread text a row carries (an agent reply or the user's
+ * own message): the session list's preview of the latest message. */
+export function rowText(n: Normalized): { text: string; mine: boolean } | null {
+  for (let i = n.items.length - 1; i >= 0; i--) {
+    const it = n.items[i]!;
+    if (it.kind === "text" && !it.parent && it.text.trim() !== "") return { text: it.text, mine: it.role === "user" };
+  }
+  return null;
+}
+
 /** "3", "99+", or "3+" when not every unread record was read yet. */
 export function unreadLabel(count: number, more: boolean): string {
   if (count <= 0) return "";

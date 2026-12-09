@@ -177,7 +177,9 @@ export function lifecycleNotice(meta: SessionMetadata): LifecycleNotice | null {
 /**
  * Derives a plain-English status line from everything the session already
  * carries in encrypted metadata: pending approvals/questions, unresolved Inbox
- * messages, active Happy ToDos, or the daemon/agent `metadata.lastTurn`.
+ * messages, active Happy ToDos, or the latest message: the daemon/agent
+ * `metadata.lastTurn` (the end-of-turn takeaway), unless a newer main-thread
+ * text arrived since (a reply mid-turn, or the user's own message).
  */
 export function deriveSessionSummary(
   s: SessionItem,
@@ -185,9 +187,11 @@ export function deriveSessionSummary(
   inboxStates: ReadonlyMap<string, InboxEntryState> = NO_INBOX,
 ): { statusLine: string; gitDirty: number; gitAhead: number; waitingQuestion: boolean } {
   const lt = s.meta.lastTurn;
+  const live = s.latestText && s.latestText.at > (lt?.text?.trim() ? (lt.updatedAt ?? 0) : 0) ? s.latestText : undefined;
   const gitDirty = !s.archived && typeof lt?.gitDirty === "number" && lt.gitDirty > 0 ? Math.floor(lt.gitDirty) : 0;
   const gitAhead = !s.archived && typeof lt?.gitAhead === "number" && lt.gitAhead > 0 ? Math.floor(lt.gitAhead) : 0;
-  const waitingQuestion = !s.archived && lt?.endedWithQuestion === true;
+  // A message after the turn that asked moves past the question.
+  const waitingQuestion = !s.archived && !live && lt?.endedWithQuestion === true;
 
   if (!s.archived && pending > 0) {
     return { statusLine: requestSummary(s, pending) || "Needs approval", gitDirty, gitAhead, waitingQuestion: false };
@@ -219,6 +223,9 @@ export function deriveSessionSummary(
     return { statusLine: `All ${todos.total} tasks completed`, gitDirty, gitAhead, waitingQuestion };
   }
 
+  if (live) {
+    return { statusLine: compactLine(live.mine ? `You: ${live.text}` : live.text), gitDirty, gitAhead, waitingQuestion };
+  }
   if (lt?.text?.trim()) {
     return { statusLine: compactLine(lt.text), gitDirty, gitAhead, waitingQuestion };
   }
