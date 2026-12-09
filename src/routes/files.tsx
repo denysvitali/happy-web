@@ -18,13 +18,14 @@ import chat from "@/components/chat/chat.module.css";
 import { RenameForm } from "@/components/sessions/RenameForm";
 import { sessionTitle } from "@/lib/sync/decode";
 import type { ViewerImage } from "@/components/files/ImageViewer";
-import { absPath, canBrowseFiles, childPath, DOWNLOAD_LIMIT, downloadFile, formatSize, imageType, makeDir, parentPath, PREVIEW_LIMIT, removePath, sweepSpool, splitRel, UPLOAD_LIMIT, uploadFile, validName, type FileEntry, type FileRpc } from "@/lib/sync/files";
+import { absPath, canBrowseFiles, childPath, DOWNLOAD_LIMIT, formatSize, imageType, makeDir, parentPath, PREVIEW_LIMIT, removePath, sweepSpool, splitRel, UPLOAD_LIMIT, uploadFile, validName, type FileEntry, type FileRpc } from "@/lib/sync/files";
 import { formatAgo } from "@/lib/sync/sessionList";
 import { CopyButton } from "@/ui/CopyButton";
 import { EmptyState } from "@/ui/EmptyState";
 import { IconButton } from "@/ui/IconButton";
 import { ListRow, ListSection, ListSkeleton } from "@/ui/List";
 import { SearchField } from "@/ui/SearchField";
+import { toggleDownload, useDownloads } from "@/components/files/downloads";
 import agent from "./agent.module.css";
 import classes from "./files.module.css";
 
@@ -72,13 +73,13 @@ export function FilesScreen() {
   const [filterState, setFilterState] = useState({ rel, q: "" });
   const filter = filterState.rel === rel ? filterState.q : "";
   const setFilter = (q: string) => setFilterState({ rel, q });
-  const [transfers, setTransfers] = useState<ReadonlyMap<string, Transfer>>(new Map());
+  const transfers = useDownloads(sessionId);
   const [uploads, setUploads] = useState<readonly Upload[]>([]);
   const [dragging, setDragging] = useState(false);
   const [viewer, setViewer] = useState<{ images: ViewerImage[]; start: number } | null>(null);
   const picker = useRef<HTMLInputElement>(null);
   const qc = useQueryClient();
-  // Leaving the page cancels running transfers.
+  // Leaving the page cancels running uploads; downloads carry on (downloads.ts).
   const aborts = useRef(new Set<AbortController>());
   useEffect(() => {
     const all = aborts.current;
@@ -107,30 +108,7 @@ export function FilesScreen() {
     [account, sessionId],
   );
 
-  const setTransfer = (path: string, t: Transfer | undefined) =>
-    setTransfers((m) => {
-      const next = new Map(m);
-      if (t) next.set(path, t);
-      else next.delete(path);
-      return next;
-    });
-
-  const download = async (e: FileEntry) => {
-    const path = absPath(root, childPath(rel, e.name));
-    const running = transfers.get(path);
-    if (running) return running.abort.abort();
-    const abort = new AbortController();
-    aborts.current.add(abort);
-    setTransfer(path, { done: 0, abort });
-    try {
-      await downloadFile(rpc, path, e.name, e.size, (done) => setTransfer(path, { done, abort }), abort.signal);
-    } catch (err) {
-      if (!abort.signal.aborted) notifications.show({ color: "red", title: `Couldn't download ${e.name}`, message: err instanceof Error ? err.message : String(err) });
-    } finally {
-      aborts.current.delete(abort);
-      setTransfer(path, undefined);
-    }
-  };
+  const download = (e: FileEntry) => toggleDownload(rpc, sessionId, absPath(root, childPath(rel, e.name)), e.name, e.size);
 
   /** Opens the viewer on `e`, paging through the folder's (filtered) images. */
   const view = (e: FileEntry) => {
@@ -257,7 +235,7 @@ export function FilesScreen() {
       </Menu.Target>
       <Menu.Dropdown>
         {viewable(e) && (
-          <Menu.Item leftSection={<Download size={14} />} onClick={() => void download(e)}>
+          <Menu.Item leftSection={<Download size={14} />} onClick={() => download(e)}>
             Download
           </Menu.Item>
         )}
@@ -402,7 +380,7 @@ export function FilesScreen() {
                         <Download size={16} className={classes.icon} aria-label="Download" />
                       )
                     }
-                    onClick={() => (image && !t ? view(e) : void download(e))}
+                    onClick={() => (image && !t ? view(e) : download(e))}
                   />
                 );
               })}

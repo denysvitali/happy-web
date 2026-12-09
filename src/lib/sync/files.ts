@@ -246,12 +246,34 @@ async function writableSink(handle: FileSystemFileHandle, remove: () => Promise<
   };
 }
 
+/** RpcError codes worth retrying: the socket dropped (a phone froze the tab
+ * in the background, or switched networks) or the session is reconnecting. */
+const TRANSIENT = new Set(["timeout", "offline", "handler_offline"]);
+const RETRIES = 10;
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+/** Runs `f`, retrying transient RPC failures with backoff (1 s doubling to
+ * 15 s, ~2 min in all) so a brief disconnect doesn't kill a long download.
+ * Counted in attempts, not wall time: a frozen tab's clock jumps. */
+export async function retryTransient<T>(f: () => Promise<T>, signal?: AbortSignal, wait = sleep): Promise<T> {
+  for (let attempt = 0, delay = 1000; ; attempt++, delay = Math.min(delay * 2, 15_000)) {
+    try {
+      return await f();
+    } catch (e) {
+      const code = (e as { code?: unknown }).code;
+      if (attempt >= RETRIES || signal?.aborted || typeof code !== "string" || !TRANSIENT.has(code)) throw e;
+    }
+    await wait(delay);
+  }
+}
+
 async function fetchChunks<T>(rpc: FileRpc, path: string, size: number, sink: Sink<T>, onProgress?: (done: number) => void, signal?: AbortSignal): Promise<T> {
   const count = Math.ceil(size / CHUNK_BYTES);
   let next = 0;
   let done = 0;
   const chunk = async (i: number) => {
-    const r = await rpc.bash(chunkCommand(i), `${path}\n`);
+    const r = await retryTransient(() => rpc.bash(chunkCommand(i), `${path}\n`), signal);
     if (!r.success) throw new FileError(r.error || r.stderr || "read failed");
     if (r.stdoutTruncated) throw new FileError("chunk exceeded the daemon output cap");
     const bytes = decode(r.stdout);

@@ -126,6 +126,8 @@ Server wins over Flutter; record every discrepancy in README.md.
   from 128 MiB they stream through `public/download-sw.js` (scoped to `dl/`, no caching; `streamDownload.ts`)
   into the browser's download manager (no quota, one copy); Safari or no start in 15 s: an OPFS temp file
   (quota-bound, swept after 15 min), else RAM (512 MiB cap).
+  Downloads belong to `components/files/downloads.ts`, not the page: they survive navigation, retry
+  transient RPC drops (`retryTransient`), and hold a screen wake lock while big ones run.
   Uploads (button or drop, into the open folder): `writeFile` up to 3 MiB, else parallel
   `dd seek` chunks into a hidden temp file, size-checked and `mv`'d into place; existing
   names need a Replace confirm, directories are never replaced.

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { absPath, CHUNK_BYTES, chunkCommand, childPath, DOWNLOAD_LIMIT, fetchAnyFile, fetchFile, MEMORY_DOWNLOAD_LIMIT, SPOOL_FROM, sweepSpool, formatSize, imageType, makeDir, parentPath, removePath, UPLOAD_CHUNK, uploadFile, validName, type FileRpc } from "./files";
+import { absPath, CHUNK_BYTES, chunkCommand, childPath, DOWNLOAD_LIMIT, fetchAnyFile, fetchFile, MEMORY_DOWNLOAD_LIMIT, SPOOL_FROM, sweepSpool, formatSize, imageType, retryTransient, makeDir, parentPath, removePath, UPLOAD_CHUNK, uploadFile, validName, type FileRpc } from "./files";
 
 const b64 = (bytes: Uint8Array) => btoa(String.fromCharCode(...bytes));
 
@@ -302,5 +302,34 @@ describe("big downloads", () => {
     files.set("junk", { writes: [], closed: true, aborted: false });
     await sweepSpool(now);
     expect([...files.keys()]).toEqual([`${now - 60_000}-fresh`]);
+  });
+});
+
+describe("retryTransient", () => {
+  const err = (code?: string) => Object.assign(new Error(code ?? "boom"), { code });
+  const noWait = async () => undefined;
+
+  it("retries dropped connections, then succeeds", async () => {
+    let n = 0;
+    const r = await retryTransient(async () => (++n < 4 ? Promise.reject(err(["timeout", "offline", "handler_offline"][n - 1])) : "ok"), undefined, noWait);
+    expect([r, n]).toEqual(["ok", 4]);
+  });
+
+  it("fails at once on other errors, after the attempts run out, or when cancelled", async () => {
+    let n = 0;
+    const failWith = (code: string) => async () => {
+      n++;
+      throw err(code);
+    };
+    await expect(retryTransient(failWith("method_unsupported"), undefined, noWait)).rejects.toThrow();
+    expect(n).toBe(1);
+    n = 0;
+    await expect(retryTransient(failWith("timeout"), undefined, noWait)).rejects.toThrow("timeout");
+    expect(n).toBe(11);
+    const a = new AbortController();
+    a.abort();
+    n = 0;
+    await expect(retryTransient(failWith("offline"), a.signal, noWait)).rejects.toThrow();
+    expect(n).toBe(1);
   });
 });

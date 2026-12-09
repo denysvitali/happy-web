@@ -132,3 +132,19 @@ test("files: big downloads stream through the service worker", async ({ page }) 
   await expect(page.getByRole("button", { name: /^firmware\.bin/ })).not.toContainText("%");
   expect(violations).toEqual([]);
 });
+
+test("files: a download keeps going after leaving the files page", async ({ page }) => {
+  test.setTimeout(120_000);
+  const mock = createMock();
+  await mock.install(page);
+  await linkAndOpen(page, mock);
+  await page.goto("/#/s/s1/files?path=dist");
+  const download = page.waitForEvent("download", { timeout: 60_000 });
+  await page.getByRole("button", { name: /^firmware\.bin/ }).click();
+  await expect(page.getByRole("button", { name: /^firmware\.bin/ })).toContainText("%");
+  await page.locator("header").getByRole("button", { name: "Back" }).or(page.getByRole("link", { name: "Chat" })).first().click();
+  await expect(page).not.toHaveURL(/files/);
+  const file = await download;
+  expect(statSync(await file.path()).size).toBe(BIG_FILE_SIZE);
+  expect(mock.rpcCalls.filter((c) => c.method === "s1:bash").length).toBeGreaterThanOrEqual(Math.ceil(BIG_FILE_SIZE / (768 * 1024)));
+});
