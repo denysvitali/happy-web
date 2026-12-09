@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { absPath, CHUNK_BYTES, chunkCommand, childPath, DOWNLOAD_LIMIT, fetchAnyFile, fetchFile, MEMORY_DOWNLOAD_LIMIT, SPOOL_FROM, sweepSpool, formatSize, imageType, makeDir, parentPath, removePath, UPLOAD_CHUNK, uploadFile, validName, type FileRpc } from "./files";
+import { absPath, CHUNK_BYTES, chunkCommand, childPath, DOWNLOAD_LIMIT, fetchAnyFile, fetchFile, MEMORY_DOWNLOAD_LIMIT, pickSaveFile, SPOOL_FROM, sweepSpool, formatSize, imageType, makeDir, parentPath, removePath, UPLOAD_CHUNK, uploadFile, validName, type FileRpc } from "./files";
 
 const b64 = (bytes: Uint8Array) => btoa(String.fromCharCode(...bytes));
 
@@ -292,6 +292,37 @@ describe("big downloads", () => {
   it("without OPFS, are refused over the in-memory cap", async () => {
     vi.stubGlobal("navigator", {});
     await expect(fetchFile(bigDaemon(1), "/r/foo.bin", MEMORY_DOWNLOAD_LIMIT + 1)).rejects.toThrow(/this browser can't save files over 512 MB/);
+  });
+
+  it("write straight into a picked file, skipping the quota-bound spool", async () => {
+    const files = fakeOpfs(0); // no OPFS room at all
+    const writes: [number, number][] = [];
+    let removed = false;
+    const handle = {
+      createWritable: async () => ({
+        write: async (w: { position: number; data: Uint8Array }) => void writes.push([w.position, w.data.length]),
+        close: async () => undefined,
+        abort: async () => undefined,
+      }),
+      getFile: async () => new Blob(["picked"]),
+      remove: async () => void (removed = true),
+    } as unknown as FileSystemFileHandle;
+    const size = SPOOL_FROM + 5;
+    expect(await (await fetchFile(bigDaemon(size), "/r/foo.bin", size, undefined, undefined, handle)).text()).toBe("picked");
+    expect(writes.reduce((n, [, len]) => n + len, 0)).toBe(size);
+    expect(files.size).toBe(0);
+    await expect(fetchFile(bigDaemon(size, 3), "/r/foo.bin", size, undefined, undefined, handle)).rejects.toThrow(/boom/);
+    expect(removed).toBe(true);
+  });
+
+  it("offer the save picker only for big files, and read cancel as null", async () => {
+    expect(pickSaveFile("a", SPOOL_FROM)).toBeUndefined(); // no picker here
+    vi.stubGlobal("showSaveFilePicker", async () => {
+      throw new DOMException("cancelled", "AbortError");
+    });
+    expect(pickSaveFile("a", SPOOL_FROM - 1)).toBeUndefined();
+    expect(pickSaveFile("a", DOWNLOAD_LIMIT + 1)).toBeUndefined();
+    expect(await pickSaveFile("a", SPOOL_FROM)).toBeNull();
   });
 
   it("sweep only stale spooled files", async () => {
