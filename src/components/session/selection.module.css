@@ -1,0 +1,74 @@
+.controls { container-type: inline-size; }
+.selection, .secondary, .plan { display: flex; align-items: center; min-width: 0; }
+.selection {
+  background: var(--happy-fill-3);
+  border-radius: var(--happy-radius-pill);
+  overflow: hidden;
+}
+.selection:empty, .plan:empty, .row .more { display: none; }
+.selection .model, .selection .effort { color: var(--happy-label); border-radius: 0; }
+.selection .model[data-pending], .selection .effort[data-pending] { color: var(--happy-accent); }
+.selection button:focus-visible { outline: 2px solid var(--happy-accent); outline-offset: -2px; }
+.selection .effort { flex-shrink: 0; color: var(--happy-label-2); }
+.model + .effort { box-shadow: -1px 0 var(--happy-separator); }
+.effort span { max-width: 95px; overflow: hidden; text-overflow: ellipsis; }
+.plan { max-width: 25%; }
+.plan > button { max-width: 100%; }
+
+.change, .header {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  justify-content: space-between;
+}
+.change {
+  color: var(--happy-label-2);
+  font-size: var(--happy-text-caption);
+  overflow-wrap: anywhere;
+  margin-bottom: 2px;
+}
+.reason { display: block; color: var(--happy-label); }
+.action {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  min-height: 32px;
+  min-width: 32px;
+  padding: 0 6px;
+  font-size: var(--happy-text-footnote);
+  font-weight: 600;
+  border: none;
+  border-radius: var(--happy-radius-sm);
+  color: var(--happy-accent);
+  background: transparent;
+  cursor: pointer;
+}
+.action:hover { background: var(--happy-hover); }
+.dropdown[data-position] { display: flex; flex-direction: column; max-height: min(540px, 65dvh); }
+.header { padding: 4px 8px 4px 14px; }
+.heading { flex: 1; font-weight: 600; font-size: var(--happy-text-subhead); }
+.notice { padding: 2px 14px 6px; color: var(--happy-label-2); font-size: var(--happy-text-caption); overflow-wrap: anywhere; }
+.dropdown .list { min-height: 0; overscroll-behavior: contain; }
+.inlineEffort { border-top: 1px solid var(--happy-separator); border-radius: 0 0 var(--happy-radius-md) var(--happy-radius-md); }
+
+@container (max-width: 620px) {
+  .row { flex-wrap: wrap; }
+  .row .more { display: inline-flex; flex-shrink: 0; }
+  .row > button { height: 34px; padding-inline: 5px; }
+  .selection { flex: 1 1 124px; max-width: fit-content; }
+  .row .spacer { flex: 0 0 0; margin-inline-start: auto; }
+  .selection button { height: 34px; padding: 0 7px; }
+  .model svg, .secondary[data-expanded="false"] { display: none; }
+  .secondary {
+    order: -1;
+    flex-basis: 100%;
+    gap: 6px;
+    margin-bottom: 4px;
+  }
+  .secondary > button { min-height: 34px; background: var(--happy-fill-3); }
+  .secondary > button span { display: inline; }
+  .secondary > button:not(:has(span))::after { content: "Provider"; }
+  .plan { max-width: 65px; }
+  .plan > button { padding-inline: 5px; }
+}

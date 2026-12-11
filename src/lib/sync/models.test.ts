@@ -141,6 +141,7 @@ describe("sending a switch", () => {
     expect(selectionLabel(catalog, selected)).toBe("GPT-6.3-Astra · Persistent");
     expect(sendOptions("codex", catalog, { ...on("default"), model, effort: "persistent" }).model).toBe(selected);
     expect(resolvePick("codex", catalog, on(selected)).effort).toBe("persistent");
+    expect(resolvePick("codex", catalog, { ...on(selected), model: "gpt-6.2-sol" })).toMatchObject({ effort: undefined, droppedEffort: "persistent" });
     expect(sendOptions("codex", catalog, { ...on(selected), model: "gpt-6.2-sol" }).model).toBe("gpt-6.2-sol");
     expect(splitSelection("claude", "provider:persistent")).toEqual({ base: "provider:persistent" });
   });

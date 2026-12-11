@@ -21,6 +21,25 @@ export function usageProvider(flavor: string | undefined): UsageProvider | null 
   return null;
 }
 
+/** Only show messages we control. Older daemons sent prose instead of codes. */
+export class UsageFailure extends Error {
+  constructor(message: string, readonly signIn = false) {
+    super(message);
+  }
+}
+
+export function usageFailure(raw: unknown): UsageFailure {
+  const failure = isObj(raw) ? raw : {};
+  const message = str(failure.error) ?? "";
+  const legacyAuth = /no (codex access|oauth) token|no (claude|antigravity) credentials|missing credentials|not signed in|status 401|unauthorized/i;
+  if (failure.code === "auth_required" || (!failure.code && legacyAuth.test(message))) {
+    return new UsageFailure("Sign in required", true);
+  }
+  if (failure.code === "rate_limited") return new UsageFailure("Rate limited");
+  if (failure.code === "timeout") return new UsageFailure("Request timed out");
+  return new UsageFailure("Usage unavailable");
+}
+
 export interface UsageWindow {
   label: string;
   /** 0–100. */
@@ -34,6 +53,8 @@ export interface UsageSummary {
   /** Most important first: the header pill shows `windows[0]`. */
   windows: UsageWindow[];
   limitReached?: boolean;
+  /** Secondary quotas do not determine the main plan's toolbar percentage. */
+  pools?: { name: string; windows: UsageWindow[]; limitReached: boolean }[];
   facts: { label: string; value: string }[];
 }
 
@@ -113,7 +134,7 @@ function windowLabel(seconds: number | undefined, fallback: string): string {
 }
 
 function codexWindow(w: unknown, fallback: string, now: number): UsageWindow | null {
-  if (!isObj(w)) return null;
+  if (!isObj(w) || num(w.used_percent) === undefined) return null;
   const resetAt = num(w.reset_at);
   const after = num(w.reset_after_seconds);
   return {
@@ -129,7 +150,7 @@ const creditFormat = new Intl.NumberFormat("en-US", { minimumFractionDigits: 2, 
 
 function creditBalance(raw: unknown): string {
   const balance = typeof raw === "string" && raw.trim() ? num(Number(raw)) : num(raw);
-  if (balance === undefined) return "Available";
+  if (balance === undefined) return "Unavailable";
   if (balance > 0 && balance < 0.005) return "<0.01";
   return creditFormat.format(balance);
 }
@@ -146,11 +167,23 @@ export function parseCodexUsage(res: unknown, now = Date.now()): UsageSummary | 
   const plan = str(d.plan_type)?.trim();
   if (plan) facts.push({ label: "Plan", value: plan.toLowerCase() === "prolite" ? "Pro Lite" : titleCase(plan) });
   const c = d.credits;
-  if (isObj(c) && (c.unlimited === true || c.has_credits === true)) {
+  if (isObj(c) && (c.unlimited === true || typeof c.has_credits === "boolean" || c.balance != null)) {
     facts.push({ label: "Credits", value: c.unlimited === true ? "Unlimited" : creditBalance(c.balance) });
   }
-  if (windows.length === 0 && facts.length === 0) return null;
-  return { provider: "codex", windows, facts, limitReached: rl.limit_reached === true || rl.allowed === false };
+  const pools: NonNullable<UsageSummary["pools"]> = [];
+  for (const pool of Array.isArray(d.additional_rate_limits) ? d.additional_rate_limits : []) {
+    if (!isObj(pool) || !isObj(pool.rate_limit)) continue;
+    const name = str(pool.limit_name) ?? str(pool.metered_feature);
+    if (!name) continue;
+    const limit = pool.rate_limit;
+    const extra = [codexWindow(limit.primary_window, "Primary", now), codexWindow(limit.secondary_window, "Secondary", now)].filter(
+      (w): w is UsageWindow => w !== null,
+    );
+    const limitReached = limit.limit_reached === true || limit.allowed === false;
+    if (extra.length || limitReached) pools.push({ name: titleCase(name), windows: extra, limitReached });
+  }
+  if (!windows.length && !facts.length && !pools.length && rl.limit_reached !== true && rl.allowed !== false) return null;
+  return { provider: "codex", windows, facts, pools, limitReached: rl.limit_reached === true || rl.allowed === false };
 }
 
 function agyGroupShortName(name: string | undefined): string {
@@ -249,7 +282,10 @@ export function parseAgyUsage(res: unknown): UsageSummary | null {
   return { provider: "agy", windows, facts, limitReached: windows.some((w) => w.percent >= 100) };
 }
 
+export type CostCoverage = "complete" | "partial" | "unavailable";
+
 export interface UsageReportBucket {
+  coverage: CostCoverage;
   /** Epoch ms. */
   timestamp: number;
   tokens: number;
@@ -264,6 +300,7 @@ export interface UsageReportSummary {
   cacheReadTokens: number;
   cacheCreationTokens: number;
   totalCost: number;
+  coverage: CostCoverage;
   totalReports: number;
   buckets: UsageReportBucket[];
 }
@@ -276,6 +313,7 @@ export function summarizeUsageReports(res: UsageQueryResponse): UsageReportSumma
   let cacheReadTokens = 0;
   let cacheCreationTokens = 0;
   let totalCost = 0;
+  let missing = 0;
   const buckets: UsageReportBucket[] = [];
 
   for (const pt of res.usage) {
@@ -285,6 +323,9 @@ export function summarizeUsageReports(res: UsageQueryResponse): UsageReportSumma
     const cacheCreate = pt.tokens.cache_creation ?? 0;
     const ptTotal = pt.tokens.total ?? inp + out + cacheRead + cacheCreate;
     const ptCost = pt.cost.total ?? (pt.cost.input ?? 0) + (pt.cost.output ?? 0);
+    // Older servers have no coverage flag. An empty cost object is still unknown.
+    const unavailable = pt.cost.unavailable ?? (pt.cost.total === undefined && pt.cost.input === undefined && pt.cost.output === undefined ? pt.reportCount : 0);
+    missing += unavailable;
     totalTokens += ptTotal;
     inputTokens += inp;
     outputTokens += out;
@@ -296,6 +337,7 @@ export function summarizeUsageReports(res: UsageQueryResponse): UsageReportSumma
       tokens: ptTotal,
       cost: ptCost,
       reportCount: pt.reportCount,
+      coverage: costCoverage(unavailable, pt.reportCount),
     });
   }
   buckets.sort((a, b) => a.timestamp - b.timestamp);
@@ -307,8 +349,25 @@ export function summarizeUsageReports(res: UsageQueryResponse): UsageReportSumma
     cacheCreationTokens,
     totalCost,
     totalReports: res.totalReports,
+    coverage: costCoverage(missing, res.totalReports),
     buckets,
   };
+}
+
+function costCoverage(missing: number, count: number): CostCoverage {
+  return missing >= count ? "unavailable" : missing > 0 ? "partial" : "complete";
+}
+
+/** Include empty intervals and partial first/last buckets of a rolling range.
+ * The server groups each report at the start of its UTC hour or day. */
+export function usageTimeline(buckets: UsageReportBucket[], start: number, end: number, groupBy: "hour" | "day"): UsageReportBucket[] {
+  const step = groupBy === "day" ? 86_400_000 : 3_600_000;
+  const byTime = new Map(buckets.map((b) => [b.timestamp, b]));
+  const out: UsageReportBucket[] = [];
+  for (let t = Math.floor(start / step) * step; t <= end; t += step) {
+    out.push(byTime.get(t) ?? { timestamp: t, tokens: 0, cost: 0, reportCount: 0, coverage: "unavailable" });
+  }
+  return out;
 }
 
 /** Formats a USD amount compactly ("$0.00", "<$0.01", "$1.25"). */

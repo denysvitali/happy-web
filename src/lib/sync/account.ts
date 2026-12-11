@@ -933,7 +933,7 @@ export class Account {
   }
 
   codexUsage(machineId: string) {
-    return this.rpcJson(machineId, "get-codex-usage", {}, 20_000);
+    return this.rpcJson(machineId, "get-codex-usage", {}, 75_000);
   }
 
   agyUsage(machineId: string) {

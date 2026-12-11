@@ -136,4 +136,52 @@ test("Codex refreshes the catalog and sends Astra with Persistent on mobile", as
   await page.keyboard.press("Enter");
   await expect.poll(() => mock.sent.length).toBe(1);
   expect(mock.sent[0]!.record).toMatchObject({ meta: { model: "gpt-6.3-astra:persistent" } });
+  await expect(page.getByText("Awaiting confirmation · GPT-6.3-Astra · Persistent")).toBeVisible();
+  await page.getByRole("button", { name: "Dismiss", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Model: GPT-5.5", exact: true })).toBeVisible();
+});
+
+test("mobile model picker keeps drafts and exposes an incompatible effort before sending", async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 812 });
+  const mock = createMock();
+  const session = mock.sessions.find((s) => s.id === "s2")!;
+  session.metadata = mock.enc({ ...mock.dec(session.metadata) as object, model: "gpt-6.3-astra:persistent" });
+  await mock.install(page);
+  await linkAndOpen(page, mock);
+  await page.goto("/#/s/s2");
+
+  const draft = page.getByRole("textbox", { name: /message/i });
+  await draft.fill("keep this draft");
+  const model = page.getByRole("button", { name: /^Model:/ });
+  await model.click();
+  await page.getByRole("option", { name: /^GPT-5.5 Persistent unavailable/ }).click();
+  const slider = page.getByRole("slider", { name: "Reasoning effort" });
+  await expect(slider).toHaveAttribute("aria-valuetext", "Auto");
+  await page.getByRole("button", { name: "Done", exact: true }).click();
+  await expect(page.getByText("Persistent unavailable", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Undo", exact: true }).click();
+  await expect(model).toHaveAccessibleName("Model: GPT-6.3-Astra");
+  await expect(page.getByRole("button", { name: "Reasoning effort: Persistent" })).toHaveText("Persistent");
+  await expect(draft).toHaveValue("keep this draft");
+  await page.getByRole("button", { name: "More session controls" }).click();
+  await expect(page.getByRole("button", { name: /^Provider:/ })).toBeVisible();
+  await expect(page.getByRole("button", { name: /^Daybreak access:/ })).toBeVisible();
+  expect(mock.sent).toHaveLength(0);
+});
+
+test("Codex model retries recover and a failed refresh keeps the last catalog", async ({ page }) => {
+  const mock = createMock();
+  let count = 0;
+  await mock.install(page, { rpc: {
+    "get-codex-models": () => ++count === 2 ? { success: true, models: [{ slug: "gpt-6.3-astra", display_name: "Astra" }] } : { success: false },
+  } });
+  await linkAndOpen(page, mock);
+  await page.goto("/#/s/s2");
+  await page.getByRole("button", { name: /^Model:/ }).click();
+  await page.getByRole("button", { name: "Retry loading models" }).click();
+  const option = page.getByRole("option", { name: "Astra" });
+  await expect(option).toBeVisible();
+  await page.getByRole("button", { name: "Refresh models" }).click();
+  await expect(page.getByText("Refresh failed. Showing saved models.")).toBeVisible();
+  await expect(option).toBeVisible();
 });

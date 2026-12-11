@@ -56,6 +56,8 @@ function SignInDialog({ account, agent, machineId, close }: DialogProps) {
   const done = () => {
     pending.current = undefined;
     void qc.invalidateQueries({ queryKey: statusKey(agent, machineId) });
+    void qc.invalidateQueries({ queryKey: ["usage-limits", agent, machineId] });
+    if (agent === "codex") void qc.invalidateQueries({ queryKey: ["codex-models", machineId] });
     notifications.show({ color: "green", title: `Signed in to ${spec.label}`, message: `${spec.label} sessions on this machine use this login.` });
     close();
   };
@@ -207,7 +209,7 @@ function DeviceCodeStep({ account, agent, machineId, flow, close, done, fail }: 
   );
 }
 
-function openSignIn(account: Account, agent: AuthAgent, machineId: string) {
+export function openSignIn(account: Account, agent: AuthAgent, machineId: string) {
   const modalId = `${agent}-sign-in-${machineId}`;
   openModal({
     modalId,

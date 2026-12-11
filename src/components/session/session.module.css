@@ -94,19 +94,47 @@
 .usageRowPct { font-variant-numeric: tabular-nums; font-weight: 600; }
 .usageRowReset { font-size: var(--happy-text-caption); color: var(--happy-label-3); }
 .usageRowReset::first-letter { text-transform: uppercase; }
-.usageFacts {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: space-between;
-  gap: 8px 16px;
-  margin: 0;
-  padding-top: 10px;
-  border-top: 0.5px solid var(--happy-separator);
+.usagePopup { max-height: min(65dvh, 520px); overflow-y: auto; }
+.usagePool { display: grid; gap: 10px; border-top: 1px solid var(--happy-separator); padding-top: 10px; }
+.planBadge {
+  padding: 3px 9px;
+  font-size: var(--happy-text-caption);
+  font-weight: 600;
+  border-radius: var(--happy-radius-pill);
+  color: var(--happy-accent);
+  background: var(--happy-accent-tint);
   overflow-wrap: anywhere;
 }
-.usageFacts > div + div { text-align: end; }
-.usageFacts dt { font-size: var(--happy-text-caption); color: var(--happy-label-3); }
-.usageFacts dd { margin: 2px 0 0; font-size: var(--happy-text-subhead); font-weight: 500; font-variant-numeric: tabular-nums; }
+.usageFacts { margin: 0; border-top: 0.5px solid var(--happy-separator); }
+.usageFacts > div { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px; padding-top: 10px; font-size: var(--happy-text-footnote); }
+.usageFacts dt { color: var(--happy-label-2); }
+.usageFacts dd { margin: 0; font-weight: 600; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.usageActions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font-size: var(--happy-text-caption);
+  color: var(--happy-label-3);
+  margin: -6px -4px -6px 0;
+}
+.usageActions span { flex: 1; }
+.usageActions button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  font: inherit;
+  font-weight: 500;
+  color: var(--happy-accent);
+  background: none;
+  border: none;
+  border-radius: var(--happy-radius-sm);
+  min-width: 34px;
+  min-height: 34px;
+  cursor: pointer;
+}
+.usageActions button:hover { background: var(--happy-hover); }
+.usageActions button:disabled { opacity: 0.55; }
 .badge {
   font-size: var(--happy-text-caption);
   font-weight: 600;

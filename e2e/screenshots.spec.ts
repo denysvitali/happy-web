@@ -22,6 +22,7 @@ for (const vp of VIEWPORTS) {
       await linkAndOpen(page, mock);
       await page.goto("/#/s/s2");
       const daybreak = page.getByRole("button", { name: /^Daybreak access/ });
+      if (vp.name === "mobile") await page.getByRole("button", { name: "More session controls" }).click();
       await daybreak.click();
       await expect(page.getByRole("menuitemradio", { name: "Daybreak Blue" })).toBeVisible();
       await page.screenshot({ path: `screenshots/${vp.name}-daybreak.png`, animations: "disabled" });
@@ -132,6 +133,7 @@ for (const vp of VIEWPORTS) {
       await shot(page, "04j-effort-picker-dark");
       await page.emulateMedia({ colorScheme: "light" });
       await page.keyboard.press("Escape");
+      if (vp.name === "mobile") await page.getByRole("button", { name: "More session controls" }).click();
       await page.getByRole("button", { name: /^Provider:/ }).click();
       await page.waitForTimeout(250);
       await shot(page, "04f-provider-picker");
@@ -145,6 +147,7 @@ for (const vp of VIEWPORTS) {
       await shot(page, "04h-provider-confirm");
       await page.getByRole("dialog").getByRole("button", { name: "Cancel" }).click();
       await expect(page.getByRole("dialog")).toHaveCount(0);
+      if (vp.name === "mobile") await page.getByRole("button", { name: "More session controls" }).click();
       // Plan usage and context sit at the toolbar's right, on every screen.
       await page.getByRole("button", { name: /usage \d+%/ }).click();
       await page.waitForTimeout(250);

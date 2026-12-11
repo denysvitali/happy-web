@@ -54,9 +54,9 @@ test("Antigravity session shows plan quota and context meter without unknown row
   await usageBtn.click();
   await expect(page.getByText("Antigravity plan usage")).toBeVisible();
   await expect(page.getByText("5-Hour Gemini")).toBeVisible();
-  await expect(page.getByText("7-Day Gemini")).toBeVisible();
+  await expect(page.getByText("Weekly Gemini")).toBeVisible();
   await expect(page.getByText("5-Hour Claude & GPT")).toBeVisible();
-  await expect(page.getByText("7-Day Claude & GPT")).toBeVisible();
+  await expect(page.getByText("Weekly Claude & GPT")).toBeVisible();
   await expect(page.getByText("Google AI Pro", { exact: true })).toBeVisible();
   expect(violations).toEqual([]);
 });
@@ -82,7 +82,7 @@ test("Usage sheet shows Claude Code, Codex, and Antigravity plan limits plus ser
   await expect(dialog.getByText("Antigravity", { exact: true })).toBeVisible();
   await expect(dialog.getByText("Google AI Pro", { exact: true })).toBeVisible();
 
-  // Server usage reports (7 days default: 1.62M tokens, $12.60, 19 sessions).
+  // Server usage reports (7 days default: 1.62M tokens, $12.60, 19 reports).
   await expect(dialog.getByText("1.62M")).toBeVisible();
   await expect(dialog.getByText("$12.60")).toBeVisible();
 
@@ -90,6 +90,17 @@ test("Usage sheet shows Claude Code, Codex, and Antigravity plan limits plus ser
   await dialog.getByText("24h", { exact: true }).click();
   await expect(dialog.getByText("203k")).toBeVisible();
   await expect(dialog.getByText("$1.82")).toBeVisible();
+  await dialog.getByText("30 days", { exact: true }).click();
+  const bars = dialog.getByRole("group", { name: "Tokens by reporting period" }).getByRole("button");
+  await expect(bars).toHaveCount(31);
+  await bars.first().click();
+  await expect(dialog.getByText("No reports")).toBeVisible();
+  await bars.first().press("ArrowRight");
+  await expect(bars.nth(1)).toBeFocused();
+  await dialog.getByRole("button", { name: "Previous period" }).click();
+  await expect(bars.first()).toHaveAttribute("aria-pressed", "true");
+  await bars.last().click();
+  await expect(dialog.getByText(/512k tokens/)).toBeVisible();
   expect(violations).toEqual([]);
 });
 
@@ -103,6 +114,47 @@ test("Codex usage shows a readable credit balance on mobile", async ({ page }) =
   await page.getByRole("button", { name: /Codex 7-Day usage/ }).click();
   const card = page.getByRole("dialog");
   await expect(card.getByText("Pro Lite")).toBeVisible();
-  await expect(card.getByText("Credits")).toBeVisible();
+  await expect(card.getByText("Available credits")).toBeVisible();
   await expect(card.getByText("61,149.30", { exact: true })).toBeVisible();
+  await expect(card.getByText("Weekly")).toBeVisible();
+  await card.getByRole("button", { name: "Details" }).click();
+  const sheet = page.getByRole("dialog", { name: "Usage" });
+  await expect(sheet.getByText("Reports", { exact: true })).toBeVisible();
+});
+
+test("failed refresh keeps the last reading and offers recovery", async ({ page }) => {
+  let calls = 0;
+  const mock = createMock();
+  await mock.install(page, { rpc: { "get-codex-usage": () => {
+    calls++;
+    if (calls === 2) return { success: false, code: "auth_required" };
+    return { success: true, data: { rate_limit: { primary_window: { used_percent: calls, limit_window_seconds: 604800 } } } };
+  } } });
+  await linkAndOpen(page, mock);
+  await page.goto("/#/s/s2");
+  await page.getByRole("button", { name: /Codex 7-Day usage 1%/ }).click();
+  const card = page.getByRole("dialog");
+  await card.getByRole("button", { name: "Refresh Codex usage" }).click();
+  await expect(card.getByRole("button", { name: "Sign in" })).toBeVisible();
+  await expect(card.getByText("1% used")).toBeVisible();
+  await card.getByRole("button", { name: "Refresh Codex usage" }).click();
+  await expect(card.getByText("3% used")).toBeVisible();
+  await expect(card.getByRole("button", { name: "Sign in" })).toHaveCount(0);
+});
+
+test("usage sign-in opens the device flow and refreshes the affected machine", async ({ page }) => {
+  const mock = createMock();
+  let calls = 0;
+  await mock.install(page, { rpc: {
+    "get-codex-usage": () => ++calls === 1
+      ? { success: false, code: "auth_required" }
+      : { success: true, data: { rate_limit: { primary_window: { used_percent: 7, limit_window_seconds: 604800 } } } },
+  } });
+  await linkAndOpen(page, mock);
+  await page.goto("/#/s/s2");
+  await page.getByRole("button", { name: /Codex plan usage/ }).click();
+  await page.getByRole("button", { name: "Sign in", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Sign in to Codex" });
+  await expect(dialog.getByText("ABCD-1234")).toBeVisible();
+  await expect(page.getByRole("button", { name: /Codex 7-Day usage 7%/ })).toBeVisible({ timeout: 10000 });
 });

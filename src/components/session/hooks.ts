@@ -1,7 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { useMemo, useState } from "react";
 import { useAccount } from "@/app/auth";
-import { useAccountSettings, useMachines } from "@/app/hooks";
+import { useAccountSettings, useMachines, useNow } from "@/app/hooks";
 import type { Account, SessionItem } from "@/lib/sync/account";
 import {
   agentKind,
@@ -25,32 +25,23 @@ import {
   type SendOptions,
   type Switch,
 } from "@/lib/sync/models";
+import { isMachineOnline, podStateOf } from "@/lib/sync/sessionList";
 import { findProfile, gatewayModels, sessionProfileId, usesAccountLogin } from "@/lib/sync/profiles";
-import { parseAgyUsage, parseClaudeUsage, parseCodexUsage, usageProvider, type UsageProvider, type UsageSummary } from "@/lib/sync/usage";
+import { parseAgyUsage, parseClaudeUsage, parseCodexUsage, usageFailure, usageProvider, type UsageProvider, type UsageSummary } from "@/lib/sync/usage";
 
-export function fetchProviderUsage(account: Account, provider: UsageProvider, machineId: string): Promise<UsageSummary | null> {
-  if (provider === "codex") return account.codexUsage(machineId).then(parseCodexUsage);
-  if (provider === "agy") return account.agyUsage(machineId).then(parseAgyUsage);
-  return account.claudeUsageLimits(machineId).then(parseClaudeUsage);
+async function fetchProviderUsage(account: Account, provider: UsageProvider, machineId: string): Promise<UsageSummary> {
+  const raw = await (provider === "codex" ? account.codexUsage(machineId) : provider === "agy" ? account.agyUsage(machineId) : account.claudeUsageLimits(machineId));
+  const summary = provider === "codex" ? parseCodexUsage(raw) : provider === "agy" ? parseAgyUsage(raw) : parseClaudeUsage(raw);
+  if (summary) return summary;
+  // Keep the last successful reading in React Query on failed refreshes.
+  throw usageFailure(raw);
 }
 
-/** The machine's plan limits for the session's agent, polled every 60s while
- * the tab is visible. Only for sessions on the agent's own login: a gateway or
- * API-key profile is not billed against the plan, and only while the machine
- * is connected (an offline one just answers `handler_offline` after a round
- * trip). `null`/error: render nothing. */
-export function useUsageLimits(session: SessionItem) {
-  const account = useAccount();
-  const profiles = useAccountSettings().data?.profiles ?? [];
-  const onPlan = usesAccountLogin(sessionProfileId(session.meta), profiles);
-  const provider = onPlan ? usageProvider(session.meta.flavor) : null;
-  const machineId = session.meta.machineId;
-  // Unknown (list not loaded yet) counts as connected; the RPC decides.
-  const machineUp = useMachines().data?.find((m) => m.id === machineId)?.active ?? true;
-  return useQuery<UsageSummary | null>({
+export function usePlanUsage(account: Account, provider: UsageProvider | null, machineId: string | undefined, online: boolean) {
+  return useQuery({
     queryKey: ["usage-limits", provider, machineId],
     queryFn: () => fetchProviderUsage(account, provider!, machineId!),
-    enabled: !!provider && !!machineId && machineUp,
+    enabled: !!provider && !!machineId && online,
     refetchInterval: 60_000,
     refetchIntervalInBackground: false,
     staleTime: 30_000,
@@ -58,13 +49,41 @@ export function useUsageLimits(session: SessionItem) {
   });
 }
 
+/** Gateway and API-key sessions don't use the machine login's plan. */
+export function useUsageLimits(session: SessionItem) {
+  const account = useAccount();
+  const profiles = useAccountSettings().data?.profiles ?? [];
+  const onPlan = usesAccountLogin(sessionProfileId(session.meta), profiles);
+  const provider = onPlan ? usageProvider(session.meta.flavor) : null;
+  const machineId = session.meta.machineId;
+  const machine = useMachines().data?.find((m) => m.id === machineId);
+  const now = useNow();
+  const online = !machine || isMachineOnline(machine, now);
+  const query = usePlanUsage(account, provider, machineId, online);
+  return { provider, machineId, query, online };
+}
+
+class CodexUnavailable extends Error {}
+
 function useCodexCatalog(session: SessionItem, enabled: boolean) {
   const account = useAccount();
   const machineId = session.meta.machineId;
   const path = session.meta.path;
-  return useQuery<Catalog | null>({
-    queryKey: ["codex-models", machineId, path],
-    queryFn: async () => codexCatalog(await account.codexModels(machineId!, path)),
+  // A starting Pod may only see the machine catalog. Fetch again when the
+  // project is ready, even if the initial request is still in flight.
+  const ready = podStateOf(session) === "ready";
+  return useQuery({
+    queryKey: ["codex-models", machineId, path, sessionProfileId(session.meta), session.meta.podName, ready],
+    queryFn: async () => {
+      const response = await account.codexModels(machineId!, path);
+      if (response && typeof response === "object" && "providerUnavailable" in response && response.providerUnavailable === true) {
+        throw new CodexUnavailable("Install Codex on this machine to load models.");
+      }
+      const catalog = codexCatalog(response);
+      // A failed refresh must leave the last successful query data intact.
+      if (!catalog || catalog.groups.length === 1) throw new Error("Codex returned no available models.");
+      return catalog;
+    },
     enabled: enabled && !!machineId,
     staleTime: 5 * 60_000,
     gcTime: 10 * 60_000,
@@ -87,7 +106,7 @@ export function useAgyModels(account: Account, machineId: string | undefined, en
 
 const EMPTY: Catalog = { groups: [] };
 
-export function useCatalog(session: SessionItem, kind: AgentKind): { catalog: Catalog; loading: boolean } {
+export function useCatalog(session: SessionItem, kind: AgentKind) {
   const account = useAccount();
   const codex = useCodexCatalog(session, kind === "codex");
   const m = session.meta;
@@ -111,10 +130,15 @@ export function useCatalog(session: SessionItem, kind: AgentKind): { catalog: Ca
         return EMPTY;
     }
   }, [kind, codex.data, agy.data, gateway, m.claudeModels, m.primeagentModels, m.primeagentEfforts, m.opencodeModels, m.agyModels]);
-  const loading =
-    (kind === "codex" && codex.isPending && codex.fetchStatus !== "idle") ||
-    (kind === "agy" && !m.agyModels?.length && agy.isPending && agy.fetchStatus !== "idle");
-  return { catalog, loading };
+  const remote = kind === "codex" ? codex : kind === "agy" && !m.agyModels?.length ? agy : undefined;
+  const failed = remote?.isError || remote?.data === null;
+  const unavailable = remote?.error instanceof CodexUnavailable;
+  return {
+    catalog,
+    loading: !!remote?.isFetching,
+    catalogError: unavailable ? remote.error?.message : failed ? (catalog.groups.length ? "Refresh failed. Showing saved models." : "Couldn’t load models.") : undefined,
+    refreshCatalog: remote && m.machineId ? () => void remote.refetch() : undefined,
+  };
 }
 
 interface Local extends Pick {
@@ -131,7 +155,14 @@ export interface SessionSwitch {
   kind: AgentKind;
   catalog: Catalog;
   catalogLoading: boolean;
-  /** The selection the session runs (or will once the sent switch lands);
+  catalogError?: string;
+  refreshCatalog?: () => void;
+  droppedEffort?: string;
+  undoPick(): void;
+  /** Codex confirms the selection via metadata once it accepts the turn. */
+  unconfirmed?: string;
+  dismissSent(): void;
+  /** The selection the session runs (Codex waits for confirmation).
    * Claude/Codex: may carry an effort. */
   activeModel: string;
   /** What the pickers show: the pick, else the active model (no effort)… */
@@ -165,14 +196,17 @@ export interface SessionSwitch {
 /** Per-session model/effort/permission selection riding on the next message. */
 export function useSessionSwitch(session: SessionItem): SessionSwitch {
   const kind = agentKind(session.meta.flavor);
-  const { catalog, loading } = useCatalog(session, kind);
+  const { catalog, loading, catalogError, refreshCatalog } = useCatalog(session, kind);
   const [raw, setLocal] = useState<Local>({ sessionId: session.id });
   const local: Local = raw.sessionId === session.id ? raw : { sessionId: session.id };
   const update = (patch: Partial<Local>) => setLocal((p) => ({ ...(p.sessionId === session.id ? p : { sessionId: session.id }), ...patch }));
 
   const metaModel = session.meta.model || DEFAULT_MODEL;
   const sentValid = local.sentOver === metaModel;
-  const activeModel = (sentValid ? local.sentModel : undefined) ?? metaModel;
+  const sentModel = sentValid ? local.sentModel : undefined;
+  // Never revive an old switch when a later turn returns to the same model.
+  if (local.sentOver !== undefined && !sentValid) setLocal({ ...local, sentModel: undefined, sentEffort: undefined, sentOver: undefined });
+  const activeModel = kind === "codex" ? metaModel : sentModel ?? metaModel;
   const activeEffort = (sentValid ? local.sentEffort : undefined) ?? session.meta.reasoningEffort;
   const permissionMode = local.mode ?? currentPermissionMode(kind, session.meta.permissionMode);
   const sw = (p: Pick): Switch => ({ ...p, activeModel, activeEffort, permissionMode, codexCyberAccessProgram: session.meta.codexCyberAccess && local.cyberProgram?.value });
@@ -184,6 +218,12 @@ export function useSessionSwitch(session: SessionItem): SessionSwitch {
     kind,
     catalog,
     catalogLoading: loading,
+    catalogError,
+    refreshCatalog,
+    droppedEffort: shown.droppedEffort,
+    undoPick: () => update({ model: undefined, effort: undefined }),
+    unconfirmed: kind === "codex" && sentModel ? selectionLabel(catalog, sentModel) : undefined,
+    dismissSent: () => update({ sentModel: undefined, sentOver: undefined }),
     activeModel,
     model: shown.model,
     effort: shown.effort,
@@ -194,7 +234,11 @@ export function useSessionSwitch(session: SessionItem): SessionSwitch {
     permissionMode,
     setModel: (v) => {
       const { base, effort } = splitSelection(kind, v);
-      update({ model: base === active.base ? undefined : base, ...(effort ? { effort: effort === activeEff ? undefined : effort } : {}) });
+      const model = base === active.base ? undefined : base;
+      const picked = effort ?? local.effort;
+      // Returning to the running model cancels an incompatible staged effort.
+      const discard = model === undefined && picked && resolvePick(kind, catalog, sw({})).efforts.every((e) => e.value !== picked);
+      update({ model, effort: discard || picked === activeEff ? undefined : picked });
     },
     setEffort: (v) => update({ effort: v === activeEff ? undefined : v }),
     setPermissionMode: (v) => update({ mode: v }),
@@ -220,9 +264,9 @@ export function useSessionSwitch(session: SessionItem): SessionSwitch {
   };
 }
 
-function pendingLabel(catalog: Catalog, pick: Pick, shown: { model: string; effort: string | undefined; efforts: ModelChoice[] }): string | undefined {
+function pendingLabel(catalog: Catalog, pick: Pick, shown: ReturnType<typeof resolvePick>): string | undefined {
   const parts: string[] = [];
   if (pick.model !== undefined) parts.push(selectionLabel(catalog, shown.model));
-  if (pick.effort !== undefined) parts.push(`${shown.efforts.find((e) => e.value === shown.effort)?.label ?? "Auto"} effort`);
+  if (pick.effort !== undefined || shown.droppedEffort) parts.push(`${shown.efforts.find((e) => e.value === shown.effort)?.label ?? "Auto"} effort`);
   return parts.length ? parts.join(" · ") : undefined;
 }

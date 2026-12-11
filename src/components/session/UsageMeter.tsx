@@ -1,94 +1,140 @@
 import { Popover } from "@mantine/core";
-import { Gauge } from "lucide-react";
+import { ChartNoAxesColumn, ChevronRight, RefreshCw } from "lucide-react";
 import { useState } from "react";
+import { useAccount } from "@/app/auth";
 import { useNow } from "@/app/hooks";
-import type { SessionItem } from "@/lib/sync/account";
-import { formatResetIn, headlineWindow, shortWindowLabel, usageLevel, type UsageProvider, type UsageSummary, type UsageWindow } from "@/lib/sync/usage";
-import { useUsageLimits } from "./hooks";
+import { openUsage } from "@/components/account/open";
+import type { Account, SessionItem } from "@/lib/sync/account";
+import { UsageFailure, formatResetIn, headlineWindow, shortWindowLabel, usageLevel, type UsageProvider, type UsageWindow } from "@/lib/sync/usage";
+import { useUsageLimits, type usePlanUsage } from "./hooks";
 import classes from "./session.module.css";
 
-export const USAGE_PROVIDER_NAME: Record<UsageProvider, string> = {
+const USAGE_PROVIDER_NAME: Record<UsageProvider, string> = {
   claude: "Claude",
   codex: "Codex",
   agy: "Antigravity",
 };
 
-function Bar({ percent }: { percent: number }) {
-  return (
-    <div className={classes.track}>
-      <div className={classes.fill} style={{ width: `${percent}%` }} />
-    </div>
-  );
-}
+const resetTime = new Intl.DateTimeFormat(undefined, { weekday: "short", hour: "numeric", minute: "2-digit" });
 
 function WindowRow({ w, now }: { w: UsageWindow; now: number }) {
-  const reset = formatResetIn(w.resetsAt, now);
+  const reset = w.resetsAt !== undefined && w.resetsAt <= now ? "Reset time passed" : formatResetIn(w.resetsAt, now);
+  const label = w.label.replace(/^7-Day\b/, "Weekly").replace(/^5-Hour\b/, "5-hour");
   return (
     <div className={classes.usageRow} data-level={usageLevel(w.percent)}>
       <div className={classes.usageRowTop}>
-        <span className={classes.usageRowLabel}>{w.label}</span>
+        <span className={classes.usageRowLabel}>{label}</span>
         <span className={classes.usageRowPct}>{Math.round(w.percent)}% used</span>
       </div>
-      <Bar percent={w.percent} />
-      {reset && <span className={classes.usageRowReset}>{reset}</span>}
+      <div className={classes.track}>
+        <div className={classes.fill} style={{ width: `${w.percent}%` }} />
+      </div>
+      {reset && <span className={classes.usageRowReset}>
+        {reset}{w.resetsAt && w.resetsAt > now ? ` · ${resetTime.format(w.resetsAt)}` : ""}
+      </span>}
     </div>
   );
 }
 
-export function UsageCard({ u, title }: { u: UsageSummary; title?: string }) {
+interface CardProps {
+  account: Account;
+  query: ReturnType<typeof usePlanUsage>;
+  provider: UsageProvider;
+  machineId: string;
+  online: boolean;
+  title?: string;
+  onOpen?: () => void;
+  onClose?: () => void;
+}
+
+export function UsageCard({ account, query, provider, machineId, online, title, onOpen, onClose }: CardProps) {
   const now = useNow(30_000);
+  const u = query.data;
+  const plan = u?.facts.find((f) => f.label === "Plan")?.value;
+  const facts = u?.facts.filter((f) => f.label !== "Plan") ?? [];
+  const minutes = Math.max(0, Math.floor((now - query.dataUpdatedAt) / 60_000));
+  const age = minutes < 1 ? "just now" : minutes < 60 ? `${minutes}m ago` : new Date(query.dataUpdatedAt).toLocaleString();
+  const auth = query.error instanceof UsageFailure && query.error.signIn;
+  const offline = !online || query.isPaused;
+  const error = query.error instanceof UsageFailure ? query.error.message : "Couldn’t refresh";
+  const issue = offline ? "Offline" : query.isError ? error : "";
   return (
     <div className={classes.usageCard}>
       <div className={classes.usageHead}>
-        <span className={classes.usageTitle}>{title ?? `${USAGE_PROVIDER_NAME[u.provider]} plan usage`}</span>
-        {u.limitReached && <span className={classes.badge}>Limit reached</span>}
+        <span className={classes.usageTitle}>{title ?? `${USAGE_PROVIDER_NAME[provider]} plan usage`}</span>
+        {plan && <span className={classes.planBadge}>{plan}</span>}
       </div>
-      {u.windows.map((w) => (
-        <WindowRow key={w.label} w={w} now={now} />
+      {u?.limitReached && <span className={classes.badge}>Limit reached</span>}
+      {u?.windows.map((w, i) => <WindowRow key={`${w.label}-${i}`} w={w} now={now} />)}
+      {u?.pools?.map((pool, i) => (
+        <div key={`${pool.name}-${i}`} className={classes.usagePool}>
+          <div className={classes.usageHead}>
+            <span className={classes.usageTitle}>{pool.name}</span>
+            {pool.limitReached && <span className={classes.badge}>Limit reached</span>}
+          </div>
+          {pool.windows.map((w, j) => <WindowRow key={j} w={w} now={now} />)}
+        </div>
       ))}
-      {u.facts.length > 0 && (
+      {facts.length > 0 && (
         <dl className={classes.usageFacts}>
-          {u.facts.map(({ label, value }) => (
+          {facts.map(({ label, value }) => (
             <div key={label}>
-              <dt>{label}</dt>
+              <dt>{label === "Credits" ? "Available credits" : label}</dt>
               <dd>{value}</dd>
             </div>
           ))}
         </dl>
       )}
+      <div className={classes.usageActions}>
+        <span>{query.isFetching ? "Checking…" : issue}{u && !query.isFetching && `${issue ? " · " : ""}Updated ${age}`}</span>
+        {auth && !offline && (
+          <button type="button" onClick={() => {
+            onClose?.();
+            void import("@/components/account/AgentSignIns").then((m) => m.openSignIn(account, provider, machineId));
+          }}>Sign in</button>
+        )}
+        {!offline && (
+          <button type="button" disabled={query.isFetching} aria-label={`Refresh ${USAGE_PROVIDER_NAME[provider]} usage`} onClick={() => void query.refetch()}>
+            {issue && !auth ? "Retry" : <RefreshCw size={14} />}
+          </button>
+        )}
+        {onOpen && <button type="button" onClick={onOpen}>Details <ChevronRight size={14} /></button>}
+      </div>
     </div>
   );
 }
 
-/** Toolbar chip with the plan limit closest to running out ("5h 42%");
- * tap for every window and when it resets. Account-wide, not per session. */
 export function UsageMeter({ session }: { session: SessionItem }) {
-  const q = useUsageLimits(session);
+  const account = useAccount();
+  const { query, provider, machineId, online } = useUsageLimits(session);
   const [opened, setOpened] = useState(false);
-  const u = q.data;
-  const head = u ? headlineWindow(u) : undefined;
-  if (!u || !head) return null;
-  const pct = Math.round(head.percent);
-  const level = u.limitReached ? "critical" : usageLevel(head.percent);
-  const who = USAGE_PROVIDER_NAME[u.provider];
+  if (!provider || !machineId) return null;
+  const u = query.data;
+  const head = u && headlineWindow(u);
+  const pct = head ? Math.round(head.percent) : undefined;
+  const stale = !online || query.isError || query.isPaused;
+  const who = USAGE_PROVIDER_NAME[provider];
   return (
-    <Popover opened={opened} onChange={setOpened} position="top-end" width={280} shadow="md" radius="md" withinPortal>
+    <Popover opened={opened} onChange={setOpened} position="top-end" width="min(300px, calc(100vw - 16px))" shadow="md" radius="md" withinPortal trapFocus returnFocus>
       <Popover.Target>
         <button
           type="button"
           className={`${classes.chip} ${classes.meter}`}
-          data-level={level}
+          data-level={u?.limitReached ? "critical" : head && usageLevel(head.percent)}
           data-open={opened || undefined}
           onClick={() => setOpened((o) => !o)}
-          aria-label={`${who} ${head.label} usage ${pct}%`}
+          aria-label={`${who} ${head ? `${head.label} usage ${pct}%` : "plan usage"}${stale ? " · refresh unavailable" : ""}`}
         >
-          <Gauge size={15} strokeWidth={2} className={classes.meterIcon} />
-          <span className={`${classes.meterLabel} ${classes.wideOnly}`}>{shortWindowLabel(head.label)}</span>
-          <span>{pct}%</span>
+          <ChartNoAxesColumn size={15} className={classes.meterIcon} />
+          {head && <span className={classes.meterLabel}>{shortWindowLabel(head.label)}</span>}
+          <span>{head ? `${pct}%` : query.isFetching ? "…" : "—"}{stale && "!"}</span>
         </button>
       </Popover.Target>
-      <Popover.Dropdown>
-        <UsageCard u={u} />
+      <Popover.Dropdown className={classes.usagePopup}>
+        <UsageCard account={account} query={query} provider={provider} machineId={machineId} online={online} onClose={() => setOpened(false)} onOpen={() => {
+          setOpened(false);
+          openUsage(account, machineId);
+        }} />
       </Popover.Dropdown>
     </Popover>
   );

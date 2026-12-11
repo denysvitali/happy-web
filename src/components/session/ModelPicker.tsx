@@ -1,15 +1,17 @@
 import { Combobox, Loader, Text, useCombobox } from "@mantine/core";
-import { Check, ChevronDown, PencilLine, Sparkles } from "lucide-react";
+import { Check, ChevronDown, PencilLine, RefreshCw, Sparkles } from "lucide-react";
 import { useAccount } from "@/app/auth";
 import { useAccountSettings } from "@/app/hooks";
-import { chipLabel, DEFAULT_MODEL, effortInSelection, findGroup, splitSelection, withEffort } from "@/lib/sync/models";
+import { chipLabel, DEFAULT_MODEL, effortInSelection, effortLabel, findGroup, selectionLabel, splitSelection, withEffort } from "@/lib/sync/models";
 import { allowsCustomModel, openCustomModel } from "./CustomModel";
+import { EffortControl } from "./EffortPicker";
+import styles from "./selection.module.css";
 import type { SessionSwitch } from "./hooks";
 import classes from "./session.module.css";
 
 const CUSTOM = "\u0000custom";
 
-/** Model picker; effort has its own chip (`EffortPicker`). The pick rides on
+/** Model and effort picker. The pick rides on
  * the next user message. `running`: the model that answered last
  * (`chipLabel`). */
 export function ModelPicker({ sw, running }: { sw: SessionSwitch; running?: string | undefined }) {
@@ -28,8 +30,11 @@ export function ModelPicker({ sw, running }: { sw: SessionSwitch; running?: stri
   // "Default" cannot be restored through message meta once another model is
   // active (the agent keeps its model); only a respawn resets it.
   const defaultLocked = sw.activeModel !== DEFAULT_MODEL;
+  const notice = sw.catalogError ?? catalog.notice;
+  const canAdjust = sw.efforts.length > 0;
+  const activeLabel = selectionLabel(catalog, sw.activeModel);
 
-  if (catalog.groups.length === 0 && !sw.catalogLoading && !custom) {
+  if (catalog.groups.length === 0 && !sw.catalogLoading && !sw.refreshCatalog && !custom) {
     if (sw.model === DEFAULT_MODEL) return null;
     return (
       <span className={classes.chip} style={{ cursor: "default" }} title="This agent does not advertise a model list">
@@ -44,23 +49,30 @@ export function ModelPicker({ sw, running }: { sw: SessionSwitch; running?: stri
       store={combobox}
       withinPortal
       position="top-start"
-      width={300}
+      width="min(352px, calc(100vw - 16px))"
+      keepMounted={false}
       shadow="md"
       radius="md"
       onOptionSubmit={(v) => {
-        combobox.closeDropdown();
-        if (v === CUSTOM) openCustomModel({ account, kind: sw.kind, recent: allRecent, onPick: sw.setModel });
-        else sw.setModel(v);
+        if (v === CUSTOM) {
+          combobox.closeDropdown();
+          openCustomModel({ account, kind: sw.kind, recent: allRecent, onPick: sw.setModel });
+          return;
+        }
+        sw.setModel(v);
+        // Leave the slider in reach when the newly selected model supports it.
+        if (v === sw.model || !(findGroup(catalog, v)?.efforts.length || catalog.efforts?.length)) combobox.closeDropdown();
       }}
     >
       <Combobox.Target targetType="button">
         <button
           type="button"
-          className={classes.chip}
+          className={`${classes.chip} ${styles.model}`}
           data-open={combobox.dropdownOpened || undefined}
           data-pending={sw.pending || undefined}
           onClick={() => combobox.toggleDropdown()}
           aria-label={`Model: ${label}`}
+          aria-expanded={combobox.dropdownOpened}
           title={sw.pending ? "Switches with your next message" : undefined}
         >
           <Sparkles size={14} className={classes.chipIcon} />
@@ -68,21 +80,30 @@ export function ModelPicker({ sw, running }: { sw: SessionSwitch; running?: stri
           <ChevronDown size={12} className={classes.chevron} />
         </button>
       </Combobox.Target>
-      <Combobox.Dropdown p={0}>
-        <Combobox.Options className={classes.options} aria-label="Models">
-          {sw.pending && <div className={classes.optionsNote}>Switches with your next message</div>}
-          {sw.catalogLoading && catalog.groups.length === 0 && (
-            <Combobox.Empty>
-              <Loader size="xs" />
-            </Combobox.Empty>
+      <Combobox.Dropdown className={styles.dropdown} p={0}>
+        <div className={styles.header}>
+          <span className={styles.heading}>Model</span>
+          {sw.refreshCatalog && (
+            <button type="button" className={styles.action} disabled={sw.catalogLoading} onClick={sw.refreshCatalog} aria-label={notice ? "Retry loading models" : "Refresh models"}>
+              {sw.catalogLoading ? <Loader size={13} /> : <RefreshCw size={14} />}
+              {notice && "Retry"}
+            </button>
           )}
+          <button type="button" className={styles.action} onClick={() => combobox.closeDropdown()}>Done</button>
+        </div>
+        {notice && <div role="status" className={styles.notice}>{notice}</div>}
+        {sw.pendingLabel && <div className={styles.notice}>Active · {activeLabel}</div>}
+        {sw.droppedEffort && <div className={styles.notice}>{effortLabel(sw.droppedEffort)} unavailable · uses Auto</div>}
+        <Combobox.Options className={`${classes.options} ${styles.list}`} aria-label="Models">
+          {sw.catalogLoading && catalog.groups.length === 0 && <Combobox.Empty>Loading models…</Combobox.Empty>}
           {catalog.groups.map((g) => {
             const isDefault = g.id === DEFAULT_MODEL;
             const disabled = isDefault && defaultLocked;
             const active = sw.model === g.id;
-            const hint = disabled ? "Restart the session to go back to the default" : g.description;
+            const unsupported = !active && effortInSelection(sw.kind) && !g.efforts.some((e) => e === sw.effort) ? sw.effort : undefined;
+            const hint = disabled ? "Restart the session to go back to the default" : unsupported ? `${effortLabel(unsupported)} unavailable · uses Auto` : g.description;
             return (
-              <Combobox.Option key={g.id} value={g.id} disabled={disabled} active={active}>
+              <Combobox.Option key={g.id} value={g.id} disabled={disabled} active={active} aria-selected={active}>
                 <div className={classes.option}>
                   {active ? <Check size={14} className={classes.check} /> : <span className={classes.checkSlot} />}
                   <div className={classes.optionText}>
@@ -99,7 +120,7 @@ export function ModelPicker({ sw, running }: { sw: SessionSwitch; running?: stri
             </Text>
           )}
           {recent.map((m) => (
-            <Combobox.Option key={m} value={m} active={current === m}>
+            <Combobox.Option key={m} value={m} active={current === m} aria-selected={current === m}>
               <div className={classes.option}>
                 {current === m ? <Check size={14} className={classes.check} /> : <span className={classes.checkSlot} />}
                 <span className={`${classes.optionLabel} ${classes.modelInput}`}>{m}</span>
@@ -114,12 +135,12 @@ export function ModelPicker({ sw, running }: { sw: SessionSwitch; running?: stri
               </div>
             </Combobox.Option>
           )}
-          {catalog.notice && (
-            <Text size="xs" c="dimmed" px="sm" py={6}>
-              {catalog.notice}
-            </Text>
-          )}
         </Combobox.Options>
+        {canAdjust && (
+          <div className={`${classes.effortPanel} ${styles.inlineEffort}`}>
+            <EffortControl sw={sw} />
+          </div>
+        )}
       </Combobox.Dropdown>
     </Combobox>
   );

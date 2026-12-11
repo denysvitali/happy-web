@@ -439,7 +439,6 @@ function ComposerArea({
           onSend={(t, images) => void run(() => send(t, images))}
           canAttach={!TEXT_ONLY.has(agentOf(session.meta.flavor))}
           disabled={!store}
-          placeholder={sw.pendingLabel ? `Message · switches to ${sw.pendingLabel}` : undefined}
         />
       </div>
     </div>

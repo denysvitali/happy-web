@@ -16,8 +16,8 @@ export function openProviders(account: Account): void {
   void import("./ProvidersSheet").then((m) => m.openProviders(account));
 }
 
-export function openUsage(account: Account): void {
-  void import("./UsageSheet").then((m) => m.openUsage(account));
+export function openUsage(account: Account, machineId?: string): void {
+  void import("./UsageSheet").then((m) => m.openUsage(account, machineId));
 }
 
 export function openLinkDevice(account: Account, initial?: string): void {

@@ -13,6 +13,8 @@ import {
   reportedWindowsOf,
   shortWindowLabel,
   summarizeUsageReports,
+  usageTimeline,
+  usageFailure,
   parseCodexUsage,
   usageProvider,
 } from "./usage";
@@ -65,6 +67,12 @@ describe("usage limits", () => {
     expect(parseClaudeUsage(null)).toBeNull();
   });
 
+  it("honors explicit refresh failures before looking at legacy sign-in messages", () => {
+    expect(usageFailure({ error: "no Claude credentials" }).signIn).toBe(true);
+    expect(usageFailure({ code: "unavailable", error: "API returned status 401" }).signIn).toBe(false);
+    expect(usageFailure({ code: "timeout" }).message).toBe("Request timed out");
+  });
+
   it("parses Codex rate limits, plan and credits", () => {
     const u = parseCodexUsage(
       {
@@ -100,9 +108,20 @@ describe("usage limits", () => {
     expect(facts(1234.567)?.[1]?.value).toBe("1,234.57");
     expect(facts("0")?.[1]?.value).toBe("0.00");
     expect(facts(0.001)?.[1]?.value).toBe("<0.01");
-    expect(facts(" ")?.[1]?.value).toBe("Available");
-    expect(facts("invalid")?.[1]?.value).toBe("Available");
+    expect(facts(" ")?.[1]?.value).toBe("Unavailable");
+    expect(facts("invalid")?.[1]?.value).toBe("Unavailable");
     expect(facts(undefined, true)?.[1]?.value).toBe("Unlimited");
+  });
+
+  it("keeps secondary Codex pools separate and distinguishes zero from unlimited", () => {
+    const u = parseCodexUsage({ success: true, data: {
+      rate_limit: { primary_window: { used_percent: 2 } },
+      additional_rate_limits: [{ limit_name: "GPT Reserve", rate_limit: { primary_window: { used_percent: 96 } } }],
+      credits: { has_credits: false, balance: 0 },
+    } });
+    expect(headlineWindow(u!)?.percent).toBe(2);
+    expect(u?.pools?.[0]).toMatchObject({ name: "GPT Reserve", windows: [{ percent: 96 }] });
+    expect(u?.facts).toEqual([{ label: "Credits", value: "0.00" }]);
   });
 
   it("parses Antigravity Gemini + Claude/GPT weekly and 5-hour groups and ignores epoch-zero resets", () => {
@@ -216,6 +235,20 @@ describe("usage limits", () => {
     expect(formatCost(0)).toBe("$0.00");
     expect(formatCost(0.001)).toBe("<$0.01");
     expect(formatCost(1.234)).toBe("$1.23");
+  });
+
+  it("keeps missing costs distinct from free usage and fills skipped UTC buckets", () => {
+    const s = summarizeUsageReports({ groupBy: "day", totalReports: 3, usage: [
+      { timestamp: 0, tokens: {}, cost: { total: 0, unavailable: 1 }, reportCount: 1 },
+      { timestamp: 172800, tokens: {}, cost: { total: 0 }, reportCount: 1 },
+      { timestamp: 259200, tokens: {}, cost: {}, reportCount: 1 },
+    ] });
+    expect(s.coverage).toBe("partial");
+    expect(s.buckets.map((b) => b.coverage)).toEqual(["unavailable", "complete", "unavailable"]);
+    const days = usageTimeline(s.buckets, 3600000, 30 * 86400000 + 3600000, "day");
+    expect(days).toHaveLength(31);
+    expect(days[1]?.reportCount).toBe(0);
+    expect(days[2]).toEqual(s.buckets[1]);
   });
 
   it("formats reset countdowns", () => {

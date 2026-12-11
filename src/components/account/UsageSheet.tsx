@@ -1,12 +1,12 @@
 // Account-wide usage overview: plan quota windows for Claude Code, Codex and
 // Antigravity (via daemon RPCs on an online machine), plus aggregated token
 // and cost reports stored on the Happy server (POST /v1/usage/query).
-import { Button, Loader, SegmentedControl } from "@mantine/core";
+import { Button, SegmentedControl } from "@mantine/core";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ChevronDown, RefreshCw } from "lucide-react";
 import { useMemo, useState } from "react";
 import { useNow } from "@/app/hooks";
-import { fetchProviderUsage } from "@/components/session/hooks";
+import { usePlanUsage } from "@/components/session/hooks";
 import { UsageCard } from "@/components/session/UsageMeter";
 import { machinesKey, type Account, type MachineItem } from "@/lib/sync/account";
 import { machineName } from "@/lib/sync/decode";
@@ -16,10 +16,11 @@ import {
   formatTokens,
   summarizeUsageReports,
   type UsageProvider,
-  type UsageSummary,
+  usageTimeline,
 } from "@/lib/sync/usage";
 import { FormRow, FormSection } from "@/ui/FormSection";
 import { openSheet, SheetBody, SheetFooter } from "@/ui/Sheet";
+import { UsageChart } from "./UsageChart";
 import classes from "./usage.module.css";
 
 type RangeKey = "24h" | "7d" | "30d";
@@ -36,46 +37,18 @@ const PROVIDERS: { id: UsageProvider; title: string }[] = [
   { id: "agy", title: "Antigravity" },
 ];
 
-const hourFmt = new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" });
-const dayFmt = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric" });
-
-function ProviderUsageRow({ account, machineId, provider, title }: { account: Account; machineId: string; provider: UsageProvider; title: string }) {
-  const q = useQuery<UsageSummary | null>({
-    queryKey: ["usage-limits", provider, machineId],
-    queryFn: () => fetchProviderUsage(account, provider, machineId),
-    staleTime: 30_000,
-    retry: false,
-  });
-
-  if (q.data) {
-    return (
-      <FormRow layout="bare">
-        <div className={classes.cardRow}>
-          <UsageCard u={q.data} title={title} />
-        </div>
-      </FormRow>
-    );
-  }
+function ProviderUsageRow({ account, machineId, online, provider, title }: { account: Account; machineId: string; online: boolean; provider: UsageProvider; title: string }) {
+  const query = usePlanUsage(account, provider, machineId, online);
   return (
     <FormRow layout="bare">
-      <div className={classes.providerEmpty}>
-        <span className={classes.providerName}>{title}</span>
-        <span className={classes.providerMuted}>
-          {q.isPending ? (
-            <>
-              <Loader size={12} />
-              Checking…
-            </>
-          ) : (
-            "Not available on this machine"
-          )}
-        </span>
+      <div className={classes.cardRow}>
+        <UsageCard account={account} query={query} title={title} provider={provider} machineId={machineId} online={online} />
       </div>
     </FormRow>
   );
 }
 
-function PlanLimitsSection({ account }: { account: Account }) {
+function PlanLimitsSection({ account, initialMachine }: { account: Account; initialMachine: string | undefined }) {
   const now = useNow();
   const machinesQ = useQuery<MachineItem[]>({
     queryKey: machinesKey,
@@ -86,8 +59,9 @@ function PlanLimitsSection({ account }: { account: Account }) {
     () => (machinesQ.data ?? []).filter((m) => isMachineOnline(m, now)),
     [machinesQ.data, now],
   );
-  const [picked, setPicked] = useState<string>("");
-  const machine = online.find((m) => m.id === picked) ?? online[0];
+  const [picked, setPicked] = useState(initialMachine ?? "");
+  const machines = machinesQ.data ?? [];
+  const machine = machines.find((m) => m.id === picked) ?? online[0] ?? machines[0];
 
   return (
     <FormSection
@@ -104,7 +78,7 @@ function PlanLimitsSection({ account }: { account: Account }) {
         <div className={classes.note}>No machine is online. Start a daemon to view plan limits.</div>
       ) : (
         <>
-          {online.length > 1 && (
+          {machines.length > 1 && (
             <FormRow label="Machine" labelFor="usage-machine" trailing>
               <span className={classes.selectWrap}>
                 <select
@@ -113,9 +87,9 @@ function PlanLimitsSection({ account }: { account: Account }) {
                   value={machine.id}
                   onChange={(e) => setPicked(e.target.value)}
                 >
-                  {online.map((m) => (
+                  {machines.map((m) => (
                     <option key={m.id} value={m.id}>
-                      {machineName(m.meta, m.id)}
+                      {machineName(m.meta, m.id)}{!isMachineOnline(m, now) && " (offline)"}
                     </option>
                   ))}
                 </select>
@@ -124,7 +98,7 @@ function PlanLimitsSection({ account }: { account: Account }) {
             </FormRow>
           )}
           {PROVIDERS.map((p) => (
-            <ProviderUsageRow key={`${machine.id}-${p.id}`} account={account} machineId={machine.id} provider={p.id} title={p.title} />
+            <ProviderUsageRow key={`${machine.id}-${p.id}`} account={account} machineId={machine.id} online={isMachineOnline(machine, now)} provider={p.id} title={p.title} />
           ))}
         </>
       )}
@@ -139,17 +113,19 @@ function ServerUsageSection({ account, range, onRange }: { account: Account; ran
     queryFn: async ({ signal }) => {
       const endTime = Math.floor(Date.now() / 1000);
       const startTime = endTime - cfg.seconds;
-      return summarizeUsageReports(await account.queryUsage({ startTime, endTime, groupBy: cfg.groupBy }, signal));
+      const response = await account.queryUsage({ startTime, endTime, groupBy: cfg.groupBy }, signal);
+      const summary = summarizeUsageReports(response);
+      return {
+        ...summary,
+        legacy: response.usage.some((pt) => (pt.tokens.legacyReports ?? 0) > 0),
+        buckets: usageTimeline(summary.buckets, startTime * 1000, endTime * 1000, cfg.groupBy),
+      };
     },
     staleTime: 30_000,
     retry: false,
   });
 
   const data = q.data;
-  const maxTokens = useMemo(
-    () => (data?.buckets.reduce((m, b) => Math.max(m, b.tokens), 0) ?? 0),
-    [data],
-  );
   const parts = useMemo(() => {
     if (!data) return [];
     const out: string[] = [];
@@ -161,7 +137,7 @@ function ServerUsageSection({ account, range, onRange }: { account: Account; ran
   }, [data]);
 
   return (
-    <FormSection title="Reported usage" footer="Token and cost totals reported by your Claude Code, Codex and Antigravity sessions to the Happy server.">
+    <FormSection title="Reported usage" footer="Across all machines. Select a bar for details. Daily totals use UTC. The first and last bars cover partial periods.">
       <FormRow layout="bare">
         <div className={classes.segment}>
           <SegmentedControl
@@ -198,11 +174,11 @@ function ServerUsageSection({ account, range, onRange }: { account: Account; ran
                 <span className={classes.metricValue}>{formatTokens(data.totalTokens)}</span>
               </div>
               <div className={classes.metric}>
-                <span className={classes.metricLabel}>Cost</span>
-                <span className={classes.metricValue}>{formatCost(data.totalCost)}</span>
+                <span className={classes.metricLabel}>{data.coverage === "partial" ? "Cost (partial)" : "Cost"}</span>
+                <span className={classes.metricValue}>{data.coverage === "unavailable" ? "—" : formatCost(data.totalCost)}</span>
               </div>
               <div className={classes.metric}>
-                <span className={classes.metricLabel}>Sessions</span>
+                <span className={classes.metricLabel}>Reports</span>
                 <span className={classes.metricValue}>{data.totalReports}</span>
               </div>
             </div>
@@ -216,35 +192,20 @@ function ServerUsageSection({ account, range, onRange }: { account: Account; ran
               </div>
             </FormRow>
           )}
-          {data.buckets.length > 0 && (
-            <FormRow layout="bare">
-              <div className={classes.buckets}>
-                {data.buckets.slice(-10).map((b) => {
-                  const pct = maxTokens > 0 ? Math.max(2, Math.round((b.tokens / maxTokens) * 100)) : 0;
-                  const label = cfg.groupBy === "hour" ? hourFmt.format(b.timestamp) : dayFmt.format(b.timestamp);
-                  return (
-                    <div key={b.timestamp} className={classes.bucketRow}>
-                      <span className={classes.bucketDate}>{label}</span>
-                      <div className={classes.bucketTrack}>
-                        <div className={classes.bucketFill} style={{ width: `${pct}%` }} />
-                      </div>
-                      <span className={classes.bucketMeta}>
-                        {formatTokens(b.tokens)}
-                        {b.cost > 0 ? ` · ${formatCost(b.cost)}` : ""}
-                      </span>
-                    </div>
-                  );
-                })}
-              </div>
-            </FormRow>
-          )}
+          {data.coverage !== "complete" && <div className={classes.note}>
+            {data.coverage === "unavailable" ? "Cost unavailable for this period." : "Cost includes only reports with pricing."}
+          </div>}
+          {data.legacy && <div className={classes.note}>Older usage is grouped by the first report time. Exact activity times are unavailable.</div>}
+          <FormRow layout="bare">
+            <UsageChart key={range} buckets={data.buckets} hourly={cfg.groupBy === "hour"} />
+          </FormRow>
         </>
       )}
     </FormSection>
   );
 }
 
-function UsageContent({ account }: { account: Account }) {
+function UsageContent({ account, initialMachine }: { account: Account; initialMachine: string | undefined }) {
   const qc = useQueryClient();
   const [range, setRange] = useState<RangeKey>("7d");
   const [refreshing, setRefreshing] = useState(false);
@@ -264,7 +225,7 @@ function UsageContent({ account }: { account: Account }) {
   return (
     <>
       <SheetBody>
-        <PlanLimitsSection account={account} />
+        <PlanLimitsSection account={account} initialMachine={initialMachine} />
         <ServerUsageSection account={account} range={range} onRange={setRange} />
       </SheetBody>
       <SheetFooter>
@@ -276,10 +237,10 @@ function UsageContent({ account }: { account: Account }) {
   );
 }
 
-export function openUsage(account: Account): void {
+export function openUsage(account: Account, machineId?: string): void {
   openSheet({
     title: "Usage",
     size: 520,
-    children: () => <UsageContent account={account} />,
+    children: () => <UsageContent account={account} initialMachine={machineId} />,
   });
 }

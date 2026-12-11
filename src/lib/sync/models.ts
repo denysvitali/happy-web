@@ -135,7 +135,7 @@ export function codexCatalog(res: unknown): Catalog | null {
     if (!isObj(m)) continue;
     const slug = str(m.slug);
     if (!slug || seen.has(slug)) continue;
-    if (m.showInPicker === false || m.hidden === true || HIDDEN.has(String(m.visibility ?? "").toLowerCase())) continue;
+    if (m.showInPicker === false || m.show_in_picker === false || m.hidden === true || HIDDEN.has(String(m.visibility ?? "").toLowerCase())) continue;
     seen.add(slug);
     const levels = Array.isArray(m.supported_reasoning_levels) ? m.supported_reasoning_levels : Array.isArray(m.supportedReasoningEfforts) ? m.supportedReasoningEfforts : [];
     const efforts = sortEfforts("codex", levels.map((l) => (typeof l === "string" ? l : isObj(l) ? str(l.effort) : undefined)));
@@ -299,12 +299,14 @@ export interface Switch extends Pick {
 
 /** What the pickers show: the pick over the active selection. A model switch
  * keeps the effort (picked or carried) only if the new model takes it. */
-export function resolvePick(kind: AgentKind, catalog: Catalog, sw: Switch): { model: string; effort: string | undefined; efforts: ModelChoice[] } {
+export function resolvePick(kind: AgentKind, catalog: Catalog, sw: Switch): { model: string; effort: string | undefined; efforts: ModelChoice[]; droppedEffort?: string } {
   const active = splitSelection(kind, sw.activeModel);
   const model = sw.model ?? active.base;
   const efforts = effortScale(kind, catalog, model, sw.model !== undefined);
-  let effort = sw.effort !== undefined ? sw.effort || undefined : effortInSelection(kind) ? active.effort : sw.activeEffort;
-  if (sw.model !== undefined && effort && !efforts.some((e) => e.value === effort)) effort = undefined;
+  const effort = sw.effort !== undefined ? sw.effort || undefined : effortInSelection(kind) ? active.effort : sw.activeEffort;
+  if (sw.model !== undefined && effort && !efforts.some((e) => e.value === effort)) {
+    return { model, efforts, effort: undefined, droppedEffort: effort };
+  }
   return { model, effort, efforts };
 }
 
