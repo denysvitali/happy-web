@@ -472,6 +472,7 @@ export function createMock() {
     "get-codex-models": () => ({
       success: true,
       models: [
+        { slug: "gpt-6.3-astra", display_name: "GPT-6.3-Astra", supported_reasoning_levels: ["low", "medium", "high", "xhigh", "max", "ultra", "persistent"].map((effort) => ({ effort })) },
         { slug: "gpt-5.5", display_name: "GPT-5.5", visibility: "list", supported_reasoning_levels: [{ effort: "low" }, { effort: "medium" }, { effort: "high" }, { effort: "xhigh" }], default_reasoning_level: "medium" },
         { slug: "gpt-5.5-codex-mini", display_name: "GPT-5.5 Codex Mini", visibility: "list", supported_reasoning_levels: ["medium", "high"], default_reasoning_level: "medium" },
         { slug: "internal-eval", display_name: "Internal", visibility: "hide" },

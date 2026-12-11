@@ -22,7 +22,7 @@ export function ModelPicker({ sw, running }: { sw: SessionSwitch; running?: stri
   const allRecent = custom ? (settings.data?.customModelModes ?? []) : [];
   // Recent typed-in ids the catalog does not offer anyway, plus the current
   // pick when it is one of those (so it shows checked).
-  const current = sw.effort && effortInSelection(sw.kind) ? withEffort(sw.model, sw.effort) : sw.model;
+  const current = sw.effort && effortInSelection(sw.kind) ? withEffort(sw.model, sw.effort, sw.kind) : sw.model;
   const recent = [...new Set([...(custom && sw.model !== DEFAULT_MODEL && !listed(current) ? [current] : []), ...allRecent.filter((m) => !listed(m))])].slice(0, 5);
   const label = chipLabel(catalog, sw.model, sw.pending ? undefined : running);
   // "Default" cannot be restored through message meta once another model is

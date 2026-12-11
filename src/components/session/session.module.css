@@ -140,6 +140,9 @@
 .effortTitle { font-size: var(--happy-text-footnote); font-weight: 600; color: var(--happy-label-2); }
 .effortValue { font-size: var(--happy-text-subhead); font-weight: 600; color: var(--happy-accent); }
 .effortSlider { margin: 0 12px; }
+/* Keep eight effort labels readable in the phone popover. */
+.staggeredMark:nth-child(even) > :last-child { margin-top: 22px; }
+.staggeredMark:last-child > :last-child { margin-left: -12px; }
 
 /* Provider switch confirmation: what the restart will use. */
 .facts {

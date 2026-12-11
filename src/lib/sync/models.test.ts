@@ -15,6 +15,7 @@ import {
   selectionLabel,
   chipLabel,
   sendOptions,
+  splitSelection,
   withEffort,
 } from "./models";
 
@@ -125,6 +126,24 @@ describe("sending a switch", () => {
     { id: "haiku", name: "Haiku", efforts: [] },
   ]);
   const on = (activeModel: string) => ({ activeModel, permissionMode: "plan" });
+
+  it("round-trips Persistent on Astra and drops it on models without support", () => {
+    const model = "gpt-6.3-astra";
+    const catalog = codexCatalog({
+      success: true,
+      models: [
+        { slug: model, display_name: "GPT-6.3-Astra", supported_reasoning_levels: [{ effort: "persistent" }, { effort: "max" }, { effort: "ultra" }] },
+        { slug: "gpt-6.2-sol", supportedReasoningEfforts: ["max", "ultra"] },
+      ],
+    })!;
+    const selected = model + ":persistent";
+    expect(catalog.groups[1]?.efforts).toEqual(["max", "ultra", "persistent"]);
+    expect(selectionLabel(catalog, selected)).toBe("GPT-6.3-Astra · Persistent");
+    expect(sendOptions("codex", catalog, { ...on("default"), model, effort: "persistent" }).model).toBe(selected);
+    expect(resolvePick("codex", catalog, on(selected)).effort).toBe("persistent");
+    expect(sendOptions("codex", catalog, { ...on(selected), model: "gpt-6.2-sol" }).model).toBe("gpt-6.2-sol");
+    expect(splitSelection("claude", "provider:persistent")).toEqual({ base: "provider:persistent" });
+  });
 
   it("sends nothing until something is picked; default as null", () => {
     expect(sendOptions("claude", claude, on("opus:high"))).toEqual({ model: null, permissionMode: "plan" });

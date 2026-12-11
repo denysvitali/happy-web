@@ -945,7 +945,7 @@ export class Account {
   }
 
   codexModels(machineId: string, directory: string | undefined) {
-    return this.rpcJson(machineId, "get-codex-models", directory ? { refresh: false, directory } : { refresh: false }, 30_000);
+    return this.rpcJson(machineId, "get-codex-models", { refresh: true, directory }, 30_000);
   }
 
   agyModels(machineId: string) {

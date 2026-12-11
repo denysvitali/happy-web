@@ -31,16 +31,17 @@ export function agentKind(flavor: string | undefined): AgentKind {
   }
 }
 
-export const EFFORTS = ["low", "medium", "high", "xhigh", "max"] as const;
+const CLAUDE_EFFORTS = ["low", "medium", "high", "xhigh", "max"] as const;
+export const EFFORTS = [...CLAUDE_EFFORTS, "ultra", "persistent"] as const;
 export type Effort = (typeof EFFORTS)[number];
 const isEffort = (v: string): v is Effort => (EFFORTS as readonly string[]).includes(v);
-const EFFORT_LABEL: Record<Effort, string> = { low: "Low", medium: "Medium", high: "High", xhigh: "Extra high", max: "Max" };
+const EFFORT_LABEL: Record<Effort, string> = { low: "Low", medium: "Medium", high: "High", xhigh: "Extra high", max: "Max", ultra: "Ultra", persistent: "Persistent" };
 export const effortLabel = (e: string) => (isEffort(e) ? EFFORT_LABEL[e] : e);
 
 /** "default" means "no change": it is sent as `model: null`. */
 export const DEFAULT_MODEL = "default";
 
-export function parseSelection(sel: string): { base: string; effort?: Effort } {
+export function parseSelection(sel: string, kind: AgentKind = "codex"): { base: string; effort?: Effort } {
   let s = sel.trim();
   let marker = "";
   if (s.endsWith("]")) {
@@ -53,14 +54,14 @@ export function parseSelection(sel: string): { base: string; effort?: Effort } {
   const c = s.lastIndexOf(":");
   if (c > 0) {
     const effort = s.slice(c + 1);
-    if (isEffort(effort)) return { base: s.slice(0, c) + marker, effort };
+    if (isEffort(effort) && effortsFor(kind).includes(effort)) return { base: s.slice(0, c) + marker, effort };
   }
   return { base: s + marker };
 }
 
 /** `withEffort("opus[1m]", "high")` → `opus:high[1m]`. */
-export function withEffort(id: string, effort: string): string {
-  const { base } = parseSelection(id);
+export function withEffort(id: string, effort: string, kind: AgentKind = "codex"): string {
+  const { base } = parseSelection(id, kind);
   if (base.endsWith("]")) {
     const i = base.lastIndexOf("[");
     if (i > 0) return `${base.slice(0, i)}:${effort}${base.slice(i)}`;
@@ -91,7 +92,8 @@ export interface Catalog {
   notice?: string | undefined;
 }
 
-const sortEfforts = (raw: unknown[]): Effort[] => EFFORTS.filter((e) => raw.includes(e));
+const effortsFor = (kind: AgentKind): readonly Effort[] => kind === "codex" ? EFFORTS : CLAUDE_EFFORTS;
+const sortEfforts = (kind: AgentKind, raw: unknown[]): Effort[] => effortsFor(kind).filter((e) => raw.includes(e));
 
 const defaultGroup = (): ModelGroup => ({ id: DEFAULT_MODEL, label: "Default", efforts: [] });
 
@@ -115,7 +117,7 @@ export function claudeCatalog(raw: unknown[] | undefined): Catalog {
     if (id === DEFAULT_MODEL) groups[0]!.description ??= str(m.description);
     if (!id || seen.has(id)) continue;
     seen.add(id);
-    groups.push({ id, label: str(m.name) ?? id, description: str(m.description), efforts: sortEfforts(Array.isArray(m.efforts) ? m.efforts : []) });
+    groups.push({ id, label: str(m.name) ?? id, description: str(m.description), efforts: sortEfforts("claude", Array.isArray(m.efforts) ? m.efforts : []) });
   }
   if (groups.length === 1) for (const [id, label] of CLAUDE_TIERS) groups.push({ id, label, efforts: [] });
   return { groups };
@@ -136,7 +138,7 @@ export function codexCatalog(res: unknown): Catalog | null {
     if (m.showInPicker === false || m.hidden === true || HIDDEN.has(String(m.visibility ?? "").toLowerCase())) continue;
     seen.add(slug);
     const levels = Array.isArray(m.supported_reasoning_levels) ? m.supported_reasoning_levels : Array.isArray(m.supportedReasoningEfforts) ? m.supportedReasoningEfforts : [];
-    const efforts = sortEfforts(levels.map((l) => (typeof l === "string" ? l : isObj(l) ? str(l.effort) : undefined)));
+    const efforts = sortEfforts("codex", levels.map((l) => (typeof l === "string" ? l : isObj(l) ? str(l.effort) : undefined)));
     const def = str(m.default_reasoning_level) ?? str(m.defaultReasoningEffort);
     const label = str(m.display_name) ?? str(m.displayName) ?? slug;
     groups.push({ id: slug, label, efforts, description: def && isEffort(def) ? `Default effort: ${effortLabel(def)}` : str(m.description) });
@@ -186,7 +188,7 @@ export const effortInSelection = (kind: AgentKind) => kind === "claude" || kind 
 
 /** A selection split into model and effort, per the agent's grammar. */
 export function splitSelection(kind: AgentKind, sel: string): { base: string; effort?: string | undefined } {
-  return effortInSelection(kind) ? parseSelection(sel) : { base: sel };
+  return effortInSelection(kind) ? parseSelection(sel, kind) : { base: sel };
 }
 
 /** The effort steps (lowest first) for a model, or none. A model the user
@@ -196,7 +198,7 @@ export function splitSelection(kind: AgentKind, sel: string): { base: string; ef
 export function effortScale(kind: AgentKind, catalog: Catalog, base: string, picked = false): ModelChoice[] {
   if (kind === "prime") return catalog.efforts ?? [];
   if (!effortInSelection(kind) || base === DEFAULT_MODEL) return [];
-  const efforts = findGroup(catalog, base)?.efforts ?? (picked ? EFFORTS : []);
+  const efforts = findGroup(catalog, base)?.efforts ?? (picked ? effortsFor(kind) : []);
   return efforts.map((e) => ({ value: e, label: effortLabel(e) }));
 }
 
@@ -320,7 +322,7 @@ export function sendOptions(kind: AgentKind, catalog: Catalog, sw: Switch): Send
   let model: string | null = null;
   if (effortInSelection(kind) && (sw.model !== undefined || sw.effort !== undefined)) {
     const r = resolvePick(kind, catalog, sw);
-    const sel = r.effort && r.model !== DEFAULT_MODEL ? withEffort(r.model, r.effort) : r.model;
+    const sel = r.effort && r.model !== DEFAULT_MODEL ? withEffort(r.model, r.effort, kind) : r.model;
     model = sel === DEFAULT_MODEL || sel === sw.activeModel ? null : sel;
   } else if (sw.model && sw.model !== DEFAULT_MODEL && (kind === "opencode" || kind === "agy" || kind === "prime") && findGroup(catalog, sw.model)) {
     model = sw.model;

@@ -21,6 +21,7 @@ export function EffortPicker({ sw }: { sw: SessionSwitch }) {
   if (!any) return null;
 
   const steps = sw.efforts.length > 0 && joined ? [AUTO, ...sw.efforts] : sw.efforts;
+  const stagger = steps.length > 6;
   const index = steps.findIndex((s) => s.value === (sw.effort ?? ""));
   const current = index >= 0 ? steps[index]! : sw.effort ? { value: sw.effort, label: effortLabel(sw.effort) } : AUTO;
   const none = sw.efforts.length === 0;
@@ -67,10 +68,11 @@ export function EffortPicker({ sw }: { sw: SessionSwitch }) {
               label={null}
               disabled={steps.length < 2}
               marks={steps.map((s, i) => ({ value: i, label: SHORT[s.value] ?? s.label }))}
+              classNames={stagger ? { markWrapper: classes.staggeredMark } : {}}
               thumbLabel="Reasoning effort"
               thumbValueText={(v) => steps[v]?.label ?? ""}
             />
-            <Text size="xs" c="dimmed" mt={36}>
+            <Text size="xs" c="dimmed" mt={stagger ? 58 : 36}>
               {sw.effortPending ? "Switches with your next message." : joined ? "Higher thinks longer and costs more. Auto uses the model's own default." : "Higher thinks longer and costs more."}
             </Text>
           </>

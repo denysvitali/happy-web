@@ -108,3 +108,22 @@ test("custom model: typed id rides on the next message and is remembered", async
   await page.getByRole("button", { name: /^Model:/ }).click();
   await expect(page.getByRole("option", { name: "claude-opus-5-5:high" })).toBeVisible();
 });
+
+test("Codex refreshes the catalog and sends Astra with Persistent on mobile", async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 812 });
+  const mock = createMock();
+  await mock.install(page);
+  await linkAndOpen(page, mock);
+  await page.goto("/#/s/s2");
+  await page.getByRole("button", { name: /^Model:/ }).click();
+  await page.getByRole("option", { name: "GPT-6.3-Astra" }).click();
+  expect(mock.rpcCalls.find((call) => call.method.endsWith("get-codex-models"))?.params).toMatchObject({ refresh: true, directory: "/workspace/happy-web" });
+  await page.getByRole("button", { name: /^Reasoning effort:/ }).click();
+  await page.getByRole("slider", { name: "Reasoning effort" }).press("End");
+  await expect(page.getByRole("button", { name: "Reasoning effort: Persistent" })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await page.getByRole("textbox", { name: /message/i }).fill("hi");
+  await page.keyboard.press("Enter");
+  await expect.poll(() => mock.sent.length).toBe(1);
+  expect(mock.sent[0]!.record).toMatchObject({ meta: { model: "gpt-6.3-astra:persistent" } });
+});
