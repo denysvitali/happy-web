@@ -458,14 +458,14 @@ export function createMock() {
     "get-codex-usage": () => ({
       success: true,
       data: {
-        plan_type: "pro",
+        plan_type: "prolite",
         rate_limit: {
           allowed: true,
           limit_reached: false,
           primary_window: { used_percent: 18, limit_window_seconds: 18000, reset_after_seconds: 7200, reset_at: Math.floor(Date.now() / 1000) + 7200 },
           secondary_window: { used_percent: 54, limit_window_seconds: 604800, reset_after_seconds: 259200, reset_at: Math.floor(Date.now() / 1000) + 259200 },
         },
-        credits: { has_credits: true, unlimited: false, balance: "42.10" },
+        credits: { has_credits: true, unlimited: false, balance: "61149.300653000" },
       },
       error: "",
     }),

@@ -489,7 +489,7 @@ for (const vp of VIEWPORTS) {
       // Account usage sheet: Claude Code, Codex, Antigravity limits + server totals.
       await page.getByRole("button", { name: /^Usage/ }).click();
       const usageDialog = page.getByRole("dialog", { name: "Usage" });
-      await expect(usageDialog.getByText("Plan: Google AI Pro")).toBeVisible();
+      await expect(usageDialog.getByText("Google AI Pro", { exact: true })).toBeVisible();
       await expect(usageDialog.getByText("$12.60")).toBeVisible();
       await page.waitForTimeout(300);
       await shot(page, "p5b-usage");

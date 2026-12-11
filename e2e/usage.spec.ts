@@ -57,7 +57,7 @@ test("Antigravity session shows plan quota and context meter without unknown row
   await expect(page.getByText("7-Day Gemini")).toBeVisible();
   await expect(page.getByText("5-Hour Claude & GPT")).toBeVisible();
   await expect(page.getByText("7-Day Claude & GPT")).toBeVisible();
-  await expect(page.getByText("Plan: Google AI Pro")).toBeVisible();
+  await expect(page.getByText("Google AI Pro", { exact: true })).toBeVisible();
   expect(violations).toEqual([]);
 });
 
@@ -76,11 +76,11 @@ test("Usage sheet shows Claude Code, Codex, and Antigravity plan limits plus ser
 
   // All three providers' plan limits render in one place.
   await expect(dialog.getByText("Claude Code", { exact: true })).toBeVisible();
-  await expect(dialog.getByText("Extra usage: $12.50 of $50.00")).toBeVisible();
+  await expect(dialog.getByText("$12.50 of $50.00")).toBeVisible();
   await expect(dialog.getByText("Codex", { exact: true })).toBeVisible();
-  await expect(dialog.getByText("Plan: Pro")).toBeVisible();
+  await expect(dialog.getByText("Pro Lite", { exact: true })).toBeVisible();
   await expect(dialog.getByText("Antigravity", { exact: true })).toBeVisible();
-  await expect(dialog.getByText("Plan: Google AI Pro")).toBeVisible();
+  await expect(dialog.getByText("Google AI Pro", { exact: true })).toBeVisible();
 
   // Server usage reports (7 days default: 1.62M tokens, $12.60, 19 sessions).
   await expect(dialog.getByText("1.62M")).toBeVisible();
@@ -91,4 +91,18 @@ test("Usage sheet shows Claude Code, Codex, and Antigravity plan limits plus ser
   await expect(dialog.getByText("203k")).toBeVisible();
   await expect(dialog.getByText("$1.82")).toBeVisible();
   expect(violations).toEqual([]);
+});
+
+test("Codex usage shows a readable credit balance on mobile", async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 812 });
+  await page.emulateMedia({ colorScheme: "dark" });
+  const mock = createMock();
+  await mock.install(page);
+  await linkAndOpen(page, mock);
+  await page.goto("/#/s/s2");
+  await page.getByRole("button", { name: /Codex 7-Day usage/ }).click();
+  const card = page.getByRole("dialog");
+  await expect(card.getByText("Pro Lite")).toBeVisible();
+  await expect(card.getByText("Credits")).toBeVisible();
+  await expect(card.getByText("61,149.30", { exact: true })).toBeVisible();
 });

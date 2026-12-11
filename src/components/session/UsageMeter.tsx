@@ -27,7 +27,7 @@ function WindowRow({ w, now }: { w: UsageWindow; now: number }) {
     <div className={classes.usageRow} data-level={usageLevel(w.percent)}>
       <div className={classes.usageRowTop}>
         <span className={classes.usageRowLabel}>{w.label}</span>
-        <span className={classes.usageRowPct}>{Math.round(w.percent)}%</span>
+        <span className={classes.usageRowPct}>{Math.round(w.percent)}% used</span>
       </div>
       <Bar percent={w.percent} />
       {reset && <span className={classes.usageRowReset}>{reset}</span>}
@@ -47,11 +47,14 @@ export function UsageCard({ u, title }: { u: UsageSummary; title?: string }) {
         <WindowRow key={w.label} w={w} now={now} />
       ))}
       {u.facts.length > 0 && (
-        <div className={classes.usageFacts}>
-          {u.facts.map((f) => (
-            <span key={f}>{f}</span>
+        <dl className={classes.usageFacts}>
+          {u.facts.map(({ label, value }) => (
+            <div key={label}>
+              <dt>{label}</dt>
+              <dd>{value}</dd>
+            </div>
           ))}
-        </div>
+        </dl>
       )}
     </div>
   );

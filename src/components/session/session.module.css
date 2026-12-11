@@ -93,15 +93,20 @@
 .usageRowLabel { font-weight: 500; }
 .usageRowPct { font-variant-numeric: tabular-nums; font-weight: 600; }
 .usageRowReset { font-size: var(--happy-text-caption); color: var(--happy-label-3); }
+.usageRowReset::first-letter { text-transform: uppercase; }
 .usageFacts {
   display: flex;
   flex-wrap: wrap;
-  gap: 4px 12px;
+  justify-content: space-between;
+  gap: 8px 16px;
+  margin: 0;
   padding-top: 10px;
   border-top: 0.5px solid var(--happy-separator);
-  font-size: var(--happy-text-caption);
-  color: var(--happy-label-3);
+  overflow-wrap: anywhere;
 }
+.usageFacts > div + div { text-align: end; }
+.usageFacts dt { font-size: var(--happy-text-caption); color: var(--happy-label-3); }
+.usageFacts dd { margin: 2px 0 0; font-size: var(--happy-text-subhead); font-weight: 500; font-variant-numeric: tabular-nums; }
 .badge {
   font-size: var(--happy-text-caption);
   font-weight: 600;

@@ -34,8 +34,7 @@ export interface UsageSummary {
   /** Most important first: the header pill shows `windows[0]`. */
   windows: UsageWindow[];
   limitReached?: boolean;
-  /** Short facts for the popover footer ("Plan: Plus", "Credits: 12.50"). */
-  facts: string[];
+  facts: { label: string; value: string }[];
 }
 
 function isoMs(v: unknown): number | undefined {
@@ -92,14 +91,13 @@ export function parseClaudeUsage(res: unknown): UsageSummary | null {
       windows.push({ label, percent: clampPct(num(l.percent) ?? 0), resetsAt: isoMs(l.resets_at) });
     }
   }
-  const facts: string[] = [];
+  const facts: UsageSummary["facts"] = [];
   const extra = data.extra_usage;
   if (isObj(extra) && extra.is_enabled === true) {
     const used = num(extra.used_credits);
     const limit = num(extra.monthly_limit);
-    if (used !== undefined && limit !== undefined) facts.push(`Extra usage: ${dollars(used)} of ${dollars(limit)}`);
-    else if (used !== undefined) facts.push(`Extra usage: ${dollars(used)}`);
-    else facts.push("Extra usage enabled");
+    const value = used === undefined ? "Enabled" : limit === undefined ? dollars(used) : `${dollars(used)} of ${dollars(limit)}`;
+    facts.push({ label: "Extra usage", value });
   }
   if (windows.length === 0 && facts.length === 0) return null;
   return { provider: "claude", windows, facts, limitReached: windows.some((w) => w.percent >= 100) };
@@ -127,6 +125,15 @@ function codexWindow(w: unknown, fallback: string, now: number): UsageWindow | n
 
 const titleCase = (s: string) => s.replace(/[_-]+/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
 
+const creditFormat = new Intl.NumberFormat("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+
+function creditBalance(raw: unknown): string {
+  const balance = typeof raw === "string" && raw.trim() ? num(Number(raw)) : num(raw);
+  if (balance === undefined) return "Available";
+  if (balance > 0 && balance < 0.005) return "<0.01";
+  return creditFormat.format(balance);
+}
+
 /** `get-codex-usage` → `{success, data: {rate_limit, credits, plan_type}, error}`. */
 export function parseCodexUsage(res: unknown, now = Date.now()): UsageSummary | null {
   if (!isObj(res) || res.success !== true || !isObj(res.data)) return null;
@@ -135,16 +142,12 @@ export function parseCodexUsage(res: unknown, now = Date.now()): UsageSummary | 
   const windows = [codexWindow(rl.primary_window, "Primary", now), codexWindow(rl.secondary_window, "Secondary", now)].filter(
     (w): w is UsageWindow => w !== null,
   );
-  const facts: string[] = [];
-  const plan = str(d.plan_type);
-  if (plan) facts.push(`Plan: ${titleCase(plan)}`);
+  const facts: UsageSummary["facts"] = [];
+  const plan = str(d.plan_type)?.trim();
+  if (plan) facts.push({ label: "Plan", value: plan.toLowerCase() === "prolite" ? "Pro Lite" : titleCase(plan) });
   const c = d.credits;
-  if (isObj(c)) {
-    if (c.unlimited === true) facts.push("Credits: unlimited");
-    else if (c.has_credits === true) {
-      const bal = typeof c.balance === "number" ? String(c.balance) : str(c.balance);
-      facts.push(bal ? `Credits: ${bal}` : "Credits available");
-    }
+  if (isObj(c) && (c.unlimited === true || c.has_credits === true)) {
+    facts.push({ label: "Credits", value: c.unlimited === true ? "Unlimited" : creditBalance(c.balance) });
   }
   if (windows.length === 0 && facts.length === 0) return null;
   return { provider: "codex", windows, facts, limitReached: rl.limit_reached === true || rl.allowed === false };
@@ -239,9 +242,9 @@ export function parseAgyUsage(res: unknown): UsageSummary | null {
     windows.push({ label: "Claude & GPT", percent: clampPct((1 - thirdPartyMinRem) * 100), resetsAt: thirdPartyReset });
   }
 
-  const facts: string[] = [];
+  const facts: UsageSummary["facts"] = [];
   const tier = str(data.tier);
-  if (tier) facts.push(`Plan: ${tier}`);
+  if (tier) facts.push({ label: "Plan", value: tier });
   if (windows.length === 0 && facts.length === 0) return null;
   return { provider: "agy", windows, facts, limitReached: windows.some((w) => w.percent >= 100) };
 }

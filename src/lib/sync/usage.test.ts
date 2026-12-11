@@ -54,7 +54,7 @@ describe("usage limits", () => {
       ["5-Hour Fable", 10],
     ]);
     expect(u?.windows[0]?.resetsAt).toBe(Date.parse("2026-11-18T14:14:00Z"));
-    expect(u?.facts).toEqual(["Extra usage: $12.50 of $50.00"]);
+    expect(u?.facts).toEqual([{ label: "Extra usage", value: "$12.50 of $50.00" }]);
     expect(u?.limitReached).toBe(false);
   });
 
@@ -86,11 +86,23 @@ describe("usage limits", () => {
       { label: "5-Hour", percent: 18, resetsAt: NOW + 7_200_000 },
       { label: "7-Day", percent: 54, resetsAt: NOW + 3_600_000 },
     ]);
-    expect(u?.facts).toEqual(["Plan: Pro", "Credits: 42.10"]);
+    expect(u?.facts).toEqual([{ label: "Plan", value: "Pro" }, { label: "Credits", value: "42.10" }]);
     const reached = parseCodexUsage({ success: true, data: { rate_limit: { allowed: false, primary_window: { used_percent: 100, limit_window_seconds: 3600 } } } });
     expect(reached?.limitReached).toBe(true);
     expect(reached?.windows[0]?.label).toBe("1-Hour");
     expect(parseCodexUsage({ success: false, error: "x" })).toBeNull();
+  });
+
+  it("formats Codex balances without exposing raw precision or inventing a zero", () => {
+    const facts = (balance: unknown, unlimited = false) =>
+      parseCodexUsage({ success: true, data: { plan_type: "prolite", credits: { has_credits: true, unlimited, balance } } })?.facts;
+    expect(facts("61149.300653000")).toEqual([{ label: "Plan", value: "Pro Lite" }, { label: "Credits", value: "61,149.30" }]);
+    expect(facts(1234.567)?.[1]?.value).toBe("1,234.57");
+    expect(facts("0")?.[1]?.value).toBe("0.00");
+    expect(facts(0.001)?.[1]?.value).toBe("<0.01");
+    expect(facts(" ")?.[1]?.value).toBe("Available");
+    expect(facts("invalid")?.[1]?.value).toBe("Available");
+    expect(facts(undefined, true)?.[1]?.value).toBe("Unlimited");
   });
 
   it("parses Antigravity Gemini + Claude/GPT weekly and 5-hour groups and ignores epoch-zero resets", () => {
@@ -127,7 +139,7 @@ describe("usage limits", () => {
     expect(u?.windows[1]?.resetsAt).toBe(Date.parse("2026-11-24T05:17:44Z"));
     expect(u?.windows[2]?.resetsAt).toBeUndefined();
     expect(u?.windows[3]?.resetsAt).toBe(Date.parse("2026-11-23T19:20:47Z"));
-    expect(u?.facts).toEqual(["Plan: Google AI Pro"]);
+    expect(u?.facts).toEqual([{ label: "Plan", value: "Google AI Pro" }]);
     expect(u?.limitReached).toBe(false);
   });
 
@@ -179,7 +191,7 @@ describe("usage limits", () => {
     // 5-hour Claude & GPT window inherits resetTime from per-model buckets when summary omits it.
     expect(u?.windows[0]?.resetsAt).toBe(Date.parse("2026-11-18T16:30:00Z"));
     expect(u?.windows[2]?.resetsAt).toBe(Date.parse("2026-11-18T14:00:00Z"));
-    expect(u?.facts).toEqual(["Plan: Google AI Pro"]);
+    expect(u?.facts).toEqual([{ label: "Plan", value: "Google AI Pro" }]);
     expect(u?.limitReached).toBe(false);
     expect(parseAgyUsage({ success: false, error: "not logged in" })).toBeNull();
     expect(parseAgyUsage({ success: true, data: {} })).toBeNull();
