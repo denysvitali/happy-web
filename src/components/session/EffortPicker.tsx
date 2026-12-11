@@ -55,7 +55,7 @@ export function EffortPicker({ sw }: { sw: SessionSwitch }) {
           </Text>
         ) : (
           <Slider
-            vars={() => ({ root: { "--slider-size": "40px", "--slider-thumb-size": "34px" } })}
+            vars={() => ({ root: { "--slider-size": "28px", "--slider-thumb-size": "24px" } })}
             color="#00a5ea"
             classNames={{
               root: classes.effortSlider,
