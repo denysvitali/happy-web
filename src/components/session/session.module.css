@@ -134,15 +134,34 @@
 /* "Manage providers…", "Custom model…": set apart from the choices. */
 .footerOption { margin-top: 4px; box-shadow: 0 -0.5px 0 var(--happy-separator); border-radius: 0; color: var(--happy-label-2); }
 
-/* Effort slider popover. Side margins keep the edge tick labels inside. */
-.effortPanel { padding: 12px 14px 14px; }
-.effortHead { display: flex; align-items: baseline; justify-content: space-between; margin-bottom: 14px; }
-.effortTitle { font-size: var(--happy-text-footnote); font-weight: 600; color: var(--happy-label-2); }
-.effortValue { font-size: var(--happy-text-subhead); font-weight: 600; color: var(--happy-accent); }
-.effortSlider { margin: 0 12px; }
-/* Keep eight effort labels readable in the phone popover. */
-.staggeredMark:nth-child(even) > :last-child { margin-top: 22px; }
-.staggeredMark:last-child > :last-child { margin-left: -12px; }
+/* Extend the fill half its height past the first and selected stops. */
+.effortPanel.effortPanel { padding: 16px; background: var(--happy-surface); }
+.effortHead { text-align: center; margin-bottom: 14px; font-size: 18px; font-weight: 500; }
+.effortHead span { color: light-dark(#0075b0, #9ad7ff); }
+.effortPanel .effortSlider {
+  height: 60px;
+  padding-inline: 30px;
+  border-radius: var(--happy-radius-pill);
+  background: light-dark(#e8e8ed, #303030);
+  box-shadow: inset 0 0 0 1px var(--happy-separator);
+  cursor: pointer;
+}
+.effortSlider .effortContainer { height: 100%; }
+.effortSlider .effortTrack::before { background: transparent; }
+.effortSlider .effortBar {
+  inset-inline-start: calc(var(--slider-size) / -2);
+  width: calc(var(--slider-bar-width) - var(--slider-size));
+}
+.effortSlider .effortDot {
+  width: var(--slider-size);
+  height: var(--slider-size);
+  border: 0;
+  background: light-dark(#0003, #fff4);
+  transform: scale(0.25);
+}
+.effortSlider .effortDot[data-filled] { opacity: 1; background: #fff4; }
+.effortSlider .effortThumb { border: 0; background: white; box-shadow: 0 1px 4px #0002; }
+.effortSlider .effortThumb:focus-visible { box-shadow: var(--happy-focus-ring); }
 
 /* Provider switch confirmation: what the restart will use. */
 .facts {

@@ -119,7 +119,17 @@ test("Codex refreshes the catalog and sends Astra with Persistent on mobile", as
   await page.getByRole("option", { name: "GPT-6.3-Astra" }).click();
   expect(mock.rpcCalls.find((call) => call.method.endsWith("get-codex-models"))?.params).toMatchObject({ refresh: true, directory: "/workspace/happy-web" });
   await page.getByRole("button", { name: /^Reasoning effort:/ }).click();
-  await page.getByRole("slider", { name: "Reasoning effort" }).press("End");
+  const slider = page.getByRole("slider", { name: "Reasoning effort" });
+  await expect(slider).toHaveAttribute("aria-valuetext", "Auto");
+  await slider.press("ArrowRight");
+  await expect(slider).toHaveAttribute("aria-valuetext", "Low");
+  const thumb = (await slider.boundingBox())!;
+  const y = thumb.y + thumb.height / 2;
+  await page.mouse.move(thumb.x + thumb.width / 2, y);
+  await page.mouse.down();
+  await page.mouse.move(374, y, { steps: 10 });
+  await page.mouse.up();
+  await expect(slider).toHaveAttribute("aria-valuetext", "Persistent");
   await expect(page.getByRole("button", { name: "Reasoning effort: Persistent" })).toBeVisible();
   await page.keyboard.press("Escape");
   await page.getByRole("textbox", { name: /message/i }).fill("hi");

@@ -6,7 +6,6 @@ import type { SessionSwitch } from "./hooks";
 import classes from "./session.module.css";
 
 const AUTO: ModelChoice = { value: "", label: "Auto" };
-const SHORT: Record<string, string> = { medium: "Med", xhigh: "XHigh" };
 
 /** Reasoning effort as a slider over the steps the shown model takes. Claude
  * and Codex add "Auto" (the model's own default) and carry the effort in the
@@ -21,13 +20,12 @@ export function EffortPicker({ sw }: { sw: SessionSwitch }) {
   if (!any) return null;
 
   const steps = sw.efforts.length > 0 && joined ? [AUTO, ...sw.efforts] : sw.efforts;
-  const stagger = steps.length > 6;
   const index = steps.findIndex((s) => s.value === (sw.effort ?? ""));
   const current = index >= 0 ? steps[index]! : sw.effort ? { value: sw.effort, label: effortLabel(sw.effort) } : AUTO;
   const none = sw.efforts.length === 0;
 
   return (
-    <Popover opened={opened} onChange={setOpened} position="top-start" width={300} withinPortal trapFocus>
+    <Popover opened={opened} onChange={setOpened} position="top" width="min(352px, calc(100vw - 16px))" withinPortal trapFocus>
       <Popover.Target>
         <button
           type="button"
@@ -45,8 +43,7 @@ export function EffortPicker({ sw }: { sw: SessionSwitch }) {
       </Popover.Target>
       <Popover.Dropdown className={classes.effortPanel}>
         <div className={classes.effortHead}>
-          <span className={classes.effortTitle}>Reasoning effort</span>
-          {(!none || sw.effort) && <span className={classes.effortValue}>{current.label}</span>}
+          {none && !sw.effort ? "Reasoning" : <span>{current.label}</span>} effort
         </div>
         {none ? (
           <Text size="xs" c="dimmed">
@@ -57,25 +54,28 @@ export function EffortPicker({ sw }: { sw: SessionSwitch }) {
                 : "This model has no effort setting."}
           </Text>
         ) : (
-          <>
-            <Slider
-              className={classes.effortSlider}
-              min={0}
-              max={Math.max(steps.length - 1, 1)}
-              step={1}
-              value={Math.max(index, 0)}
-              onChange={(v) => sw.setEffort(steps[v]!.value)}
-              label={null}
-              disabled={steps.length < 2}
-              marks={steps.map((s, i) => ({ value: i, label: SHORT[s.value] ?? s.label }))}
-              classNames={stagger ? { markWrapper: classes.staggeredMark } : {}}
-              thumbLabel="Reasoning effort"
-              thumbValueText={(v) => steps[v]?.label ?? ""}
-            />
-            <Text size="xs" c="dimmed" mt={stagger ? 58 : 36}>
-              {sw.effortPending ? "Switches with your next message." : joined ? "Higher thinks longer and costs more. Auto uses the model's own default." : "Higher thinks longer and costs more."}
-            </Text>
-          </>
+          <Slider
+            vars={() => ({ root: { "--slider-size": "40px", "--slider-thumb-size": "34px" } })}
+            color="#00a5ea"
+            classNames={{
+              root: classes.effortSlider,
+              track: classes.effortTrack,
+              trackContainer: classes.effortContainer,
+              bar: classes.effortBar,
+              mark: classes.effortDot,
+              thumb: classes.effortThumb,
+            }}
+            min={0}
+            max={Math.max(steps.length - 1, 1)}
+            step={1}
+            value={Math.max(index, 0)}
+            onChange={(v) => sw.setEffort(steps[v]!.value)}
+            label={null}
+            disabled={steps.length < 2}
+            marks={steps.map((_, value) => ({ value }))}
+            thumbLabel="Reasoning effort"
+            thumbValueText={(v) => steps[v]?.label ?? ""}
+          />
         )}
       </Popover.Dropdown>
     </Popover>

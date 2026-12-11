@@ -126,10 +126,10 @@ for (const vp of VIEWPORTS) {
       await page.getByRole("slider", { name: "Reasoning effort" }).press("ArrowRight");
       await page.getByRole("slider", { name: "Reasoning effort" }).press("ArrowRight");
       await page.waitForTimeout(250);
-      await shot(page, "04i-effort-slider");
+      await shot(page, "04i-effort-picker");
       await page.emulateMedia({ colorScheme: "dark" });
       await page.waitForTimeout(200);
-      await shot(page, "04j-effort-slider-dark");
+      await shot(page, "04j-effort-picker-dark");
       await page.emulateMedia({ colorScheme: "light" });
       await page.keyboard.press("Escape");
       await page.getByRole("button", { name: /^Provider:/ }).click();
