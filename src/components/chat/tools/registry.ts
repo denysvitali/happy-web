@@ -36,6 +36,7 @@ import {
   questionsOf,
   readRange,
   shellOutput,
+  shellReadPaths,
   shortPath,
   str,
   todosOf,
@@ -65,6 +66,7 @@ export type ToolKind = "shell" | "edit" | "read" | "search" | "web" | "mcp" | "p
 export interface ToolView {
   icon: LucideIcon;
   kind: ToolKind;
+  fileCount?: number;
   title: string | ((b: ToolBlock) => string);
   /** One line for the collapsed header. */
   summary?: (b: ToolBlock) => string;
@@ -96,6 +98,8 @@ const shell: ToolView = {
   },
   Body: BashBody,
 };
+
+const codexShell: ToolView = { ...shell, title: "Shell" };
 
 const read: ToolView = {
   icon: FileText,
@@ -235,9 +239,9 @@ export const toolViews: Record<string, ToolView> = {
   Agent: agent,
   Bash: shell,
   BashOutput: { ...shell, title: "Shell output", summary: (b) => field(inp(b), "bash_id", "shell_id") ?? "" },
-  shell: { ...shell, title: "Shell" },
-  exec_command: { ...shell, title: "Shell" },
-  CodexBash: { ...shell, title: "Shell" },
+  shell: codexShell,
+  exec_command: codexShell,
+  CodexBash: codexShell,
   command: shell,
   run_command: shell,
   run_terminal_command: shell,
@@ -343,3 +347,20 @@ export function viewFor(name: string): ToolView {
 }
 
 export const titleOf = (v: ToolView, b: ToolBlock) => (typeof v.title === "string" ? v.title : v.title(b));
+
+/** Keep the shell body and exit badge so the exact command and output remain
+ * inspectable. Permission prompts always show the original shell command. */
+export function viewForCall(b: ToolBlock): ToolView {
+  const view = viewFor(b.name);
+  if (view !== codexShell || b.permission?.status === "pending") return view;
+  const paths = shellReadPaths(b.input);
+  if (!paths) return view;
+  return {
+    ...view,
+    kind: read.kind,
+    icon: read.icon,
+    title: read.title,
+    fileCount: paths.length,
+    summary: () => paths.map((p) => shortPath(p)).join(", "),
+  };
+}

@@ -2,7 +2,7 @@
 // E2E-encrypted, so the server cannot search; this covers what is loaded and
 // the bar pages older history in on demand.
 import type { Block } from "@/lib/sync/chat";
-import { titleOf, viewFor } from "./tools/registry";
+import { titleOf, viewForCall } from "./tools/registry";
 
 /** One matching leaf block. `path` holds the keys of every fold around it
  * (top-level row first, leaf last), so those folds can open to show it. */
@@ -29,7 +29,7 @@ export function searchText(b: Block): string | null {
     case "event":
       return b.text;
     case "tool": {
-      const view = viewFor(b.name);
+      const view = viewForCall(b);
       return `${titleOf(view, b)} ${view.summary?.(b) ?? ""}`;
     }
     default:

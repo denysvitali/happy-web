@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
+import { viewFor, viewForCall } from "./registry";
 import type { Block, ToolBlock } from "@/lib/sync/chat";
-import { backgroundJobs, liveActivity, runningAgents } from "./steps";
+import { backgroundJobs, liveActivity, runningAgents, stepLabel, stepsSummary } from "./steps";
 
 const tool = (id: string, name: string, input: unknown, at: number, done?: number, extra: Partial<ToolBlock> = {}): ToolBlock => ({
   type: "tool",
@@ -63,5 +64,39 @@ describe("runningAgents", () => {
       ["out", 0],
       ["in", 1],
     ]);
+  });
+});
+
+describe("Codex file reads", () => {
+  it("summarizes a batch of reads from the CLI's untyped parsed_cmd", () => {
+    const cmd = "head -28 cmd/server.go; head -72 internal/app.go";
+    const b = tool("r", "CodexBash", { command: [cmd], parsed_cmd: [{ cmd }] }, 1);
+    expect(stepLabel(b)).toEqual({ title: "Read", summary: "cmd/server.go, internal/app.go" });
+    expect(stepsSummary([b])).toBe("Read 2 files");
+  });
+
+  it("recognizes wrapped commands with a working directory and quoted paths", () => {
+    const b = tool("r", "exec_command", { command: ["bash", "-lc", "cd src && sed -n '1,20p' 'my file.ts'"] }, 1);
+    expect(stepLabel(b)).toEqual({ title: "Read", summary: "src/my file.ts" });
+  });
+
+  it("preserves shell details, failure badges and approval prompts", () => {
+    const b = tool("r", "exec_command", { cmd: "cat missing.txt" }, 1);
+    expect(stepLabel({ ...b, permission: { status: "pending" } })).toEqual({ title: "Shell", summary: "cat missing.txt" });
+    b.result = { output: { exitCode: 1, stderr: "missing" }, isError: true, at: 2 };
+    const view = viewForCall(b);
+    expect(view.kind).toBe("read");
+    expect(view.Body).toBe(viewFor("exec_command").Body);
+    expect(view.badge?.(b)).toBe("exit 1");
+  });
+
+  it("uses explicit read actions and keeps mixed actions as shell calls", () => {
+    const read = { type: "read", path: "src/index.ts" };
+    expect(stepLabel(tool("r", "shell", { parsed_cmd: [read] }, 1)).summary).toBe("src/index.ts");
+    expect(stepLabel(tool("m", "shell", { command: "cat a", commandActions: [read, { type: "unknown" }] }, 1)).title).toBe("Shell");
+  });
+
+  it.each(["sed -i 's/a/b/' a", "cat a > b", "tail -6 file; rg pattern", "cat a | sort", "cat $(echo a)", "cd src"])("keeps %s as Shell", (command) => {
+    expect(stepLabel(tool("s", "CodexBash", { command }, 1)).title).toBe("Shell");
   });
 });

@@ -263,6 +263,54 @@ function shellWord(s: string): string | undefined {
   return out || undefined;
 }
 
+// Codex may supply typed actions, or just echo the script in parsed_cmd.
+// Recognize only simple file reads in the latter case. A mixed script stays
+// a shell call since its output and exit status belong to the entire script.
+export function shellReadPaths(input: unknown): string[] | undefined {
+  if (!isObj(input)) return;
+  const actions = input.commandActions ?? input.parsed_cmd;
+  if (Array.isArray(actions) && actions.some((a) => field(a, "type"))) {
+    const paths: string[] = [];
+    for (const action of actions) {
+      const path = field(action, "path", "name");
+      if (field(action, "type") !== "read" || !path) return;
+      paths.push(path);
+    }
+    return paths;
+  }
+
+  const script = commandOf(input)?.trim();
+  if (!script) return;
+  const paths: string[] = [];
+  let dir = "";
+  for (const part of script.split(/&&|;|\n/)) {
+    if (!part.trim()) continue;
+    // Limit arguments to literal words (including quoted paths with spaces).
+    const words = part.trim().match(/'[^']*'|"[^"]*"|\S+/g);
+    if (!words) return;
+    const [cmd, ...args] = words.map((word) => shellWord(word) ?? "");
+    if (args.some((word) => !/^[\w./,+@ -]+$/.test(word))) return;
+    if (cmd === "cd" && args.length === 1 && !dir && !paths.length) {
+      dir = args[0]!;
+      continue;
+    }
+    if (cmd === "sed") {
+      if (args.shift() !== "-n" || !/^\d+(?:,\d+)?p$/.test(args.shift() ?? "")) return;
+    } else if (cmd === "head" || cmd === "tail") {
+      if (args[0] === "-n") {
+        args.shift();
+        if (!/^[+-]?\d+$/.test(args.shift() ?? "")) return;
+      } else if (/^-n?\d+$/.test(args[0] ?? "")) args.shift();
+    } else if (cmd === "cat") {
+      if (args[0] === "-n") args.shift();
+    } else return;
+    if (args[0] === "--") args.shift();
+    if (!args.length || args.some((arg) => arg.startsWith("-"))) return;
+    for (const path of args) paths.push(dir && !path.startsWith("/") ? `${dir}/${path}` : path);
+  }
+  return paths.length ? paths : undefined;
+}
+
 export interface ShellOutput {
   stdout: string;
   stderr: string;

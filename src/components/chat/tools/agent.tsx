@@ -11,7 +11,7 @@ import { Markdown } from "../markdown";
 import { PermissionBar, PermissionOutcome, type PermissionHandler } from "../permission";
 import { AgentSession } from "./agent-session";
 import { agentEndedAt, agentInfo, agentMeta, agentStatus, duration, type AgentInfo, type AgentStatus } from "./format";
-import { viewFor } from "./registry";
+import { viewForCall } from "./registry";
 import { latestActivity, stepLabel } from "./steps";
 import { Glyph, StatusIcon } from "./tool-card";
 import classes from "../chat.module.css";
@@ -74,7 +74,7 @@ export function Activity({ children, now }: { children: readonly Block[]; now?: 
   if (!a) return <span className={classes.agentNow}>{now ?? "Starting…"}</span>;
   if (a.kind === "text") return <span className={classes.agentNow}>{a.text}</span>;
   const { title, summary } = stepLabel(a.b);
-  const Icon = viewFor(a.b.name).icon;
+  const Icon = viewForCall(a.b).icon;
   return (
     <span className={classes.agentNow}>
       <Icon size={12} strokeWidth={2} aria-hidden />

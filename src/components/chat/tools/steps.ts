@@ -2,7 +2,7 @@
 // and of what a run or a sub-agent is doing right now.
 import { isAgent, needsUser, type Block, type StepBlock, type ToolBlock } from "@/lib/sync/chat";
 import { agentStatus, firstLine, inBackground, patchChanges, toolPath } from "./format";
-import { titleOf, viewFor } from "./registry";
+import { titleOf, viewForCall } from "./registry";
 
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
@@ -24,7 +24,7 @@ export function stepsSummary(items: readonly StepBlock[]): string {
       thoughts++;
       continue;
     }
-    const v = viewFor(b.name);
+    const v = viewForCall(b);
     if (v.kind === "edit") {
       const changes = patchChanges(b.input);
       if (changes.length > 0) for (const c of changes) edited.add(c.path);
@@ -33,6 +33,7 @@ export function stepsSummary(items: readonly StepBlock[]): string {
       const server = v.chip?.(b) ?? "MCP";
       mcp.set(server, (mcp.get(server) ?? 0) + 1);
     } else if (v.kind === "plan") plan = true;
+    else if (v.kind === "read") counts.read += v.fileCount ?? 1;
     else counts[v.kind]++;
   }
   // Biggest first: the summary is cut to the line, so lead with what dominates.
@@ -66,7 +67,7 @@ export const failedSteps = (items: readonly StepBlock[]): number =>
 
 /** "Bash · Run auth tests": title and one-line summary of a call. */
 export function stepLabel(b: ToolBlock): { title: string; summary: string } {
-  const v = viewFor(b.name);
+  const v = viewForCall(b);
   return { title: titleOf(v, b), summary: v.summary?.(b) ?? "" };
 }
 

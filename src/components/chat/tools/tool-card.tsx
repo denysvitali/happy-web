@@ -7,7 +7,7 @@ import { memo, useState } from "react";
 import { sameBlock, type Block, type StepBlock, type ToolBlock } from "@/lib/sync/chat";
 import { PermissionBar, PermissionOutcome, type PermissionHandler } from "../permission";
 import { firstLine, inBackground, toolState, type ToolState } from "./format";
-import { titleOf, viewFor, type ToolKind } from "./registry";
+import { titleOf, viewForCall, type ToolKind } from "./registry";
 import { useFold } from "../reveal";
 import { failedSteps, runningSteps, stepLabel, stepsSummary } from "./steps";
 import classes from "../chat.module.css";
@@ -43,7 +43,7 @@ interface CardProps {
 /** One tool call. Collapsed: icon, title, summary on a single line. */
 export const ToolCard = memo(
   function ToolCard({ b, onPermission }: CardProps) {
-    const view = viewFor(b.name);
+    const view = viewForCall(b);
     const pending = b.permission?.status === "pending";
     const state = toolState(b);
     // Open while the call runs (or awaits permission), collapsed once it
