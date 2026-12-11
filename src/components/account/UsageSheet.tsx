@@ -64,14 +64,9 @@ function PlanLimitsSection({ account, initialMachine }: { account: Account; init
   const machine = machines.find((m) => m.id === picked) ?? online[0] ?? machines[0];
 
   return (
-    <FormSection
-      title="Plan limits"
-      footer={
-        machine
-          ? `Read from ${machineName(machine.meta, machine.id)}. Covers Claude Code, Codex and Antigravity logins configured on that machine.`
-          : "Plan limits are read directly from an online machine's daemon."
-      }
-    >
+    <FormSection title="Plan limits" footer={machines.length === 1 && machine ? (
+      <span className={classes.source}>From {machineName(machine.meta, machine.id)}</span>
+    ) : undefined}>
       {machinesQ.isPending && !machinesQ.data ? (
         <div className={classes.note}>Loading machines…</div>
       ) : !machine ? (
@@ -79,7 +74,7 @@ function PlanLimitsSection({ account, initialMachine }: { account: Account; init
       ) : (
         <>
           {machines.length > 1 && (
-            <FormRow label="Machine" labelFor="usage-machine" trailing>
+            <FormRow label="Machine" labelFor="usage-machine">
               <span className={classes.selectWrap}>
                 <select
                   id="usage-machine"
@@ -126,6 +121,7 @@ function ServerUsageSection({ account, range, onRange }: { account: Account; ran
   });
 
   const data = q.data;
+  const hasReports = data && (data.totalReports > 0 || data.totalTokens > 0);
   const parts = useMemo(() => {
     if (!data) return [];
     const out: string[] = [];
@@ -137,7 +133,7 @@ function ServerUsageSection({ account, range, onRange }: { account: Account; ran
   }, [data]);
 
   return (
-    <FormSection title="Reported usage" footer="Across all machines. Select a bar for details. Daily totals use UTC. The first and last bars cover partial periods.">
+    <FormSection title="Session reports" footer={hasReports && !q.isError ? "Across all machines. Select a bar for details. Daily totals use UTC. The first and last bars cover partial periods." : undefined}>
       <FormRow layout="bare">
         <div className={classes.segment}>
           <SegmentedControl
@@ -163,8 +159,8 @@ function ServerUsageSection({ account, range, onRange }: { account: Account; ran
             Retry
           </Button>
         </div>
-      ) : !data || (data.totalReports === 0 && data.totalTokens === 0) ? (
-        <div className={classes.note}>No usage reported in the last {cfg.label} yet.</div>
+      ) : !hasReports ? (
+        <div className={classes.note}>No sessions reported token usage in the last {cfg.label}. Plan limits come directly from each provider.</div>
       ) : (
         <>
           <FormRow layout="bare">
@@ -214,6 +210,7 @@ function UsageContent({ account, initialMachine }: { account: Account; initialMa
     setRefreshing(true);
     try {
       await Promise.all([
+        qc.invalidateQueries({ queryKey: machinesKey }),
         qc.invalidateQueries({ queryKey: ["usage-limits"] }),
         qc.invalidateQueries({ queryKey: ["usage-reports"] }),
       ]);

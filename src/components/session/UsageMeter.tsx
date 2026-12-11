@@ -63,6 +63,8 @@ export function UsageCard({ account, query, provider, machineId, online, title, 
       <div className={classes.usageHead}>
         <span className={classes.usageTitle}>{title ?? `${USAGE_PROVIDER_NAME[provider]} plan usage`}</span>
         {plan && <span className={classes.planBadge}>{plan}</span>}
+        {!onOpen && !u && query.isFetching && <span className={classes.usageRowReset}>Checking…</span>}
+        {!onOpen && u && !issue && minutes >= 2 && <span className={classes.usageRowReset}>Updated {age}</span>}
       </div>
       {u?.limitReached && <span className={classes.badge}>Limit reached</span>}
       {u?.windows.map((w, i) => <WindowRow key={`${w.label}-${i}`} w={w} now={now} />)}
@@ -85,21 +87,23 @@ export function UsageCard({ account, query, provider, machineId, online, title, 
           ))}
         </dl>
       )}
-      <div className={classes.usageActions}>
-        <span>{query.isFetching ? "Checking…" : issue}{u && !query.isFetching && `${issue ? " · " : ""}Updated ${age}`}</span>
-        {auth && !offline && (
-          <button type="button" onClick={() => {
-            onClose?.();
-            void import("@/components/account/AgentSignIns").then((m) => m.openSignIn(account, provider, machineId));
-          }}>Sign in</button>
-        )}
-        {!offline && (
-          <button type="button" disabled={query.isFetching} aria-label={`Refresh ${USAGE_PROVIDER_NAME[provider]} usage`} onClick={() => void query.refetch()}>
-            {issue && !auth ? "Retry" : <RefreshCw size={14} />}
-          </button>
-        )}
-        {onOpen && <button type="button" onClick={onOpen}>Details <ChevronRight size={14} /></button>}
-      </div>
+      {(onOpen || issue) && (
+        <div className={classes.usageActions}>
+          <span>{query.isFetching ? "Checking…" : issue}{u && !query.isFetching && `${issue ? " · " : ""}Updated ${age}`}</span>
+          {auth && !offline && (
+            <button type="button" onClick={() => {
+              onClose?.();
+              void import("@/components/account/AgentSignIns").then((m) => m.openSignIn(account, provider, machineId));
+            }}>Sign in</button>
+          )}
+          {!offline && (
+            <button type="button" disabled={query.isFetching} aria-label={`Refresh ${USAGE_PROVIDER_NAME[provider]} usage`} onClick={() => void query.refetch()}>
+              {issue && !auth ? "Retry" : <RefreshCw size={14} />}
+            </button>
+          )}
+          {onOpen && <button type="button" onClick={onOpen}>Details <ChevronRight size={14} /></button>}
+        </div>
+      )}
     </div>
   );
 }

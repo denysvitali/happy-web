@@ -71,7 +71,7 @@ test("Usage sheet shows Claude Code, Codex, and Antigravity plan limits plus ser
   await expect(page.getByRole("dialog", { name: "Settings" })).toBeVisible();
   await page.getByRole("button", { name: /^Usage/ }).click();
 
-  const dialog = page.getByRole("dialog", { name: "Usage" });
+  const dialog = page.getByRole("dialog", { name: "Usage", exact: true });
   await expect(dialog).toBeVisible();
 
   // All three providers' plan limits render in one place.
@@ -118,7 +118,7 @@ test("Codex usage shows a readable credit balance on mobile", async ({ page }) =
   await expect(card.getByText("61,149.30", { exact: true })).toBeVisible();
   await expect(card.getByText("Weekly")).toBeVisible();
   await card.getByRole("button", { name: "Details" }).click();
-  const sheet = page.getByRole("dialog", { name: "Usage" });
+  const sheet = page.getByRole("dialog", { name: "Usage", exact: true });
   await expect(sheet.getByText("Reports", { exact: true })).toBeVisible();
 });
 
@@ -157,4 +157,32 @@ test("usage sign-in opens the device flow and refreshes the affected machine", a
   const dialog = page.getByRole("dialog", { name: "Sign in to Codex" });
   await expect(dialog.getByText("ABCD-1234")).toBeVisible();
   await expect(page.getByRole("button", { name: /Codex 7-Day usage 7%/ })).toBeVisible({ timeout: 10000 });
+});
+
+test("narrow usage sheet keeps long machine names inside the row and separates empty session reports", async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 740 });
+  await page.emulateMedia({ colorScheme: "dark" });
+  const mock = createMock();
+  const other = mock.machines[0]!;
+  other.metadata = mock.enc({ ...mock.dec(other.metadata) as object, displayName: "root@" + "long-machine-name-".repeat(6) });
+  await mock.install(page);
+  await page.route("**/v1/usage/query", (route) => route.fulfill({ json: { usage: [], totalReports: 0, groupBy: "day" } }));
+  await linkAndOpen(page, mock);
+  await page.goto("/#/s/s2");
+  await page.getByRole("button", { name: /Codex 7-Day usage/ }).click();
+  await page.getByRole("button", { name: "Details" }).click();
+  const sheet = page.getByRole("dialog", { name: "Usage", exact: true });
+  const machine = sheet.getByRole("combobox", { name: "Machine" });
+  await expect(machine).toHaveValue("m-k8s");
+  await machine.selectOption(other.id);
+  await expect(sheet.getByText("Pro Lite")).toBeVisible();
+  await expect(sheet.getByText(/No sessions reported token usage/)).toBeVisible();
+  await expect(sheet.getByText(/Select a bar/)).toHaveCount(0);
+  await expect.poll(() => machine.evaluate((el) => {
+    if (!(el instanceof HTMLSelectElement)) return false;
+    const box = el.getBoundingClientRect();
+    const label = el.labels![0]!.getBoundingClientRect();
+    const group = el.closest("section")!.getBoundingClientRect();
+    return box.left >= group.left && box.right <= group.right && label.bottom <= box.top;
+  })).toBe(true);
 });
