@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { homeRows } from "./home";
 import type { MachineItem, SessionItem } from "./account";
 import { sessionStatus, type SessionMetadata } from "./decode";
 import { folderRows, hasFolders } from "./folderList";
@@ -461,5 +462,69 @@ describe("attention queue", () => {
     expect(ask?.attention).toEqual({ kind: "approval", text: "Edit app.ts" });
     expect(archive?.attention).toBeUndefined();
     expect(turn).toMatchObject({ group: "attention", attention: { kind: "question", text: "Continue?" } });
+  });
+});
+
+describe("Home work inbox", () => {
+  const empty = new Set<string>();
+  const home = (items: SessionView[], states = new Map<string, InboxEntryState>(), now = NOW) =>
+    homeRows(items, states, now, empty, empty);
+
+  it("surfaces turn and lifecycle failures, keeps restarts and live work collapsed, and excludes archived sessions", () => {
+    const list = views([
+      mk("gps", { lastTurn: { text: "Codex stopped because its app-server turn failed: no progress" } }),
+      mk("user", {}, { latestText: { seq: 1, at: NOW, mine: true, text: "Turn failed: example" } }),
+      mk("error", { lifecycleState: "errored", lifecycleStateError: "launch failed" }),
+      mk("restart", { lifecycleState: "starting", lifecycleStateError: "handoff" }),
+      mk("archive", { lifecycleState: "errored" }, { archived: true }),
+      mk("busy", { lastTurn: { text: "Previous result" } }),
+    ]);
+    const result = home(list.map((v) => v.id === "busy" ? { ...v, status: "thinking" } : v));
+    expect(result.events.get("gps")?.flag).toBe("Failed");
+    expect(result.events.get("error")?.flag).toBe("Failed");
+    expect(result.events.get("restart")?.group).toBe("working");
+    expect(result.events.get("user")?.group).toBe("online");
+    expect(result.events.has("archive")).toBe(false);
+    expect(result.rows.filter((r) => r.type === "session")).toHaveLength(2);
+    expect(result.caughtUp).toBe(false);
+  });
+
+  it("keeps long review histories accessible behind More results", () => {
+    const list = views(Array.from({ length: 11 }, (_, i) => mk(String(i), { lastTurn: { text: "Result" } })));
+    expect(home(list).rows.filter((r) => r.type === "session")).toHaveLength(5);
+    const expanded = homeRows(list, new Map(), NOW, new Set(["more"]), empty);
+    expect(expanded.rows.filter((r) => r.type === "session")).toHaveLength(11);
+  });
+
+  it("defers a specific result until due, without hiding new results or questions", () => {
+    const turn = (updatedAt: number, endedWithQuestion = false) =>
+      views([mk("task", { lastTurn: { text: "Output", updatedAt, endedWithQuestion } })]);
+    const list = turn(NOW);
+    const key = home(list).events.get("task")!.key;
+    const later = new Map([[key, { laterUntil: NOW + MIN }]]);
+    expect(home(list, later).caughtUp).toBe(true);
+    expect(home(list, later).events.get("task")?.group).toBe("later");
+    expect(home(list, later, NOW + MIN).events.get("task")?.group).toBe("review");
+    expect(home(turn(NOW + 1), later).events.get("task")?.group).toBe("review");
+    const done = new Map([[key, { done: true }]]);
+    expect(home(list, done).events.get("task")?.group).toBe("done");
+    expect(home(turn(NOW + 1, true), done).events.get("task")?.group).toBe("needs");
+  });
+
+  it("removes stale results after a reply and distinguishes missing replies from confirmed failures", () => {
+    const list = views([mk("task", { machineId: "m1", lastTurn: { text: "Output", updatedAt: NOW - MIN } },
+      { latestText: { seq: 2, at: NOW, mine: true, text: "Continue" } })]);
+    expect(home(list).events.get("task")?.group).toBe("online");
+    expect(home(list, new Map(), NOW + 10 * MIN).events.get("task")?.flag).toBe("Check status");
+    expect(homeRows(list, new Map(), NOW, empty, new Set(["m1"])).events.get("task")?.text).toContain("Machine offline");
+  });
+
+  it("keeps a live permission request ahead of thinking and does not defer a replacement request", () => {
+    const request = (id: string) => views([mk("task", {}, { agentState: { requests: { [id]: { tool: "Edit", arguments: {} } } } })])
+      .map((v) => ({ ...v, status: "thinking" as const }));
+    const key = home(request("one")).events.get("task")!.key;
+    const states = new Map([[key, { laterUntil: NOW + MIN }]]);
+    expect(home(request("one"), states).caughtUp).toBe(true);
+    expect(home(request("two"), states).events.get("task")?.group).toBe("needs");
   });
 });

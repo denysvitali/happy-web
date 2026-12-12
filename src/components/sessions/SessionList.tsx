@@ -5,13 +5,15 @@ import { Archive, ArchiveRestore, BookOpenText, Check, CircleAlert, CircleCheckB
 import { useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState, type ReactNode, type Ref } from "react";
 import { useAccount } from "@/app/auth";
 import { useStore } from "@/app/hooks";
+import { useLink } from "@/components/shell/connection";
+import { homeRows } from "@/lib/sync/home";
 import { useCompact } from "@/components/shell/nav";
 import { openNewSession } from "@/components/shell/spawn";
 import { ProjectSwatch } from "@/components/status";
 import { folderRows, hasFolders } from "@/lib/sync/folderList";
 import type { MachineItem } from "@/lib/sync/account";
 import type { Filing } from "@/lib/sync/folders";
-import { agentLabel, byRank, facets, matches, queryTokens, flattenSections, groupViews, isLiveSession, projectSections, statusSections, type Grouping, type ListRow, type Runtime, type SessionView } from "@/lib/sync/sessionList";
+import { agentLabel, byRank, facets, matches, queryTokens, flattenSections, groupViews, isLiveSession, isMachineOnline, projectSections, statusSections, type Grouping, type ListRow, type Runtime, type SessionView } from "@/lib/sync/sessionList";
 import { machinesFor } from "@/lib/sync/spawn";
 import { Callout } from "@/ui/Callout";
 import { EmptyState } from "@/ui/EmptyState";
@@ -21,6 +23,7 @@ import { SearchField } from "@/ui/SearchField";
 import { SectionHeader } from "@/ui/SectionHeader";
 import { useSessionActions } from "./actions";
 import { filing, useFolderActions } from "./folderActions";
+import { HomeRow, HOME_ROW_HEIGHT } from "./HomeRow";
 import { FirstSession } from "./FirstSession";
 import { FOLDER_HEIGHT, FOLDER_HEIGHT_COMPACT, FolderRow } from "./FolderRow";
 import { HEADER_HEIGHT, HEADER_HEIGHT_COMPACT, ROW_HEIGHT, ROW_HEIGHT_COMPACT, SessionRow, type RowSelect } from "./SessionRow";
@@ -95,10 +98,21 @@ export interface ListNavigation {
   step: (delta: number) => void;
 }
 
-type Scope = "all" | "attention" | "unread";
+const HOME_KEY = "happy.sessions.home";
+function initialScope(): Scope {
+  try {
+    return localStorage.getItem(HOME_KEY) === "1" ? "home" : "all";
+  } catch {
+    return "all";
+  }
+}
+
+type Scope = "home" | "all" | "attention" | "unread";
 
 interface Props {
   ref?: Ref<ListNavigation>;
+  now: number;
+  allMachines: MachineItem[];
   views: SessionView[];
   loading: boolean;
   error: Error | null;
@@ -111,9 +125,17 @@ interface Props {
 }
 
 /** Grouped, searchable, virtualized session list with keyboard navigation. */
-export function SessionList({ ref, views, loading, error, activeId, onOpen, onPalette, onRetry, machines = [] }: Props) {
+export function SessionList({ ref, now, allMachines, views, loading, error, activeId, onOpen, onPalette, onRetry, machines = [] }: Props) {
   const account = useAccount();
-  const [scope, setScope] = useState<Scope>("all");
+  const [preferredScope, setScope] = useState<Scope>(initialScope);
+  const link = useLink(account);
+  const states = useStore(account.inbox.states);
+  const [expanded, setExpanded] = useState(NONE);
+  const toggleSection = (key: string) => setExpanded((prev) => {
+    const next = new Set(prev);
+    if (!next.delete(key)) next.add(key);
+    return next;
+  });
   const [query, setQuery] = useState("");
   const [agent, setAgent] = useState<string | null>(null);
   const [runtime, setRuntime] = useState<Runtime | null>(null);
@@ -129,6 +151,8 @@ export function SessionList({ ref, views, loading, error, activeId, onOpen, onPa
   const orderHold = useOrderHold();
 
   const searching = query.trim() !== "";
+  // Search reaches the entire library. Clearing it returns to Home.
+  const scope = preferredScope === "home" && searching ? "all" : preferredScope;
   const options = useMemo(() => facets(views), [views]);
   // Only badge avatars whose agent differs from the usual one.
   const usualAgent = options.agents.length > 1 ? options.agents[0] : undefined;
@@ -181,14 +205,20 @@ export function SessionList({ ref, views, loading, error, activeId, onOpen, onPa
     }
     return { attention, unread };
   }, [views, query, agent, runtime]);
+  const home = useMemo(() => {
+    if (scope !== "home") return null;
+    const offline = new Set(allMachines.filter((m) => !isMachineOnline(m, now)).map((m) => m.id));
+    return homeRows(views, states, now, expanded, offline);
+  }, [scope, views, states, now, expanded, allMachines]);
   const rows = useMemo(() => {
+    if (scope === "home") return home!.rows;
     if (scope !== "all")
       return [...queues[scope]].sort(byRank).map((view): ListRow => ({ type: "session", view, depth: 0, inProject: false }));
     if (foldered)
       return folderRows(views, folders.doc, { agent, runtime }, { collapsed, archivedOpen, grouping, archivedInFolders, showEmptyFolders, keepEmptyFolders });
     const grouped = groupViews(views, { query, agent, runtime });
     return flattenSections(grouping === "project" ? projectSections(grouped) : statusSections(grouped), { archivedOpen: archivedOpen || searching });
-  }, [scope, queues, foldered, views, folders.doc, query, agent, runtime, collapsed, archivedOpen, searching, grouping, archivedInFolders, showEmptyFolders, keepEmptyFolders]);
+  }, [scope, home, queues, foldered, views, folders.doc, query, agent, runtime, collapsed, archivedOpen, searching, grouping, archivedInFolders, showEmptyFolders, keepEmptyFolders]);
   const setGrouping = (g: Grouping) => {
     setGroupingState(g);
     try {
@@ -388,7 +418,8 @@ export function SessionList({ ref, views, loading, error, activeId, onOpen, onPa
   };
 
   const compact = useCompact();
-  const [rowH, headerH, folderH] = compact ? [ROW_HEIGHT_COMPACT, HEADER_HEIGHT_COMPACT, FOLDER_HEIGHT_COMPACT] : [ROW_HEIGHT, HEADER_HEIGHT, FOLDER_HEIGHT];
+  const [standardH, headerH, folderH] = compact ? [ROW_HEIGHT_COMPACT, HEADER_HEIGHT_COMPACT, FOLDER_HEIGHT_COMPACT] : [ROW_HEIGHT, HEADER_HEIGHT, FOLDER_HEIGHT];
+  const rowH = home ? HOME_ROW_HEIGHT : standardH;
   const virtualizer = useVirtualizer({
     count: rows.length,
     getScrollElement: () => scrollRef.current,
@@ -403,11 +434,11 @@ export function SessionList({ ref, views, loading, error, activeId, onOpen, onPa
   // Slot sizes are fixed per layout; re-measure when the layout flips.
   useEffect(() => {
     virtualizer.measure();
-  }, [virtualizer, compact]);
+  }, [virtualizer, compact, rowH]);
 
   const openResult = useCallback((id: string) => {
-    onOpen(id, scope === "attention" ? byId.get(id)?.attention?.messageId : undefined);
-  }, [onOpen, scope, byId]);
+    onOpen(id, scope === "attention" ? byId.get(id)?.attention?.messageId : home?.events.get(id)?.messageId);
+  }, [onOpen, scope, byId, home]);
 
   useImperativeHandle(ref, () => ({
     search() {
@@ -471,7 +502,25 @@ export function SessionList({ ref, views, loading, error, activeId, onOpen, onPa
     }
   };
 
-  const filtered = !!agent || !!runtime;
+  const switchScope = (next: Scope) => {
+    if (preferredScope === next && scope === next) return;
+    setScope(next);
+    setCursor(null);
+    clearSelection();
+    virtualizer.scrollToOffset(0);
+    if (next === "home") {
+      setQuery("");
+      setAgent(null);
+      setRuntime(null);
+    }
+    try {
+      localStorage.setItem(HOME_KEY, next === "home" ? "1" : "0");
+    } catch {
+      // Private mode keeps the choice in memory.
+    }
+  };
+
+  const filtered = !home && (!!agent || !!runtime);
   const cursorVisible = cursor && sessionIndex.at.has(cursor) ? cursor : null;
 
   return (
@@ -485,13 +534,17 @@ export function SessionList({ ref, views, loading, error, activeId, onOpen, onPa
             hint="/"
             value={query}
             onChange={(q) => {
+              if (preferredScope === "home") {
+                clearSelection();
+                virtualizer.scrollToOffset(0);
+              }
               setQuery(q);
               setCursor(null);
             }}
             onKeyDown={onSearchKey}
           />
         </div>
-        {canEditFolders && (
+        {preferredScope !== "home" && canEditFolders && (
           <Tooltip label="New folder" openDelay={400}>
             <IconButton className={classes.filterButton} label="New folder" icon={<FolderPlus size={15} strokeWidth={2} />} onClick={() => void folderActions.create(null)} />
           </Tooltip>
@@ -502,7 +555,7 @@ export function SessionList({ ref, views, loading, error, activeId, onOpen, onPa
         <Tooltip label={`Command palette (${PALETTE_KEY})`} openDelay={400}>
           <IconButton className={classes.filterButton} label="Command palette" icon={<Command size={15} strokeWidth={2} />} onClick={onPalette} />
         </Tooltip>
-        <Menu position="bottom-end" width={200} closeOnItemClick={false} shadow="md">
+        {preferredScope !== "home" && <Menu position="bottom-end" width={200} closeOnItemClick={false} shadow="md">
           <Menu.Target>
             <IconButton
               className={classes.filterButton}
@@ -557,26 +610,20 @@ export function SessionList({ ref, views, loading, error, activeId, onOpen, onPa
               </>
             )}
           </Menu.Dropdown>
-        </Menu>
+        </Menu>}
       </div>
       {(views.length > 0 || scope !== "all") && (
         <div className={classes.scopes} role="group" aria-label="Session views">
-          {(["all", "attention", "unread"] as const).map((key) => (
+          {(["home", "all", "attention", "unread"] as const).map((key) => (
             <button
               key={key}
               type="button"
               data-scope={key}
               aria-pressed={key === scope}
-              onClick={() => {
-                if (scope === key) return;
-                setScope(key);
-                setCursor(null);
-                clearSelection();
-                virtualizer.scrollToOffset(0);
-              }}
+              onClick={() => switchScope(key)}
             >
-              {key === "all" ? "All" : key === "attention" ? "Needs you" : "Unread"}
-              {key !== "all" && <span>{queues[key].length > 99 ? "99+" : queues[key].length}</span>}
+              {key === "home" ? "Home" : key === "all" ? "All" : key === "attention" ? "Needs you" : "Unread"}
+              {key !== "all" && key !== "home" && <span>{queues[key].length > 99 ? "99+" : queues[key].length}</span>}
             </button>
           ))}
         </div>
@@ -619,7 +666,7 @@ export function SessionList({ ref, views, loading, error, activeId, onOpen, onPa
           </div>
         )}
         {!loading && !error && views.length === 0 && compact && <FirstSession />}
-        {!loading && !error && rows.length === 0 && views.length > 0 && (
+        {!loading && !error && !home && rows.length === 0 && views.length > 0 && (
           <EmptyState
             action={scope !== "all" && <Button variant="light" size="xs" onClick={() => setScope("all")}>All sessions</Button>}
             size="sm"
@@ -629,12 +676,21 @@ export function SessionList({ ref, views, loading, error, activeId, onOpen, onPa
             message={searching || filtered ? "Try a different search or clear the filters." : scope === "all" && machines.length ? "Start one with the compose button." : undefined}
           />
         )}
+        {!loading && !error && home?.caughtUp && views.length > 0 && (
+          <EmptyState
+            size="sm"
+            tone={link === "online" ? "green" : "gray"}
+            icon={<CircleCheckBig size={20} />}
+            title={link === "online" ? "You're caught up" : "Waiting for updates"}
+            message={link === "online" ? "No requests or results to review right now." : "Home will refresh when you reconnect."}
+          />
+        )}
         <div style={{ height: virtualizer.getTotalSize(), position: "relative" }}>
           {virtualizer.getVirtualItems().map((vi) => {
             const r = rows[vi.index]!;
             const rootKey = r.type === "folders" ? "r:" : r.type === "session" && foldered && folderAnchors.has(r.view.id) ? `r:${r.view.id}` : undefined;
             const content = r.type === "header" ? (
-              <GroupHeader row={r} searching={searching} onToggle={() => setArchivedOpen((o) => !o)} onNewSessionInDir={r.project && directoryHosts.has(r.project) ? newSessionIn : undefined} />
+              <GroupHeader row={r} searching={searching} onToggle={() => home ? toggleSection(r.key) : setArchivedOpen((o) => !o)} onNewSessionInDir={r.project && directoryHosts.has(r.project) ? newSessionIn : undefined} />
             ) : r.type === "folders" ? (
               <div className={classes.groupHeader}>
                 <SectionHeader label="Folders" count={r.count} level={3} />
@@ -652,6 +708,8 @@ export function SessionList({ ref, views, loading, error, activeId, onOpen, onPa
                 first={!isItem(rows[vi.index - 1])}
                 last={!isItem(rows[vi.index + 1])}
               />
+            ) : home ? (
+              <HomeRow view={r.view} event={home.events.get(r.view.id)!} active={r.view.id === activeId || r.view.id === cursorVisible} />
             ) : (
               <SessionRow
                 view={r.view}

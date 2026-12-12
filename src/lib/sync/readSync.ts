@@ -40,7 +40,7 @@ export function parseReadDoc(raw: unknown): ReadDoc | null {
 
 const atOf = (s: InboxEntryState | undefined) => s?.at ?? 0;
 /** Key-order independent form, so equal entries compare equal. */
-const canon = (s: InboxEntryState | undefined) => (s ? JSON.stringify([s.read, s.done, s.reply, s.repliedAt, s.at]) : "");
+const canon = (s: InboxEntryState | undefined) => (s ? JSON.stringify([s.read, s.done, s.reply, s.repliedAt, s.at, s.laterUntil]) : "");
 const sameEntry = (a: InboxEntryState | undefined, b: InboxEntryState | undefined) => canon(a) === canon(b);
 
 /** Whether `b`'s entry should replace `a`'s (newer, ties broken by content). */

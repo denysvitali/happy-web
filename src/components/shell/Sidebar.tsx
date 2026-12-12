@@ -78,7 +78,7 @@ export function Sidebar({ rail, hidden, paletteOpen, setPaletteOpen }: { rail: b
   const params: { sessionId?: string; toolId?: string; inboxSession?: string } = useParams({ strict: false });
   const { forget } = useAuth();
   const list = useRef<ListNavigation>(null);
-  const { views, sessions, machines, machinesLoaded, onlineMachines } = useSessionViews();
+  const { views, sessions, machines, machinesLoaded, onlineMachines, now } = useSessionViews();
   const sessionActions = useSessionActions();
 
   const open = useCallback((id: string, messageId?: string) => void navigate(sessionDestination(id, messageId)), [navigate]);
@@ -183,7 +183,7 @@ export function Sidebar({ rail, hidden, paletteOpen, setPaletteOpen }: { rail: b
         </Tooltip>
       </div>
 
-      <SessionList ref={list} views={views} loading={sessions.isPending} error={sessions.error} activeId={params.sessionId ?? params.inboxSession} onOpen={open} onPalette={() => setPaletteOpen(true)} onRetry={() => void sessions.refetch()} machines={onlineMachines} />
+      <SessionList ref={list} now={now} allMachines={machines} views={views} loading={sessions.isPending} error={sessions.error} activeId={params.sessionId ?? params.inboxSession} onOpen={open} onPalette={() => setPaletteOpen(true)} onRetry={() => void sessions.refetch()} machines={onlineMachines} />
 
       {host}
 

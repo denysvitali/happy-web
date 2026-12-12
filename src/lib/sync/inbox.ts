@@ -35,6 +35,8 @@ export interface InboxItem {
 export interface InboxEntryState {
   read?: boolean;
   done?: boolean;
+  /** Defer this event in Home without marking it read. */
+  laterUntil?: number;
   /** What the user sent from the Inbox, shown as their side of the thread. */
   reply?: string;
   repliedAt?: number;
@@ -142,6 +144,7 @@ export function parseTriage(v: unknown): Record<string, InboxEntryState> {
     const r = raw as Record<string, unknown>;
     const s: InboxEntryState = {};
     if (r.read === true) s.read = true;
+    if (typeof r.laterUntil === "number" && Number.isFinite(r.laterUntil)) s.laterUntil = r.laterUntil;
     if (r.done === true) s.done = true;
     if (typeof r.reply === "string") s.reply = r.reply;
     if (typeof r.repliedAt === "number") s.repliedAt = r.repliedAt;
@@ -216,10 +219,16 @@ export class InboxTriage {
     const states = this.states.get();
     const before: TriageSnapshot = list.map((k) => [k, states.get(k)]);
     this.put(list, (s) => {
-      const { done: _done, ...rest } = s;
+      const { done: _done, laterUntil: _later, ...rest } = s;
       return done ? { ...rest, read: true, done: true } : { ...rest, read: true };
     });
     return before;
+  }
+
+  setLater(key: string, until?: number): TriageSnapshot {
+    const before = this.states.get().get(key);
+    this.put([key], ({ laterUntil: _later, ...rest }) => until ? { ...rest, laterUntil: until } : rest);
+    return [[key, before]];
   }
 
   restore(snapshot: TriageSnapshot): void {

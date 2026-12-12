@@ -118,3 +118,36 @@ test("inbox: a phone returns to Needs reply after answering", async ({ page }) =
   await expect(filter.getByRole("radio", { name: "Needs reply · 1" })).toBeChecked();
   await expect(page.getByRole("link", { name: /GitHub token/ })).toBeVisible();
 });
+
+test("phone Home remembers the view, defers and restores a result, and keeps All available", async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 800 });
+  const mock = createMock();
+  await mock.install(page);
+  await linkAndOpen(page, mock);
+  const tabs = page.getByRole("group", { name: "Session views" });
+  const home = tabs.getByRole("button", { name: "Home", exact: true });
+  await home.click();
+  const list = page.getByRole("navigation", { name: "Sessions" });
+  const report = list.getByRole("link", { name: /Terraform drift report/ });
+  await expect(report).toHaveAttribute("href", "#/inbox/s3/i-drift");
+  const search = page.getByRole("searchbox", { name: "Search sessions" });
+  await search.fill("nvim");
+  await expect(list.getByRole("link", { name: /Port nvim/ })).toBeVisible();
+  await search.clear();
+  await expect(home).toHaveAttribute("aria-pressed", "true");
+  await list.getByRole("button", { name: "Later for Terraform drift report" }).click();
+  await page.getByRole("menuitem", { name: "In an hour" }).click();
+  await expect(report).toHaveCount(0);
+  await page.reload();
+  await expect(home).toHaveAttribute("aria-pressed", "true");
+  await list.getByRole("button", { name: "Later 1" }).click();
+  await list.getByRole("button", { name: "Return Terraform drift report to Home" }).click();
+  await list.getByRole("button", { name: "Done with Terraform drift report" }).click();
+  await expect(report).toHaveCount(0);
+  await page.getByRole("button", { name: "Undo" }).last().click();
+  await expect(report).toBeVisible();
+  await tabs.getByRole("button", { name: "All", exact: true }).click();
+  await expect(list.getByRole("link", { name: /Port nvim/ })).toBeVisible();
+  await page.reload();
+  await expect(home).toHaveAttribute("aria-pressed", "false");
+});

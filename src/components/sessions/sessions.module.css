@@ -82,6 +82,10 @@
   .scopes { margin-inline: 8px; }
   .scopes button { font-size: var(--happy-text-caption); gap: 3px; }
 }
+@container (width < 285px) {
+  .scopes button { flex: 1 1 auto; padding-inline: 2px; }
+  .scopes span { padding-inline: 2px; min-width: 12px; }
+}
 .scopes [data-scope="attention"] span { color: var(--happy-orange-ink); background: var(--happy-orange-tint); }
 .row[data-attention] .rowMeta { color: var(--happy-orange-ink); }
 

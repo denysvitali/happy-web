@@ -9,7 +9,10 @@ export function sessionDestination(id: string, messageId?: string) {
 }
 
 export function sessionHref(v: SessionView, followRequest: boolean) {
-  const id = encodeURIComponent(v.id);
-  const messageId = followRequest && v.attention?.messageId;
+  return sessionLink(v.id, followRequest ? v.attention?.messageId : undefined);
+}
+
+export function sessionLink(sessionId: string, messageId?: string) {
+  const id = encodeURIComponent(sessionId);
   return messageId ? `#/inbox/${id}/${encodeURIComponent(messageId)}` : `#/s/${id}`;
 }
