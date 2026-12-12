@@ -87,6 +87,14 @@ test("signed-in shell: names, ids, landmarks, focus, tab order", async ({ page }
   expect(order[0]).toBe("aside");
   if (firstMain >= 0) expect(order.slice(firstMain)).not.toContain("aside");
   await expectFocusRings(page, 8);
+
+  const home = page.getByRole("button", { name: "Home", exact: true });
+  await home.click();
+  await expect(home).toHaveAttribute("aria-pressed", "true");
+  expect(await unnamed(page)).toEqual([]);
+  expect(await duplicateIds(page)).toEqual([]);
+  await home.focus();
+  await expectFocusRings(page, 8);
 });
 
 test("chat: names, ids, focus rings", async ({ page }) => {
@@ -94,11 +102,11 @@ test("chat: names, ids, focus rings", async ({ page }) => {
   await mock.install(page);
   await linkAndOpen(page, mock);
   await page.getByText("Fix flaky login test").first().click();
-  await expect(page.getByLabel("Message")).toBeVisible();
+  await expect(page.getByLabel("Message", { exact: true })).toBeVisible();
 
   expect(await unnamed(page)).toEqual([]);
   expect(await duplicateIds(page)).toEqual([]);
-  await page.getByLabel("Message").focus();
+  await page.getByLabel("Message", { exact: true }).focus();
   expect(await focusRingVisible(page)).toBe(true);
   await expectFocusRings(page, 6);
 });
