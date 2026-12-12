@@ -23,6 +23,8 @@ export const GROUP_LABEL: Record<SessionGroup, string> = {
 export interface Attention {
   kind: "approval" | "question" | "blocked";
   text: string;
+  /** Inbox or completed turn. Live tool requests require a decision. */
+  triageKey?: string;
   messageId?: string;
   createdAt?: number;
 }
@@ -206,7 +208,12 @@ export function deriveSessionSummary(
   const gitDirty = !s.archived && typeof lt?.gitDirty === "number" && lt.gitDirty > 0 ? Math.floor(lt.gitDirty) : 0;
   const gitAhead = !s.archived && typeof lt?.gitAhead === "number" && lt.gitAhead > 0 ? Math.floor(lt.gitAhead) : 0;
   // A message after the turn that asked moves past the question.
-  const waitingQuestion = !s.archived && !live && lt?.endedWithQuestion === true;
+  // Completed turns have no Inbox ID. Include the full text hash for
+  // undated turns and to distinguish questions with the same preview.
+  const turnKey = !s.archived && !live && lt?.endedWithQuestion
+    ? `${s.id}/turn:${lt.updatedAt ?? ""}:${hashString(lt.text ?? "")}`
+    : undefined;
+  const waitingQuestion = turnKey !== undefined && !inboxStates.get(turnKey)?.done;
 
   if (!s.archived && pending > 0) {
     return { ...requestSummary(s, pending), gitDirty, gitAhead, waitingQuestion: false };
@@ -226,7 +233,7 @@ export function deriveSessionSummary(
         const text = compactLine(msg.subject);
         return {
           statusLine: `${msg.kind === "blocked" ? "Blocked" : "Waiting on you"}: ${text}`,
-          attention: { kind: msg.kind, text, messageId: msg.id, createdAt: msg.createdAt },
+          attention: { kind: msg.kind, text, triageKey: item.key, messageId: msg.id, createdAt: msg.createdAt },
           gitDirty, gitAhead, waitingQuestion: true,
         };
       }
@@ -234,7 +241,7 @@ export function deriveSessionSummary(
   }
   if (waitingQuestion) {
     const text = compactLine(lt?.text ?? "") || "Waiting for your reply";
-    return { statusLine: text, attention: { kind: "question", text }, gitDirty, gitAhead, waitingQuestion };
+    return { statusLine: text, attention: { kind: "question", text, triageKey: turnKey }, gitDirty, gitAhead, waitingQuestion };
   }
   if (goal) return { statusLine: `Done — ${goal}`, gitDirty, gitAhead, waitingQuestion };
 
@@ -291,7 +298,7 @@ const viewCache = new WeakMap<SessionItem, SessionView>();
 const summaries = new WeakMap<SessionItem, { states: typeof NO_INBOX; value: ReturnType<typeof deriveSessionSummary> }>();
 
 function summaryOf(s: SessionItem, pending: number, inbox: typeof NO_INBOX) {
-  const states = s.meta.inbox?.length ? inbox : NO_INBOX;
+  const states = s.meta.inbox?.length || s.meta.lastTurn?.endedWithQuestion ? inbox : NO_INBOX;
   const hit = summaries.get(s);
   if (hit?.states === states) return hit.value;
   const value = deriveSessionSummary(s, pending, states);
@@ -419,6 +426,11 @@ interface Placed {
 export class ListOrder {
   readonly held = new Store(false);
   private placed = new Map<string, Placed>();
+
+  /** Explicit user actions can move this row even while the list is held. */
+  forget(id: string): void {
+    this.placed.delete(id);
+  }
 
   place(id: string, activity: number, group: SessionGroup, busy: boolean): Placed {
     const e = this.placed.get(id);

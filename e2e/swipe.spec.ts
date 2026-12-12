@@ -39,3 +39,27 @@ test("swipe left archives a session (stopping it), with undo", async ({ page }) 
 
   expect(violations).toEqual([]);
 });
+
+test("dismiss a last-turn question from the phone list without archiving or replying", async ({ page }) => {
+  const mock = createMock();
+  const session = mock.sessions.find((s) => s.id === "s2")!;
+  session.metadata = mock.enc({
+    ...(mock.dec(session.metadata) as object),
+    lastTurn: { text: "Keep going?", endedWithQuestion: true, updatedAt: Date.now() },
+  });
+  await mock.install(page);
+  await linkAndOpen(page, mock);
+  const nav = page.getByRole("navigation", { name: "Sessions" });
+  const dismiss = nav.getByRole("button", { name: /Dismiss question for Build the web client/ });
+  await dismiss.tap();
+  await expect(dismiss).toHaveCount(0);
+  await expect(nav.getByRole("link", { name: /Build the web client/ })).toBeVisible();
+  await page.getByRole("button", { name: "Undo" }).tap();
+  await dismiss.tap();
+  await expect(dismiss).toHaveCount(0);
+  await page.reload();
+  await expect(nav.getByRole("link", { name: /Build the web client/ })).toBeVisible();
+  await expect(dismiss).toHaveCount(0);
+  expect(mock.archives).toEqual([]);
+  expect(mock.sent).toEqual([]);
+});

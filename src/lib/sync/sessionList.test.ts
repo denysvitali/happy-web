@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { MachineItem, SessionItem } from "./account";
 import { sessionStatus, type SessionMetadata } from "./decode";
 import { folderRows, hasFolders } from "./folderList";
+import { InboxTriage, type InboxEntryState } from "./inbox";
 import type { FolderDoc } from "./folders";
 import {
   lifecycleNotice,
@@ -417,10 +418,35 @@ describe("attention queue", () => {
     { id: "g", kind: "goal_reached", subject: "Tests passed", createdAt: NOW },
   ] }, { active: false });
 
+  it("dismisses only the current question, persists across reloads and supports undo while held", () => {
+    let saved: Record<string, InboxEntryState> = {};
+    const triage = new InboxTriage({ load: () => saved, save: (next) => { saved = next; } });
+    const order = new ListOrder();
+    const question = (updatedAt: number) => mk("wait", { lastTurn: { text: "Continue?", endedWithQuestion: true, updatedAt } });
+    const waiting = question(NOW);
+    const view = (session = waiting) => deriveViews([session], status, machines, NOW, undefined, order, triage.states.get())[0]!;
+    const key = view().attention!.triageKey!;
+    order.held.set(true);
+    order.forget(waiting.id);
+    const before = triage.setDone(key, true);
+    expect(view()).toMatchObject({ group: "active", waitingQuestion: false });
+    expect(view().attention).toBeUndefined();
+    order.held.set(false);
+    triage.reload();
+    expect(view(question(NOW)).attention).toBeUndefined();
+    expect(view(question(NOW + 1)).group).toBe("attention");
+    expect(view({ ...waiting, agentState: { requests: { a: { tool: "Edit", arguments: {} } } } }).attention).toEqual({ kind: "approval", text: "Edit" });
+    view();
+    order.held.set(true);
+    order.forget(waiting.id);
+    triage.restore(before);
+    expect(view().group).toBe("attention");
+  });
+
   it("keeps unread and unanswered independent and refreshes cached summaries after triage", () => {
     const read = new Map([["in/b", { read: true }]]);
     const first = deriveViews([item], status, machines, NOW, undefined, undefined, read);
-    expect(first[0]).toMatchObject({ group: "attention", attention: { kind: "blocked", messageId: "b" } });
+    expect(first[0]).toMatchObject({ group: "attention", attention: { kind: "blocked", messageId: "b", triageKey: "in/b" } });
     expect(ids(groupViews(first, { query: "review" }).attention)).toEqual(["in"]);
     const replied = new Map([["in/b", { repliedAt: NOW }]]);
     expect(deriveViews([item], status, machines, NOW, undefined, undefined, replied)[0]?.attention?.messageId).toBe("q");

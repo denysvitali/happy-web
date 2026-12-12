@@ -391,3 +391,16 @@
   outline: 1.5px solid var(--happy-accent);
   outline-offset: -1.5px;
 }
+
+/* Keep dismissal reachable on touch, independently of the hover menu. */
+.dismiss { position: absolute; top: 50%; right: 6px; transform: translateY(-50%); }
+.row:has(.dismiss) .rowLink { padding-right: 46px; }
+.dismiss + .rowActions { margin-right: 38px; }
+.row:has([data-swiping], [data-animating]) .dismiss { visibility: hidden; }
+@media (width < $mantine-breakpoint-sm) {
+  .dismiss { right: 22px; }
+}
+@media (width >= $mantine-breakpoint-sm) and (hover: none) {
+  .row:has(.dismiss) .rowLink { padding-right: 84px; }
+  .dismiss + .rowActions { margin-right: 49px; }
+}

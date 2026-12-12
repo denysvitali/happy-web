@@ -4,6 +4,7 @@ import { Activity, ArrowRight, CircleCheck, CircleHelp, GitCompare, History, Lap
 import { memo, useMemo, useState } from "react";
 import { useAccount } from "@/app/auth";
 import { sessionHref } from "@/components/sessions/destination";
+import { DismissAttention } from "@/components/sessions/DismissAttention";
 import { FirstSession } from "@/components/sessions/FirstSession";
 import { useSessionViews } from "@/components/sessions/useSessionViews";
 import { openSpawnModal } from "@/components/shell/spawn";
@@ -65,8 +66,9 @@ const SessionCard = memo(function SessionCard({ v, badgeAgent }: { v: SessionVie
           {ask && <span className={classes.action}>{ask.kind === "approval" ? "Review" : "Reply"} <ArrowRight size={14} /></span>}
         </div>
       </a>
-      {(tasks || review) && (
+      {(tasks || review || ask?.triageKey) && (
         <div className={classes.extras}>
+          {ask?.triageKey && <DismissAttention view={v} />}
           {tasks && (
             <span className={classes.progress}>
               <progress value={tasks.done} max={tasks.total} aria-label="Tasks complete" />

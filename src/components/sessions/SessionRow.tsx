@@ -5,6 +5,7 @@ import { AttentionBadge, PodBadge, SessionAvatar, UnreadBadge } from "@/componen
 import { metaLine, type SessionView } from "@/lib/sync/sessionList";
 import { SwipeAction } from "@/ui/SwipeAction";
 import { useSessionActions } from "./actions";
+import { DismissAttention } from "./DismissAttention";
 import { sessionHref } from "./destination";
 import { SessionMenu } from "./SessionMenu";
 import classes from "./sessions.module.css";
@@ -121,6 +122,11 @@ export const SessionRow = memo(function SessionRow({ view: v, depth, inProject, 
           </span>
         </a>
       </SwipeAction>
+      {!selecting && v.attention?.triageKey && (
+        <div className={classes.dismiss}>
+          <DismissAttention view={v} />
+        </div>
+      )}
       <div className={classes.rowActions} data-open={menu || undefined}>
         <SessionMenu session={v.item} opened={menu} onChange={setMenu} onSelect={select ? () => select.toggle(v.id, "toggle") : undefined} />
       </div>
