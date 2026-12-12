@@ -32,22 +32,29 @@ const encode = (canvas: HTMLCanvasElement, mime: string, quality?: number) =>
  * small PNG/JPEG files are sent untouched. */
 export async function prepareImage(file: Blob): Promise<Attachment> {
   if (!file.type.startsWith("image/")) throw new Error("Only images can be attached");
-  const bitmap = await createImageBitmap(file);
+  // Use the same decoder as the preview. Some browsers can display
+  // images that createImageBitmap cannot decode.
+  const image = new Image();
+  const url = URL.createObjectURL(file);
   try {
-    const scale = Math.min(1, MAX_DIMENSION / Math.max(bitmap.width, bitmap.height));
+    image.src = url;
+    await image.decode();
+    const { naturalWidth: width, naturalHeight: height } = image;
+    if (!width || !height) throw new Error("Image has no dimensions");
+    const scale = Math.min(1, MAX_DIMENSION / Math.max(width, height));
     if (scale === 1 && SEND_AS_IS.has(file.type) && file.size * 1.37 < MAX_IMAGE_BASE64) {
       const data = await toBase64(file);
       const mime = file.type as Attachment["mime"];
       return { url: `data:${mime};base64,${data}`, mime, data };
     }
     const canvas = document.createElement("canvas");
-    canvas.width = Math.round(bitmap.width * scale);
-    canvas.height = Math.round(bitmap.height * scale);
+    canvas.width = Math.max(1, Math.round(width * scale));
+    canvas.height = Math.max(1, Math.round(height * scale));
     const ctx = canvas.getContext("2d");
     if (!ctx) throw new Error("could not process the image");
     ctx.fillStyle = "#fff"; // JPEG has no alpha: flatten onto white
     ctx.fillRect(0, 0, canvas.width, canvas.height);
-    ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+    ctx.drawImage(image, 0, 0, canvas.width, canvas.height);
     for (let q = 0.88; ; q -= 0.12) {
       const data = await toBase64(await encode(canvas, "image/jpeg", q));
       if (data.length <= MAX_IMAGE_BASE64 || q < 0.4) {
@@ -56,6 +63,6 @@ export async function prepareImage(file: Blob): Promise<Attachment> {
       }
     }
   } finally {
-    bitmap.close();
+    URL.revokeObjectURL(url);
   }
 }

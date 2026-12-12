@@ -29,6 +29,30 @@ const TINY_PNG = Buffer.from(
   "base64",
 );
 
+test("attachments use the browser image decoder when createImageBitmap is unavailable", async ({ page }) => {
+  await page.addInitScript(() => {
+    Object.defineProperty(window, "createImageBitmap", { value: undefined });
+  });
+  const mock = createMock();
+  await mock.install(page);
+  await linkAndOpen(page, mock);
+  await page.goto("/#/s/s2");
+  await page.locator('input[type="file"]').setInputFiles([
+    { name: "pixel.png", mimeType: "image/png", buffer: TINY_PNG },
+    {
+      name: "wide.svg",
+      mimeType: "image/svg+xml",
+      buffer: Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="2000" height="1000"><rect width="2000" height="1000"/></svg>'),
+    },
+  ]);
+  const previews = page.getByRole("button", { name: /^View image/ }).locator("img");
+  await expect(previews).toHaveCount(2);
+  await expect(previews.first()).toHaveAttribute("src", `data:image/png;base64,${TINY_PNG.toString("base64")}`);
+  await expect(previews.last()).toHaveAttribute("src", /^data:image\/jpeg;base64,/);
+  await expect(previews.last()).toHaveJSProperty("naturalWidth", 1568);
+  await expect(previews.last()).toHaveJSProperty("naturalHeight", 784);
+});
+
 test("image drafts stay with their session and clear on send", async ({ page }) => {
   const mock = createMock();
   await mock.install(page);
