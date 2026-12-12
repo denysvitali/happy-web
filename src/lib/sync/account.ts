@@ -852,6 +852,25 @@ export class Account {
 
   // ---- chats ----------------------------------------------------------------
 
+  /** One bounded read for a Home preview. Never opens the chat, changes
+   * read markers, or saves decrypted requests. Skip partial tails rather
+   * than showing a request that may already have been superseded. */
+  async lastUserRequest(session: SessionItem): Promise<string | undefined> {
+    const seq = session.lastSeq;
+    if (session.latestText?.mine && (!seq || session.latestText.seq === seq)) return session.latestText.text;
+    if (!seq) return;
+    const limit = 80;
+    const { messages, hasMore } = await this.api.getMessages(session.id, seq - limit, limit);
+    if (hasMore || messages.at(-1)?.seq !== seq) return;
+    for (const message of messages.toReversed()) {
+      const row = await this.decodeRow(session.id, message.content);
+      if (!row) return;
+      if (row.role !== "user") continue;
+      const text = rowText(row);
+      if (text?.mine) return text.text;
+    }
+  }
+
   /** Sends one plain user message without opening the chat (Inbox replies);
    * an open chat picks the row up from the socket. */
   async sendText(session: SessionItem, text: string): Promise<void> {

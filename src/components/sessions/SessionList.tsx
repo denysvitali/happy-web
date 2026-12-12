@@ -1,7 +1,7 @@
 import { Button, Menu, Tooltip, VisuallyHidden } from "@mantine/core";
 import { useMediaQuery } from "@mantine/hooks";
 import { useVirtualizer } from "@tanstack/react-virtual";
-import { Archive, ArchiveRestore, BookOpenText, Check, CircleAlert, CircleCheckBig, Command, Ellipsis, FolderInput, FolderPlus, MessagesSquare, SearchX, SlidersHorizontal, Square, SquarePen, Trash2, X } from "lucide-react";
+import { Archive, ArchiveRestore, BookOpenText, Check, CircleAlert, CircleCheckBig, Command, Ellipsis, FolderInput, FolderPlus, House, MessagesSquare, SearchX, SlidersHorizontal, Square, SquarePen, Trash2, X } from "lucide-react";
 import { useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState, type ReactNode, type Ref } from "react";
 import { useAccount } from "@/app/auth";
 import { useStore } from "@/app/hooks";
@@ -622,6 +622,7 @@ export function SessionList({ ref, now, allMachines, views, loading, error, acti
               aria-pressed={key === scope}
               onClick={() => switchScope(key)}
             >
+              {key === "home" && <House className={classes.homeIcon} size={14} aria-hidden />}
               {key === "home" ? "Home" : key === "all" ? "All" : key === "attention" ? "Needs you" : "Unread"}
               {key !== "all" && key !== "home" && <span>{queues[key].length > 99 ? "99+" : queues[key].length}</span>}
             </button>
@@ -709,7 +710,7 @@ export function SessionList({ ref, now, allMachines, views, loading, error, acti
                 last={!isItem(rows[vi.index + 1])}
               />
             ) : home ? (
-              <HomeRow view={r.view} event={home.events.get(r.view.id)!} active={r.view.id === activeId || r.view.id === cursorVisible} />
+              <HomeRow view={r.view} event={home.events.get(r.view.id)!} onOpen={() => openResult(r.view.id)} active={r.view.id === activeId || r.view.id === cursorVisible} />
             ) : (
               <SessionRow
                 view={r.view}

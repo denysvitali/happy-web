@@ -62,6 +62,8 @@
   cursor: pointer;
   transition: background var(--happy-dur-fast);
 }
+.homeIcon { color: var(--happy-accent); }
+@container (width < 340px) { .homeIcon { display: none; } }
 .scopes button:hover { background: var(--happy-hover); }
 .scopes button[aria-pressed="true"] {
   color: var(--happy-label);

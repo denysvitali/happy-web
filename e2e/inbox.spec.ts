@@ -151,3 +151,96 @@ test("phone Home remembers the view, defers and restores a result, and keeps All
   await page.reload();
   await expect(home).toHaveAttribute("aria-pressed", "false");
 });
+
+test("phone Home previews the original request and keeps live approvals in chat", async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 640 });
+  const mock = createMock();
+  await mock.install(page);
+  await linkAndOpen(page, mock);
+  await page.getByRole("button", { name: "Home", exact: true }).click();
+  const list = page.getByRole("navigation", { name: "Sessions" });
+  const approval = list.getByRole("link", { name: /Fix flaky login test/ });
+  await approval.click();
+  const sheet = page.getByRole("dialog");
+  await expect(sheet.getByText("Your last request")).toBeVisible();
+  await expect(sheet.getByText("Can you find why the login test is flaky and fix it?")).toBeVisible();
+  await expect(sheet.getByText("Approval requested")).toBeVisible();
+  await expect(sheet.getByRole("textbox", { name: "Quick reply" })).toHaveCount(0);
+  await expect(sheet.getByRole("button", { name: "Done", exact: true })).toHaveCount(0);
+  await sheet.getByRole("button", { name: "Close" }).click();
+  await expect(sheet).toBeHidden();
+  await expect(approval).toBeVisible();
+  await approval.click();
+  await sheet.getByRole("button", { name: "Open chat" }).click();
+  await expect(page).toHaveURL(/#\/s\/s1$/);
+  expect(mock.sent).toHaveLength(0);
+});
+
+test("phone Home edits a suggested answer and sends it to the correct Inbox thread", async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 800 });
+  const violations = watchCsp(page);
+  const mock = createMock();
+  await mock.install(page);
+  await linkAndOpen(page, mock);
+  const home = page.getByRole("button", { name: "Home", exact: true });
+  await home.click();
+  const list = page.getByRole("navigation", { name: "Sessions" });
+  const question = list.getByRole("link", { name: /Investigate why the daemon/ });
+  await question.click();
+  const sheet = page.getByRole("dialog");
+  await sheet.getByRole("button", { name: "Wait for the network" }).click();
+  const draft = sheet.getByRole("textbox", { name: "Quick reply" });
+  await expect(draft).toHaveValue("Wait for the network");
+  expect(mock.sent).toHaveLength(0);
+  await draft.fill("Wait for the network and log the delay.");
+  await sheet.getByRole("button", { name: "Close" }).click();
+  await expect(sheet).toBeHidden();
+  await question.click();
+  await expect(draft).toHaveValue("Wait for the network and log the delay.");
+  await sheet.getByRole("button", { name: "Send reply" }).click();
+  await expect(sheet).toBeHidden();
+  await expect(home).toHaveAttribute("aria-pressed", "true");
+  await expect(question).toHaveCount(0);
+  await expect(page.getByRole("link", { name: "Inbox, 2 unread" })).toBeVisible();
+  expect(mock.sent).toHaveLength(1);
+  expect(mock.sent[0]).toMatchObject({
+    sessionId: "r4",
+    record: { role: "user", content: { type: "text", text: "Re: Should the daemon reconnect immediately after resume, or wait for the network?\n\nWait for the network and log the delay." } },
+  });
+  await list.getByRole("link", { name: /Terraform drift report/ }).click();
+  await sheet.getByRole("button", { name: "Open Inbox" }).click();
+  await expect(page).toHaveURL(/#\/inbox\/s3\/i-drift$/);
+  expect(violations).toEqual([]);
+});
+
+test("Home keeps a failed reply editable and prevents Done during delivery", async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 800 });
+  const mock = createMock();
+  await mock.install(page);
+  await linkAndOpen(page, mock);
+  await page.getByRole("button", { name: "Home", exact: true }).click();
+  await page.getByRole("link", { name: /Investigate why the daemon/ }).click();
+  const sheet = page.getByRole("dialog");
+  const draft = sheet.getByRole("textbox", { name: "Quick reply" });
+  await draft.fill("Please wait");
+  let finish!: () => void;
+  const pending = new Promise<void>((resolve) => { finish = resolve; });
+  await page.route("**/v3/sessions/r4/messages**", async (route) => {
+    if (route.request().method() !== "POST") return route.fallback();
+    await pending;
+    await route.abort();
+  });
+  const send = sheet.getByRole("button", { name: "Send reply" });
+  const done = sheet.getByRole("button", { name: "Done", exact: true });
+  await send.click();
+  try {
+    await expect(done).toBeDisabled();
+    await expect(send).toBeDisabled();
+  } finally {
+    finish();
+  }
+  await expect(send).toBeEnabled();
+  await expect(done).toBeEnabled();
+  await expect(draft).toHaveValue("Please wait");
+  expect(mock.sent).toHaveLength(0);
+});

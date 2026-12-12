@@ -26,7 +26,19 @@
   line-height: 17px;
   color: var(--happy-label-2);
 }
-.meta strong { color: var(--happy-red); }
+.meta strong {
+  padding-inline: 6px;
+  background: var(--happy-orange-tint);
+  color: var(--happy-orange-ink);
+  font-weight: 600;
+  white-space: nowrap;
+  border-radius: var(--happy-radius-pill);
+}
+.meta strong[data-error] { color: var(--happy-red); background: var(--happy-red-tint); }
+@container (width < 310px) {
+  .meta strong { font-size: var(--happy-text-caption); }
+  .meta:has(strong) time { display: none; }
+}
 .meta time { margin-left: auto; white-space: nowrap; }
 .meta > span:nth-child(2), .title { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .title { display: block; margin: 3px 0; font-size: var(--happy-text-headline); font-weight: 600; line-height: 20px; }

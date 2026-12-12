@@ -1,0 +1,17 @@
+.reply { display: grid; gap: 10px; }
+.options { display: flex; flex-wrap: wrap; gap: 6px; }
+.option {
+  color: var(--happy-accent);
+  background: var(--happy-accent-tint);
+  border-radius: var(--happy-radius-lg);
+  padding: 8px 12px;
+  min-height: 40px;
+  font-size: var(--happy-text-subhead);
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+.option:hover { background: var(--happy-accent-tint-hover); }
+.option:focus-visible { outline: none; box-shadow: var(--happy-focus-ring); }
+.compose { display: flex; gap: 10px; align-items: flex-end; }
+.input { flex: 1; min-width: 0; }
+.input textarea { font-size: 16px; }

@@ -519,6 +519,44 @@ describe("Home work inbox", () => {
     expect(homeRows(list, new Map(), NOW, empty, new Set(["m1"])).events.get("task")?.text).toContain("Machine offline");
   });
 
+  it("returns a due reminder above the five most recent results", () => {
+    const list = views(Array.from({ length: 8 }, (_, i) => mk(String(i), { lastTurn: { text: "Result" } }, { updatedAt: NOW - (i + 1) * MIN })));
+    const key = home(list).events.get("7")!.key;
+    const result = home(list, new Map([[key, { laterUntil: NOW }]]));
+    expect(result.rows.find((r) => r.type === "session")?.view.id).toBe("7");
+  });
+
+  it("does not revive a previous result after handling its goal, or hide newer work behind that goal", () => {
+    const inbox = [{ id: "g", kind: "goal_reached", subject: "Built", createdAt: NOW - MIN }];
+    const old = { inbox, lastTurn: { text: "Built the app", updatedAt: NOW - 2 * MIN } };
+    const states = new Map([["x/g", { laterUntil: NOW + MIN }]]);
+    const previous = views([mk("x", old)]);
+    expect(home(previous, states).events.get("x")?.group).toBe("later");
+    expect(home(previous, new Map([["x/g", { done: true }]])).caughtUp).toBe(true);
+    const latest = (mine: boolean) => views([mk("x", old, { latestText: { seq: 2, at: NOW, mine, text: "Test the build" } })]);
+    expect(home(latest(false), states).events.get("x")).toMatchObject({ group: "review", text: "Test the build" });
+    expect(home(latest(true), states).events.get("x")).toMatchObject({ group: "online", text: "You: Test the build" });
+    expect(home(latest(true), states, NOW + 10 * MIN).events.get("x")).toMatchObject({ group: "needs", flag: "Check status" });
+  });
+
+  it("defers one Inbox question without hiding another unanswered blocker or a new failure", () => {
+    const inbox = [
+      { id: "b", kind: "blocked", subject: "Disk full", createdAt: NOW - 2 * MIN },
+      { id: "q", kind: "question", subject: "Pause?", createdAt: NOW - MIN },
+    ];
+    const list = views([mk("x", { inbox })]);
+    const states = new Map([["x/q", { laterUntil: NOW + MIN }]]);
+    expect(home(list, states).events.get("x")).toMatchObject({ group: "needs", messageId: "b", key: "x/b", text: "Blocked: Disk full" });
+    expect(home(list, states, NOW + MIN).events.get("x")?.messageId).toBe("q");
+    const failed = views([mk("x", { inbox, lastTurn: { text: "Turn failed: no progress", updatedAt: NOW } })]);
+    expect(home(failed, states).events.get("x")?.flag).toBe("Failed");
+  });
+
+  it("does not mistake stale stop notices for a failure while the agent is thinking again", () => {
+    const [view] = views([mk("x", { lifecycleStateError: "Stopped", lastTurn: { text: "Previous result" } })]);
+    expect(home([{ ...view!, status: "thinking" }]).events.get("x")).toMatchObject({ group: "working", text: "Thinking" });
+  });
+
   it("keeps a live permission request ahead of thinking and does not defer a replacement request", () => {
     const request = (id: string) => views([mk("task", {}, { agentState: { requests: { [id]: { tool: "Edit", arguments: {} } } } })])
       .map((v) => ({ ...v, status: "thinking" as const }));
