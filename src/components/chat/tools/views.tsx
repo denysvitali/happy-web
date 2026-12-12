@@ -465,7 +465,7 @@ export function PlanBody({ b }: ToolViewProps) {
     <>
       {plan ? (
         <div className={classes.plan}>
-          <Markdown text={plan} />
+          <Markdown text={plan} replyKey={b.key} />
         </div>
       ) : (
         <GenericBody b={b} />

@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { createMock, linkAndOpen, watchCsp } from "./mock";
+import { createMock, createMockWithReply, linkAndOpen, watchCsp } from "./mock";
 
 // Read on an image file returns a base64 image block; it must show as a
 // picture, and Claude Code's "[Image: …]" note records must not render.
@@ -168,5 +168,96 @@ test("Antigravity image reads fetch the file from the session", async ({ page })
   expect(await img.evaluate((i: HTMLImageElement) => i.naturalWidth)).toBeGreaterThan(0);
   expect(mock.rpcCalls.find((c) => c.method === "s-agy-img:bash")?.params).toMatchObject({ stdin: "/home/denys/src/app/dist/screenshot.png\n" });
   await expect(page.getByText("Empty file")).toHaveCount(0);
+  expect(violations).toEqual([]);
+});
+
+test("sandbox images load inline from the replying session and open in the lightbox", async ({ page }) => {
+  const violations = watchCsp(page);
+  const mock = createMockWithReply([
+    "![Updated charging dashboard](sandbox:/tmp/charging.png)",
+    "![Missing image](sandbox:/tmp/missing%20image.png)",
+    "![Non-image](sandbox:/tmp/notes.txt) ![Invalid path](sandbox:/tmp/bad%0Aname.png)",
+    "[Ordinary link](sandbox:/tmp/other.png)",
+  ].join("\n\n"));
+  await mock.install(page);
+  await linkAndOpen(page, mock);
+  await page.goto("/#/s/s2");
+
+  const chat = page.getByRole("region", { name: "Conversation" });
+  await expect(chat.getByAltText("Updated charging dashboard")).toHaveJSProperty("naturalWidth", 160);
+  await expect(chat).toContainText("Missing image · Couldn't load image");
+  await expect(chat).toContainText("Non-image Invalid path");
+  await expect(chat.locator('[href^="sandbox:"], [src^="sandbox:"]')).toHaveCount(0);
+  const paths = mock.rpcCalls.filter((c) => c.method === "s2:bash").map((c) => (c.params as { stdin: string }).stdin);
+  expect(new Set(paths)).toEqual(new Set(["/tmp/charging.png\n", "/tmp/missing image.png\n"]));
+  await chat.getByAltText("Updated charging dashboard").click();
+  await expect(page.getByRole("dialog").getByAltText("charging.png")).toBeVisible();
+  expect(violations).toEqual([]);
+});
+
+test("Mermaid diagrams render as local images with source, invalid fences stay code", async ({ page }) => {
+  const violations = watchCsp(page);
+  const mock = createMockWithReply([
+    "The dashboard updates when the charger reports a change.",
+    "```mermaid\nflowchart LR\n A[Charger] --> B[API] --> C[Dashboard]\n```",
+    "```mermaid\nthis is not a diagram\n```",
+  ].join("\n\n"));
+  await mock.install(page);
+  await linkAndOpen(page, mock);
+  await page.goto("/#/s/s2");
+  const chat = page.getByRole("region", { name: "Conversation" });
+  const diagram = chat.getByAltText("Mermaid diagram");
+  await expect(diagram).toBeVisible();
+  await expect(diagram).toHaveAttribute("src", /^data:image\/svg\+xml,/);
+  await expect.poll(() => diagram.evaluate((img: HTMLImageElement) => img.naturalWidth)).toBeGreaterThan(100);
+  await expect(chat.getByText("this is not a diagram")).toBeVisible();
+  await expect(chat.getByText(/flowchart LR/)).toBeHidden();
+  await chat.getByText("Mermaid source").click();
+  await expect(chat.getByText(/flowchart LR/)).toBeVisible();
+  await expect(chat.locator("details").getByRole("button", { name: "Copy code" })).toBeVisible();
+  expect(violations).toEqual([]);
+});
+
+test("only agent replies read sandbox images, with a fresh read per reply even for identical Markdown", async ({ page }) => {
+  const text = "![Dashboard](sandbox:/tmp/charging.png)";
+  const mock = createMockWithReply(text);
+  const rows = mock.messages.s2!;
+  const reply = rows[0]!;
+  rows.push(
+    { ...reply, id: "prompt", seq: 2, content: mock.enc({ role: "user", content: { type: "text", text } }) },
+    { ...reply, id: "update", seq: 3 },
+  );
+  mock.sessions.find((s) => s.id === "s2")!.lastSeq = rows.length;
+  await mock.install(page);
+  await linkAndOpen(page, mock);
+  await page.goto("/#/s/s2");
+  await expect(page.getByAltText("Dashboard")).toHaveCount(2);
+  const calls = mock.rpcCalls.filter((c) => c.method === "s2:bash" && (c.params as { command: string }).command.includes("wc -c"));
+  expect(calls).toHaveLength(2);
+});
+
+test("Home and Inbox resolve images from the same session and explain unavailable files", async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 800 });
+  const violations = watchCsp(page);
+  const mock = createMock();
+  for (const id of ["s3", "r4"]) {
+    const session = mock.sessions.find((s) => s.id === id)!;
+    session.active = id === "r4";
+    const meta = mock.dec(session.metadata) as { inbox: { body: string }[] };
+    meta.inbox[0]!.body = "![Session screenshot](sandbox:/tmp/charging.png)";
+    session.metadata = mock.enc(meta);
+  }
+  await mock.install(page);
+  await linkAndOpen(page, mock);
+  await page.getByRole("button", { name: "Home", exact: true }).click();
+  await page.getByRole("link", { name: /Investigate why the daemon/ }).click();
+  const sheet = page.getByRole("dialog");
+  await expect(sheet.getByAltText("Session screenshot")).toBeVisible();
+  await sheet.getByRole("button", { name: "Open Inbox" }).click();
+  await expect(sheet).toBeHidden();
+  await expect(page.getByAltText("Session screenshot")).toBeVisible();
+  await page.goto("/#/inbox/s3/i-drift");
+  await expect(page.getByText("Session screenshot · viewable while the session runs")).toBeVisible();
+  expect(mock.rpcCalls.filter((call) => call.method.endsWith(":bash")).map((call) => call.method)).toEqual(["r4:bash", "r4:bash"]);
   expect(violations).toEqual([]);
 });

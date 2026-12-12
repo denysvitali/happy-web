@@ -39,6 +39,7 @@ for (const vp of VIEWPORTS) {
       await shot(page, `${name}-dark`);
       await page.emulateMedia({ colorScheme: "light" });
     };
+    const composer = (page: Page) => page.getByRole("textbox", { name: "Message", exact: true });
     const scroller = (page: Page) => page.getByRole("region", { name: "Conversation" });
 
     async function content(page: Page, mock: ReturnType<typeof createMock>) {
@@ -106,10 +107,10 @@ for (const vp of VIEWPORTS) {
       expect(await page.evaluate(() => navigator.clipboard.readText())).toBe("Run the auth suite and show me the retry helper.");
       // Edit & resend only prefills the composer.
       await bar.getByRole("button", { name: "Edit & resend" }).click();
-      await expect(page.getByLabel("Message")).toHaveValue("Run the auth suite and show me the retry helper.");
+      await expect(composer(page)).toHaveValue("Run the auth suite and show me the retry helper.");
       expect(mock.sent).toHaveLength(0);
-      await page.getByLabel("Message").press("Escape");
-      await expect(page.getByLabel("Message")).not.toBeFocused();
+      await composer(page).press("Escape");
+      await expect(composer(page)).not.toBeFocused();
 
       // Lightbox: open, navigate, download, Esc, focus restore.
       await scroller(page).evaluate((el) => (el.scrollTop = el.scrollHeight));
@@ -136,16 +137,16 @@ for (const vp of VIEWPORTS) {
       await mock.install(page);
       await linkAndOpen(page, mock);
       await page.goto("/#/s/s2");
-      const box = page.getByLabel("Message");
+      const box = composer(page);
       await box.fill("half-typed thought");
       await page.goto("/#/s/s1");
       await expect(page.getByText("Can you find why the login test is flaky")).toBeVisible();
-      await expect(page.getByLabel("Message")).toHaveValue("");
+      await expect(composer(page)).toHaveValue("");
       await page.goto("/#/s/s2");
-      await expect(page.getByLabel("Message")).toHaveValue("half-typed thought");
+      await expect(composer(page)).toHaveValue("half-typed thought");
       // Recall the last sent message with ↑, back to empty with ↓.
       await page.goto("/#/s/s1");
-      const b1 = page.getByLabel("Message");
+      const b1 = composer(page);
       await b1.fill("first one");
       await page.getByRole("button", { name: "Send", exact: true }).click();
       await expect.poll(() => mock.sent.length).toBe(1);
@@ -193,7 +194,7 @@ for (const vp of VIEWPORTS) {
         const replies = [5000, 5001].map((seq) => ({ id: `x${seq}`, seq, localId: null, createdAt: Date.now(), content: mock.enc(say([text(`Late reply ${seq}`)])) }));
         return route.fulfill({ json: { messages: [echo, ...replies], hasMore: false } });
       });
-      await page.getByLabel("Message").fill("ping");
+      await composer(page).fill("ping");
       await page.getByRole("button", { name: "Send", exact: true }).click();
       await expect.poll(() => mock.sent.length).toBe(1);
       await page.waitForTimeout(500);

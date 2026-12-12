@@ -28,6 +28,7 @@
     "@tanstack/react-router": "1.170.46",
     "@tanstack/react-virtual": "3.14.26",
     "lucide-react": "1.75.0",
+    "pele": "1.13.0",
     "react": "19.3.1",
     "react-dom": "19.3.1",
     "react-markdown": "10.1.0",

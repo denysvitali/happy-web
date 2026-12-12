@@ -184,5 +184,9 @@ Server wins over Flutter; record every discrepancy in README.md.
   whose login is missing/rejected posts a row with `claudeLogin` (happy-cli-go `claude_auth_gate.go`);
   it renders as a card (claude.ai/claude.com/anthropic.com links only) whose code goes to the
   session RPC `claude-login-submit` `{code}`. It waits for the user until the agent speaks again.
+- When a visual helps, use Markdown images with an absolute session path
+  (`![Updated charging dashboard](sandbox:/tmp/charging.png)`) or a fenced
+  `mermaid` block. The browser reads images from the running session and
+  renders diagrams locally via `pele/lazy` as SVG images.
 - Image attachments follow happy_flutter: user content becomes a block array with base64
   `image` blocks (≤1568px, ≤3.4 MB base64); Har/OpenCode are text-only.

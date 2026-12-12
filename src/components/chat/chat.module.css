@@ -534,7 +534,7 @@
 .prose > :last-child, .chunk > :last-child { margin-bottom: 0; }
 .chunk + .chunk { margin-top: 0.6em; }
 .prose p, .prose ul, .prose ol, .prose blockquote { margin: 0.6em 0; }
-.prose .code, .prose .tableWrap { margin: 0.8em 0; }
+.prose .code, .prose .diagram, .prose .tableWrap { margin: 0.8em 0; }
 .prose h1, .prose h2, .prose h3, .prose h4, .prose h5, .prose h6 {
   margin: 1.2em 0 0.4em;
   font-family: var(--happy-font-display);
@@ -619,6 +619,15 @@
 .user .check[data-checked] { background: var(--happy-on-accent); color: var(--happy-accent); }
 
 /* Code cards. */
+.diagram .images { justify-content: center; }
+.diagram summary {
+  width: fit-content;
+  margin: 4px auto;
+  cursor: pointer;
+  color: var(--happy-label-2);
+  font-size: var(--happy-text-footnote);
+}
+.user .diagram summary { color: inherit; }
 .code {
   min-width: 0;
   border-radius: var(--happy-radius-md);
@@ -1248,6 +1257,10 @@
 .thumbButton:focus-visible { outline: none; box-shadow: var(--happy-focus-ring); }
 /* Natural aspect, never cropped: screenshots are often tall. Tap for full size. */
 .thumbButton img { display: block; width: auto; height: auto; max-height: 260px; max-width: min(100%, 320px); object-fit: contain; }
+.images[data-inline] { margin: 0.4em 0; }
+.images[data-inline]:only-child { margin: 0; }
+.images[data-inline] :is(.thumb, .thumbButton, img) { max-width: 100%; }
+.images[data-inline] img { max-height: 60dvh; }
 .images[data-editable] .thumbButton img { width: 56px; height: 56px; }
 .thumbRemove {
   position: absolute;

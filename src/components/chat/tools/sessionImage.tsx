@@ -1,30 +1,33 @@
-// An image a Read call looked at whose result carries no pixels (Antigravity
-// feeds the image to its model and returns an empty result): fetched from the
+// An inline sandbox: image or a Read result without pixels. Fetched from the
 // session's own file RPCs while the session runs (over `bash`, which unlike
 // readFile reaches outside the session's cwd, where agy keeps its scratch).
 // It shows the file as it is now, which may differ from what the agent saw.
 import { useQuery } from "@tanstack/react-query";
-import { use } from "react";
-import { useAccount } from "@/app/auth";
-import { useSessions } from "@/app/hooks";
+import { use, useState } from "react";
 import { fetchAnyFile, imageType, PREVIEW_LIMIT, type FileRpc } from "@/lib/sync/files";
 import { ImageStrip } from "../images";
-import { AgentSession } from "./agent-session";
+import { ImageSession } from "./agent-session";
 import classes from "../chat.module.css";
 
-export function SessionImage({ path }: { path: string }) {
-  const sessionId = use(AgentSession);
-  // Without a session (demo, tests) there is nothing to fetch from.
-  return sessionId ? <Fetched sessionId={sessionId} path={path} /> : null;
+interface Props {
+  path: string;
+  /** Provided for Markdown images, omitted for Read cards. */
+  inline?: { alt: string; replyKey: string };
 }
 
-function Fetched({ sessionId, path }: { sessionId: string; path: string }) {
-  const account = useAccount();
-  const sessions = useSessions();
-  const s = sessions.data?.find((x) => x.id === sessionId);
-  const online = !!s && s.active && !s.archived;
+export function SessionImage({ path, inline }: Props) {
+  const files = use(ImageSession);
+  if (!files) return inline?.alt ?? null;
+  return <Fetched key={path} {...files} path={path} inline={inline} />;
+}
+
+function Fetched({ account, session, path, inline }: Props & ImageSession) {
+  const sessionId = session.id;
+  const online = session.active && !session.archived;
+  const [broken, setBroken] = useState(false);
+  const name = path.slice(path.lastIndexOf("/") + 1);
   const q = useQuery({
-    queryKey: ["sessionImage", sessionId, path],
+    queryKey: ["sessionImage", sessionId, path, inline?.replyKey],
     enabled: online,
     staleTime: Infinity,
     retry: false,
@@ -36,15 +39,16 @@ function Fetched({ sessionId, path }: { sessionId: string; path: string }) {
       };
       // The agent may read outside the session's cwd (agy's brain dir).
       const blob = await fetchAnyFile(rpc, path, PREVIEW_LIMIT, signal);
-      const name = path.slice(path.lastIndexOf("/") + 1);
       // A data: URL needs no revoking; the query cache drops it with the rest.
       return dataUrl(new Blob([blob], { type: imageType(name) ?? "" }));
     },
   });
-  if (q.data) return <ImageStrip images={[q.data]} />;
-  if (!online) return <span className={classes.dim}>Image · viewable while the session runs</span>;
-  if (q.isError) return <span className={classes.dim}>Couldn't load image: {q.error.message}</span>;
-  return <span className={classes.dim}>Loading image…</span>;
+  const label = inline?.alt ?? name;
+  if (broken) return <span className={classes.dim}>{label} · Couldn't decode image</span>;
+  if (q.data) return <ImageStrip images={[q.data]} inline={inline && { alt: label, name, onError: () => setBroken(true) }} />;
+  if (!online) return <span className={classes.dim}>{label} · viewable while the session runs</span>;
+  if (q.isError) return <span className={classes.dim}>{label} · Couldn't load image: {q.error.message}</span>;
+  return <span className={classes.dim}>{label} · Loading image…</span>;
 }
 
 function dataUrl(blob: Blob): Promise<string> {

@@ -3,7 +3,7 @@
 // scripts/screenshot-gallery.mjs. Run: pnpm screenshots
 import { expect, test, type Page } from "@playwright/test";
 import { DEMO_IMAGE, demoRecords, opsRecords } from "../src/components/chat/fixtures";
-import { createMock, linkAndOpen, MOCK_SERVER, swipeLeft, watchCsp, type RpcHandler } from "./mock";
+import { createMock, createMockWithReply, linkAndOpen, MOCK_SERVER, swipeLeft, watchCsp, type RpcHandler } from "./mock";
 
 const VIEWPORTS = [
   { name: "desktop", width: 1440, height: 900 },
@@ -14,6 +14,28 @@ for (const vp of VIEWPORTS) {
   test.describe(vp.name, () => {
     test.use({ viewport: { width: vp.width, height: vp.height } });
     const shot = (page: Page, name: string) => page.screenshot({ path: `screenshots/${vp.name}-${name}.png` });
+
+    test("Inline visuals", async ({ page }) => {
+      const violations = watchCsp(page);
+      const mock = createMockWithReply([
+        "The dashboard now shows the last reported charge level.",
+        "![Updated charging dashboard](sandbox:/tmp/charging.png)",
+        "The charger sends an update only when the level changes.",
+        "```mermaid\nflowchart LR\n A[Charger] -->|Update| B[API] --> C[Dashboard]\n```",
+      ].join("\n\n"));
+      await mock.install(page);
+      await linkAndOpen(page, mock);
+      await page.goto("/#/s/s2");
+      await expect(page.getByAltText("Updated charging dashboard")).toBeVisible();
+      const diagram = page.getByAltText("Mermaid diagram");
+      await expect(diagram).toBeVisible();
+      const light = await diagram.getAttribute("src");
+      await shot(page, "inline-visuals");
+      await page.emulateMedia({ colorScheme: "dark" });
+      await expect(diagram).not.toHaveAttribute("src", light!);
+      await shot(page, "inline-visuals-dark");
+      expect(violations).toEqual([]);
+    });
 
     test("Daybreak access", async ({ page }) => {
       const violations = watchCsp(page);
@@ -294,7 +316,7 @@ for (const vp of VIEWPORTS) {
       await page.keyboard.press("Escape");
       // Attaching an image in the composer.
       await page.locator('input[type="file"]').setInputFiles({ name: "boot.png", mimeType: "image/png", buffer: Buffer.from(DEMO_IMAGE, "base64") });
-      await page.getByLabel("Message").fill("Same screen after the rebuild");
+      await page.getByRole("textbox", { name: "Message", exact: true }).fill("Same screen after the rebuild");
       await expect(page.getByRole("button", { name: "Remove image 1" })).toBeVisible();
       await shot(page, "13-ops-attach");
       await page.getByRole("button", { name: "Send", exact: true }).click();
@@ -336,7 +358,7 @@ for (const vp of VIEWPORTS) {
       await page.getByRole("option", { name: /^Sonnet/ }).first().click();
       await page.waitForTimeout(250);
       await shot(page, "14c-ops-model-pending");
-      await page.getByLabel("Message").fill("Before you flash it:\n- keep /boot untouched\n- diff the module trees again\n- show me the initramfs size\n- then wait for my go\n\nThanks!");
+      await page.getByRole("textbox", { name: "Message", exact: true }).fill("Before you flash it:\n- keep /boot untouched\n- diff the module trees again\n- show me the initramfs size\n- then wait for my go\n\nThanks!");
       await page.waitForTimeout(250);
       await shot(page, "14d-ops-draft");
       await page.emulateMedia({ colorScheme: "dark" });
@@ -344,7 +366,7 @@ for (const vp of VIEWPORTS) {
       await shot(page, "14e-ops-draft-dark");
       await page.emulateMedia({ colorScheme: "light" });
       // Find in session: Cmd/Ctrl+F; a hit inside folded work opens its folds.
-      await page.getByLabel("Message").fill("");
+      await page.getByRole("textbox", { name: "Message", exact: true }).fill("");
       await page.locator('[aria-label="Conversation"]').click({ position: { x: 4, y: 4 } });
       await page.keyboard.press("ControlOrMeta+f");
       await page.getByRole("searchbox", { name: "Find in session" }).fill("mkinitfs");

@@ -21,8 +21,9 @@ test("link, list, open chat and send", async ({ page }) => {
   await page.getByText("Fix flaky login test").first().click();
   await expect(page.getByText("Can you find why the login test is flaky")).toBeVisible();
 
-  await page.getByLabel("Message").fill("ship it");
-  await page.getByLabel("Message").press("Enter");
+  const composer = page.getByRole("textbox", { name: "Message", exact: true });
+  await composer.fill("ship it");
+  await composer.press("Enter");
   await expect(page.getByText("ship it")).toBeVisible();
   await expect.poll(() => mock.sent.length).toBe(1);
   expect(mock.sent[0]!.localId).toMatch(/^[0-9a-f-]{36}$/);

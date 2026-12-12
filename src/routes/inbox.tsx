@@ -9,6 +9,7 @@ import { Check, CheckCheck, CircleHelp, Flag, Hand, Inbox, Mail, MailCheck, Mail
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { useAccount } from "@/app/auth";
 import { useNow, useStore } from "@/app/hooks";
+import { ImageSession } from "@/components/chat/tools/agent-session";
 import { Markdown } from "@/components/chat/markdown";
 import { useInbox } from "@/components/inbox/useInbox";
 import { useCompact } from "@/components/shell/nav";
@@ -318,7 +319,9 @@ function Thread({ item, state, after }: { item: InboxItem; state: InboxEntryStat
           </div>
           {m.body.trim() && (
             <div className={classes.agentBubble}>
-              <Markdown text={m.body} />
+              <ImageSession value={{ account, session: item.session }}>
+                <Markdown text={m.body} replyKey={item.key} />
+              </ImageSession>
             </div>
           )}
           {state?.reply && state.repliedAt && (

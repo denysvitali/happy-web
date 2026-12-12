@@ -6,13 +6,16 @@
 // never re-parses unchanged text. A streaming preview is split at stable
 // block boundaries; only its growing tail is parsed on each update. The
 // highlighter is loaded lazily on first fenced block.
-import { memo, useEffect, useState, type ComponentProps, type ReactElement } from "react";
-import renderMarkdown, { type Components, type ExtraProps, type Options } from "react-markdown";
+import { createContext, memo, use, useEffect, useState, type ComponentProps, type ReactElement } from "react";
+import renderMarkdown, { defaultUrlTransform, type Components, type ExtraProps, type Options } from "react-markdown";
 import { Check, ChevronDown, Info, Lightbulb, MessageSquareWarning, OctagonAlert, TriangleAlert, WrapText, type LucideIcon } from "lucide-react";
+import { imageType } from "@/lib/sync/files";
 import { IconButton } from "@/ui/IconButton";
 import remarkGfm from "remark-gfm";
 import { remarkAlerts, type AlertKind } from "./markdown-alerts";
 import { splitStable } from "./markdown-split";
+import { Mermaid } from "./mermaid";
+import { SessionImage } from "./tools/sessionImage";
 import { CopyIcon } from "./primitives";
 import { lineCount, lines } from "./text";
 import classes from "./chat.module.css";
@@ -57,7 +60,7 @@ const hText = (n: HNode): string => (n.type === "text" ? (n.value ?? "") : (n.ch
 const CODE_LINES = 20;
 const CODE_SHOWN = 16; // keep in step with .codeBody[data-clipped] max-height
 
-function CodeBlock({ node, children, ...rest }: ComponentProps<"pre"> & ExtraProps) {
+function CodeBlock({ node, children, growing, ...rest }: ComponentProps<"pre"> & ExtraProps & { growing?: boolean }) {
   const [wrap, setWrap] = useState(false);
   const [open, setOpen] = useState(false);
   const h = node as unknown as HNode | undefined;
@@ -70,7 +73,7 @@ function CodeBlock({ node, children, ...rest }: ComponentProps<"pre"> & ExtraPro
   const text = h ? hText(h).replace(/\n$/, "") : "";
   const n = lineCount(text);
   const long = n > CODE_LINES;
-  return (
+  const source = (
     <div className={classes.code}>
       <div className={classes.codeHead}>
         <span className={classes.codeLang}>{lang}</span>
@@ -99,6 +102,7 @@ function CodeBlock({ node, children, ...rest }: ComponentProps<"pre"> & ExtraPro
       )}
     </div>
   );
+  return !growing && lang?.toLowerCase() === "mermaid" ? <Mermaid key={text} text={text}>{source}</Mermaid> : source;
 }
 
 const ALERT: Record<AlertKind, [string, LucideIcon]> = {
@@ -125,7 +129,36 @@ function Div({ node: _node, children, ...p }: ComponentProps<"div"> & ExtraProps
   );
 }
 
+// Only Markdown image sources may use sandbox:. Never pass these URLs
+// through to the browser or relax react-markdown's link sanitization.
+const urlTransform: Options["urlTransform"] = (url, key, node) =>
+  node.tagName === "img" && key === "src" && url.startsWith("sandbox:/") ? url : defaultUrlTransform(url);
+
+function sandboxPath(src: string): string | undefined {
+  try {
+    const path = decodeURIComponent(src.slice("sandbox:".length).split(/[?#]/, 1)[0]!);
+    // The file RPC reads one absolute path per line from stdin.
+    if (path.startsWith("//") || /[\\\p{Cc}]/u.test(path) || path.split("/").includes("..")) return;
+    if (typeof imageType(path) === "string") return path;
+  } catch {
+    // Malformed percent encoding. Show the alt text.
+  }
+}
+
+// Cached Markdown trees are shared by text. Only a published agent reply
+// can read a file, and a new reply may have overwritten the same path.
+const ReplyKey = createContext<string | undefined>(undefined);
+
 const components: Components = {
+  img: function MarkdownImage({ node: _node, src, alt, ...p }) {
+    const replyKey = use(ReplyKey);
+    if (typeof src !== "string" || !src) return alt;
+    if (!src.startsWith("sandbox:/")) return <img {...p} src={src} alt={alt ?? ""} />;
+    const path = sandboxPath(src);
+    if (!path) return alt;
+    const label = alt || path.slice(path.lastIndexOf("/") + 1);
+    return replyKey ? <SessionImage path={path} inline={{ alt: label, replyKey }} /> : label;
+  },
   div: Div,
   a: ({ node: _node, ...p }) => <a {...p} target="_blank" rel="noopener noreferrer nofollow" />,
   pre: CodeBlock,
@@ -142,6 +175,8 @@ const components: Components = {
     </div>
   ),
 };
+// Leave the open streaming fence as source until the chunk stabilizes.
+const growingComponents: Components = { ...components, pre: (p) => <CodeBlock {...p} growing /> };
 const remarkPlugins = [remarkGfm, remarkAlerts];
 const noRehype: Plugin[] = [];
 
@@ -150,8 +185,8 @@ const noRehype: Plugin[] = [];
 const MAX_CACHED = 400;
 const caches = [new Map<string, ReactElement>(), new Map<string, ReactElement>()] as const;
 
-function parse(text: string, hl: Plugin | null): ReactElement {
-  return renderMarkdown({ children: text, remarkPlugins, rehypePlugins: hl ? [hl] : noRehype, skipHtml: true, components });
+function parse(text: string, hl: Plugin | null, renderers = components): ReactElement {
+  return renderMarkdown({ children: text, remarkPlugins, rehypePlugins: hl ? [hl] : noRehype, skipHtml: true, urlTransform, components: renderers });
 }
 
 function cached(text: string, hl: Plugin | null): ReactElement {
@@ -169,9 +204,15 @@ function cached(text: string, hl: Plugin | null): ReactElement {
 
 const hasFence = (t: string) => t.includes("```") || t.includes("~~~");
 
-export const Markdown = memo(function Markdown({ text, streaming }: { text: string; streaming?: boolean | undefined }) {
+export const Markdown = memo(function Markdown({ text, streaming, replyKey }: { text: string; streaming?: boolean; replyKey?: string }) {
   const hl = useHighlight(hasFence(text));
-  if (!streaming) return <div className={classes.prose}>{cached(text, hl)}</div>;
+  if (!streaming) {
+    return (
+      <div className={classes.prose}>
+        <ReplyKey value={replyKey}>{cached(text, hl)}</ReplyKey>
+      </div>
+    );
+  }
   const { stable, tail } = splitStable(text);
   return (
     <div className={classes.prose}>
@@ -181,7 +222,7 @@ export const Markdown = memo(function Markdown({ text, streaming }: { text: stri
         </div>
       ))}
       <div className={classes.chunk} data-tail>
-        {parse(tail, hl)}
+        {parse(tail, hl, growingComponents)}
       </div>
     </div>
   );

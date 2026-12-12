@@ -48,6 +48,22 @@ Starting a local session shows other active sessions using the same directory on
 that machine, based on session metadata. Separate checkouts and Kubernetes pods
 are excluded.
 
+## Inline visuals
+
+Agent replies can include screenshots with Markdown such as
+`![Updated charging dashboard](sandbox:/tmp/charging.png)`. Use the absolute
+path on the session machine, with spaces encoded as `%20`. Happy reads the file
+when you view the reply, so the session must be running and the file must still
+exist. Images up to 64 MiB open in the same viewer as attachments.
+
+For diagrams, use a fenced `mermaid` block. Happy renders it locally and keeps
+the source available to copy. If rendering fails, the source stays visible.
+
+```mermaid
+flowchart LR
+  Charger --> API --> Dashboard
+```
+
 ## Keyboard shortcuts
 
 `Cmd/Ctrl+K` command palette (sessions and actions), `?` cheat-sheet, `/` search sessions,

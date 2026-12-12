@@ -8,7 +8,7 @@ import { useAccount } from "@/app/auth";
 import { useNow, useSessions, useStore } from "@/app/hooks";
 import { statusOf } from "@/app/status";
 import { BlockView, type PermissionHandler } from "@/components/chat/blocks";
-import { AgentSession } from "@/components/chat/tools/agent-session";
+import { AgentSession, ImageSession } from "@/components/chat/tools/agent-session";
 import { gapOf, useChat, useChatView } from "@/components/chat/transcript";
 import { Composer } from "@/components/chat/composer";
 import { useSessionSwitch } from "@/components/session/hooks";
@@ -557,7 +557,9 @@ export function ChatScreen() {
       <ResendContext.Provider value={session.archived ? null : resend}>
         {store && view ? (
           <AgentSession.Provider value={session.id}>
-            <Messages store={store} view={view} onPermission={onPermission} working={status === "thinking"} online={online} offline={offline} notice={notice} find={find} />
+            <ImageSession value={{ account, session }}>
+              <Messages store={store} view={view} onPermission={onPermission} working={status === "thinking"} online={online} offline={offline} notice={notice} find={find} />
+            </ImageSession>
           </AgentSession.Provider>
         ) : (
           <div className={classes.scroller}>

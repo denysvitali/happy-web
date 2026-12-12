@@ -10,7 +10,7 @@ import { useSessions } from "@/app/hooks";
 import { BlockView, type PermissionHandler } from "@/components/chat/blocks";
 import { Markdown } from "@/components/chat/markdown";
 import { AgentGlyph, AgentStatusLabel, AgentTime } from "@/components/chat/tools/agent";
-import { AgentSession } from "@/components/chat/tools/agent-session";
+import { AgentSession, ImageSession } from "@/components/chat/tools/agent-session";
 import { agentInfo, agentMeta, agentStatus } from "@/components/chat/tools/format";
 import { gapOf, useChat, useChatView } from "@/components/chat/transcript";
 import chat from "@/components/chat/chat.module.css";
@@ -87,7 +87,7 @@ export function AgentScreen() {
   const meta = agentMeta(info, agent.children);
   const blocks = agent.children;
   return (
-    <>
+    <ImageSession value={session && { account, session }}>
       <header className={chat.header}>
         {back}
         <AgentGlyph info={info} kind={status === "failed" ? "error" : "agent"} size={15} />
@@ -146,7 +146,7 @@ export function AgentScreen() {
             <section className={classes.section}>
               <h2 className={classes.label}>{status === "failed" ? "Error" : "Answer"}</h2>
               <div className={classes.answer} data-status={status}>
-                <Markdown text={info.resultText} />
+                <Markdown text={info.resultText} replyKey={agent.key} />
               </div>
             </section>
           )}
@@ -157,6 +157,6 @@ export function AgentScreen() {
           )}
         </div>
       </div>
-    </>
+    </ImageSession>
   );
 }

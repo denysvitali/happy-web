@@ -6,18 +6,26 @@ import classes from "./chat.module.css";
 
 const Lightbox = lazy(() => import("./lightbox"));
 
+interface ImageStripProps {
+  images: string[];
+  align?: "start" | "end";
+  onRemove?: (i: number) => void;
+  /** A single image in Markdown. Keep the markup valid inside a paragraph. */
+  inline?: { alt: string; name: string; onError: () => void };
+}
+
 /** Row of thumbnails; tap one to see it full size. `onRemove` turns them
  * into removable composer chips. */
-export function ImageStrip({ images, align = "start", onRemove }: { images: string[]; align?: "start" | "end"; onRemove?: (i: number) => void }) {
+export function ImageStrip({ images, align = "start", onRemove, inline }: ImageStripProps) {
   const [shown, setShown] = useState(0);
   const [opened, setOpened] = useState(false);
   const opener = useRef<HTMLElement | null>(null);
   const [loaded, setLoaded] = useState(false);
   return (
     <>
-      <div className={classes.images} data-align={align} data-editable={onRemove ? true : undefined}>
+      <span className={classes.images} data-inline={inline ? true : undefined} data-align={align} data-editable={onRemove ? true : undefined}>
         {images.map((src, i) => (
-          <div key={i} className={classes.thumb}>
+          <span key={i} className={classes.thumb}>
             <button
               type="button"
               className={classes.thumbButton}
@@ -27,21 +35,21 @@ export function ImageStrip({ images, align = "start", onRemove }: { images: stri
                 setShown(i);
                 setOpened(true);
               }}
-              aria-label={`View image ${i + 1}`}
+              aria-label={inline ? `View image: ${inline.alt}` : `View image ${i + 1}`}
             >
-              <img src={src} alt="" />
+              <img src={src} alt={inline?.alt ?? ""} onError={inline?.onError} />
             </button>
             {onRemove && (
               <button type="button" className={classes.thumbRemove} onClick={() => onRemove(i)} aria-label={`Remove image ${i + 1}`}>
                 <X size={11} strokeWidth={3} />
               </button>
             )}
-          </div>
+          </span>
         ))}
-      </div>
+      </span>
       {loaded && (
         <Suspense fallback={null}>
-          <Lightbox images={images} index={Math.min(shown, images.length - 1)} opened={opened} onIndex={setShown} onClose={() => setOpened(false)} onClosed={() => opener.current?.focus()} />
+          <Lightbox images={images} names={inline ? [inline.name] : undefined} index={Math.min(shown, images.length - 1)} opened={opened} onIndex={setShown} onClose={() => setOpened(false)} onClosed={() => opener.current?.focus()} />
         </Suspense>
       )}
     </>

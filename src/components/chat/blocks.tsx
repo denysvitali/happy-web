@@ -107,7 +107,7 @@ function BlockSwitch({ b, onPermission }: ViewProps) {
     case "text":
       return (
         <div className={`${classes.agentText} ${classes.hoverable}`} tabIndex={-1} data-bkey={b.key} data-streaming={b.streaming || undefined}>
-          <Markdown text={b.text} streaming={b.streaming} />
+          <Markdown text={b.text} streaming={b.streaming} replyKey={b.key} />
           {!b.streaming && <MessageActions at={b.at} text={b.text} model={b.model} />}
         </div>
       );

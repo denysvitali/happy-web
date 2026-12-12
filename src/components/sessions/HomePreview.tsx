@@ -2,6 +2,7 @@ import { Button, Skeleton } from "@mantine/core";
 import { useQuery } from "@tanstack/react-query";
 import { ArrowUpRight, Check } from "lucide-react";
 import { lazy, Suspense, useState } from "react";
+import { ImageSession } from "@/components/chat/tools/agent-session";
 import { ProjectSwatch } from "@/components/status";
 import type { Account } from "@/lib/sync/account";
 import type { HomeEvent } from "@/lib/sync/home";
@@ -15,13 +16,13 @@ import classes from "./homePreview.module.css";
 
 const Markdown = lazy(() => import("@/components/chat/markdown").then(({ Markdown }) => ({ default: Markdown })));
 
-function Excerpt({ text, limit = 420, markdown }: { text: string; limit?: number; markdown?: boolean }) {
+function Excerpt({ text, limit = 420, replyKey }: { text: string; limit?: number; replyKey?: string }) {
   const [expanded, setExpanded] = useState(false);
   const long = text.length > limit;
   const visible = long && !expanded ? `${text.slice(0, limit).trimEnd()}…` : text;
   return (
     <div className={classes.excerpt}>
-      {markdown ? <Suspense fallback={visible}><Markdown text={visible} /></Suspense> : visible}
+      {replyKey ? <Suspense fallback={visible}><Markdown text={visible} replyKey={replyKey} /></Suspense> : visible}
       {long && (
         <button type="button" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
           {expanded ? "Show less" : "Show more"}
@@ -48,6 +49,7 @@ function Context({ view, event, account }: { view: SessionView; event: HomeEvent
   });
   const request = previous?.trim();
   const result = latest && !latest.mine && latest.at > (turn?.updatedAt ?? 0) ? latest.text : turn?.text;
+  const replyKey = `home:${item.lastSeq}`;
   const todos = sessionTodos(item.meta.todos);
 
   // Only a turn-based question may use the full last turn in place of its
@@ -103,13 +105,13 @@ function Context({ view, event, account }: { view: SessionView; event: HomeEvent
         )}
         <section>
           <h4 data-alert={event.flag ? true : undefined}>{title}</h4>
-          <Excerpt text={text} markdown={!view.pending && !inbox && !event.flag && !latest?.mine} />
-          {inbox && inbox.body && inbox.body !== text && <Excerpt text={inbox.body} markdown />}
+          <Excerpt text={text} replyKey={!view.pending && !inbox && !event.flag && !latest?.mine ? replyKey : undefined} />
+          {inbox && inbox.body && inbox.body !== text && <Excerpt text={inbox.body} replyKey={event.key} />}
         </section>
         {result && !inbox && !question && result !== text && result !== todos?.current && (
           <section>
             <h4>Last agent update</h4>
-            <Excerpt text={result} limit={200} markdown />
+            <Excerpt text={result} limit={200} replyKey={replyKey} />
           </section>
         )}
         {todos && (
@@ -139,7 +141,9 @@ export function HomePreview({ view, event, account, close, onOpen, onDone }: Pre
   return (
     <>
       <SheetBody>
-        <Context view={view} event={event} account={account} />
+        <ImageSession value={{ account, session: view.item }}>
+          <Context view={view} event={event} account={account} />
+        </ImageSession>
         <HomeReply account={account} view={view} event={event} onSent={close} />
       </SheetBody>
       <SheetFooter>

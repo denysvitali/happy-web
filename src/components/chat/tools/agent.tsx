@@ -147,7 +147,7 @@ export const AgentCard = memo(
         )}
         {info.resultText && (
           <div className={classes.agentResult} data-status={status}>
-            <Markdown text={info.resultText} />
+            <Markdown text={info.resultText} replyKey={b.key} />
           </div>
         )}
         {waiting.length > 0 && <div className={classes.agentWaiting}>{renderChildren(waiting)}</div>}

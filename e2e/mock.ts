@@ -14,12 +14,12 @@ export const MOCK_SERVER = "https://mock.happy.test";
 const MOCK_CHUNK = 768 * 1024;
 /** Big enough to take the streamed-download path (files.ts SPOOL_FROM). */
 export const BIG_FILE_SIZE = 128 * 1024 * 1024 + 123;
+const png = Buffer.from(DEMO_IMAGE, "base64");
+const mockPng = { size: png.length, read: (start: number, len: number) => png.subarray(start, start + len) };
 /** Files the mocked `bash` serves; firmware.bin is all zeros, made on demand. */
 const MOCK_FILES: Record<string, { size: number; read(start: number, len: number): Buffer }> = {
-  "/home/denys/src/app/dist/screenshot.png": (() => {
-    const png = Buffer.from(DEMO_IMAGE, "base64");
-    return { size: png.length, read: (start, len) => png.subarray(start, start + len) };
-  })(),
+  "/home/denys/src/app/dist/screenshot.png": mockPng,
+  "/tmp/charging.png": mockPng,
   "/home/denys/src/app/dist/firmware.bin": { size: BIG_FILE_SIZE, read: (_, len) => Buffer.alloc(len) },
 };
 
@@ -517,6 +517,14 @@ export function createMock() {
   }
 
   return { install, sent, rpcCalls, archives, approvals, socketAuth: () => socketAuth, setSocketUp, enc, dec, sessions, machines, messages, secret, kv, settings };
+}
+
+export function createMockWithReply(fullText: string) {
+  const mock = createMock();
+  const record = { role: "agent", content: { type: "codex", data: { type: "model-output", fullText } } };
+  mock.messages.s2 = [{ id: "reply", seq: 1, createdAt: Date.now(), localId: null, content: mock.enc(record) }];
+  mock.sessions.find((s) => s.id === "s2")!.lastSeq = 1;
+  return mock;
 }
 
 export function watchCsp(page: Page): string[] {
