@@ -1,12 +1,12 @@
 import { Popover } from "@mantine/core";
-import { AlarmClock, ChartNoAxesColumn, ChevronRight, ExternalLink, RefreshCw, RotateCcw } from "lucide-react";
+import { ChartNoAxesColumn, ChevronRight, ExternalLink, RefreshCw } from "lucide-react";
 import { useState } from "react";
 import { useAccount } from "@/app/auth";
 import { useNow } from "@/app/hooks";
 import { openUsage } from "@/components/account/open";
-import type { Account } from "@/lib/sync/account";
+import type { Account, SessionItem } from "@/lib/sync/account";
 import { UsageFailure, availableResets, formatResetIn, headlineWindow, resetCountdown, shortWindowLabel, usageLevel, type UsageProvider, type UsageWindow } from "@/lib/sync/usage";
-import type { useUsageLimits, usePlanUsage } from "./hooks";
+import { useUsageLimits, type usePlanUsage } from "./hooks";
 import classes from "./session.module.css";
 
 const USAGE_PROVIDER_NAME: Record<UsageProvider, string> = {
@@ -21,33 +21,11 @@ const expiryTime = new Intl.DateTimeFormat(undefined, {
   month: "short", day: "numeric", hour: "numeric", minute: "2-digit", timeZoneName: "short",
 });
 const manageResetsUrl = "https://chatgpt.com/settings/usage";
-type PlanUsage = ReturnType<typeof useUsageLimits>;
 
 function urgency(expiresAt: number | undefined, now: number) {
   if (!expiresAt) return;
   const hours = (expiresAt - now) / 3_600_000;
   return hours <= 1 ? "critical" : hours <= 24 ? "warn" : undefined;
-}
-
-export function ResetNotice({ usage }: { usage: PlanUsage }) {
-  const { query, now, online } = usage;
-  const resets = availableResets(query.data?.resets, now);
-  if (!resets) return null;
-  const { count, dated } = resets;
-  const next = dated[0]?.expiresAt;
-  const level = urgency(next, now);
-  const Icon = level ? AlarmClock : RotateCcw;
-  return (
-    <a className={classes.resetNotice} data-urgency={level} href={manageResetsUrl} target="_blank" rel="noopener noreferrer">
-      <Icon size={16} />
-      <span>
-        {count} Codex {count === 1 ? "reset" : "resets"}
-        {next ? ` · ${count > 1 ? "Next expires" : "Expires"} in ${resetCountdown(next, now)}` : " available"}
-        {(!online || query.isError || query.isPaused) && " · Last known"}
-      </span>
-      <ExternalLink size={14} aria-label="Manage in ChatGPT" />
-    </a>
-  );
 }
 
 function ResetDetails({ resets, now }: { resets: NonNullable<ReturnType<typeof availableResets>>; now: number }) {
@@ -163,16 +141,23 @@ export function UsageCard({ account, query, provider, machineId, online, title, 
   );
 }
 
-export function UsageMeter({ usage }: { usage: PlanUsage }) {
+export function UsageMeter({ session }: { session: SessionItem }) {
   const account = useAccount();
-  const { query, provider, machineId, online } = usage;
+  const { query, provider, machineId, online, now } = useUsageLimits(session);
   const [opened, setOpened] = useState(false);
   if (!provider || !machineId) return null;
   const u = query.data;
   const head = u && headlineWindow(u);
   const pct = head ? Math.round(head.percent) : undefined;
   const stale = !online || query.isError || query.isPaused;
-  const who = USAGE_PROVIDER_NAME[provider];
+  const usageLabel = `${USAGE_PROVIDER_NAME[provider]} ${head ? `${head.label} usage ${pct}%` : "plan usage"}`;
+  const resets = availableResets(u?.resets, now);
+  const next = resets?.dated[0]?.expiresAt;
+  const resetLabel = resets && [
+    `${resets.count} ${resets.count === 1 ? "reset" : "resets"} available`,
+    next && `${resets.count > 1 ? "Next expires" : "Expires"} in ${resetCountdown(next, now)}`,
+    stale && "Last known",
+  ].filter(Boolean).join(" · ");
   return (
     <Popover opened={opened} onChange={setOpened} position="top-end" width="min(300px, calc(100vw - 16px))" shadow="md" radius="md" withinPortal trapFocus returnFocus>
       <Popover.Target>
@@ -182,9 +167,12 @@ export function UsageMeter({ usage }: { usage: PlanUsage }) {
           data-level={u?.limitReached ? "critical" : head && usageLevel(head.percent)}
           data-open={opened || undefined}
           onClick={() => setOpened((o) => !o)}
-          aria-label={`${who} ${head ? `${head.label} usage ${pct}%` : "plan usage"}${stale ? " · refresh unavailable" : ""}`}
+          title={resetLabel}
+          aria-label={[usageLabel, resetLabel, stale && "refresh unavailable"].filter(Boolean).join(" · ")}
         >
-          <ChartNoAxesColumn size={15} className={classes.meterIcon} />
+          <ChartNoAxesColumn size={15} className={classes.meterIcon} data-reset={resets && (urgency(next, now) ?? "available")} aria-hidden="true">
+            {resets && <circle cx="5" cy="6" r="3.5" fill="currentColor" stroke="none" />}
+          </ChartNoAxesColumn>
           {head && <span className={classes.meterLabel}>{shortWindowLabel(head.label)}</span>}
           <span>{head ? `${pct}%` : query.isFetching ? "…" : "—"}{stale && "!"}</span>
         </button>
