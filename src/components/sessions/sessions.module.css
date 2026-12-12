@@ -35,6 +35,56 @@
 .filterChip:hover { background: var(--happy-accent-tint-hover); }
 .filterChip:focus-visible { outline: none; box-shadow: var(--happy-focus-ring); }
 
+.scopes {
+  display: flex;
+  flex-shrink: 0;
+  gap: 2px;
+  margin: 0 12px 8px;
+  padding: 3px;
+  border-radius: var(--happy-radius-md);
+  background: var(--happy-fill-3);
+}
+.scopes button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  flex: 1 0 auto;
+  min-height: 28px;
+  padding: 0 3px;
+  border: 0;
+  border-radius: var(--happy-radius-sm);
+  background: transparent;
+  color: var(--happy-label-2);
+  font: inherit;
+  font-size: var(--happy-text-footnote);
+  font-weight: 600;
+  cursor: pointer;
+  transition: background var(--happy-dur-fast);
+}
+.scopes button:hover { background: var(--happy-hover); }
+.scopes button[aria-pressed="true"] {
+  color: var(--happy-label);
+  background: var(--happy-surface-raised);
+  box-shadow: var(--happy-shadow-sm);
+}
+.scopes button:focus-visible { outline: none; box-shadow: var(--happy-focus-ring); }
+.scopes span {
+  min-width: 16px;
+  padding: 0 4px;
+  border-radius: var(--happy-radius-pill);
+  background: var(--happy-accent-tint);
+  color: var(--happy-accent);
+  font-size: var(--happy-text-caption);
+  font-variant-numeric: tabular-nums;
+}
+@container (width < 270px) {
+  .scopes { margin-inline: 8px; }
+  .scopes button { font-size: var(--happy-text-caption); gap: 3px; }
+}
+.scopes [data-scope="attention"] span { color: var(--happy-orange-ink); background: var(--happy-orange-tint); }
+.row[data-attention] .rowMeta { color: var(--happy-orange-ink); }
+
 /* ---- List ---- */
 .list {
   flex: 1;
@@ -62,16 +112,18 @@
 /* "New session in this directory…": hover-revealed trigger, like .rowActions.
    Shifted left: touch hit-area ::after (6px past the button) must stay in
    the list's padding — see the swipe spec. */
-.headerActions {
+.groupHeader .headerActions {
   position: absolute;
-  top: 50%;
+  inset-block: 0;
   right: 6px;
-  transform: translateY(-50%);
+  margin-block: auto;
   opacity: 0;
   transition: opacity var(--happy-dur-fast) var(--happy-ease-out);
 }
-.groupHeader:hover .headerActions,
-.groupHeader[data-menu] .headerActions {
+.groupHeader:has(.headerActions) { padding-right: 32px; }
+@media (hover: none) { .groupHeader .headerActions { opacity: 1; } }
+.groupHeader:focus-within .headerActions,
+.groupHeader:hover .headerActions {
   opacity: 1;
 }
 
@@ -274,6 +326,8 @@
 /* ---- Phone: an inset-grouped list (one rounded card per group). ---- */
 @media (width < $mantine-breakpoint-sm) {
   .toolbar { padding: 0 12px 12px 16px; }
+  .scopes { margin: 0 16px 8px; }
+  .scopes button { min-height: 34px; font-size: var(--happy-text-subhead); }
   .filterButton { --ib-size: 38px; --ib-color: var(--happy-accent); }
   .chips { padding: 0 16px 12px; }
   .list { padding: 0 0 calc(24px + env(safe-area-inset-bottom)); }

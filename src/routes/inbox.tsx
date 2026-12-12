@@ -22,7 +22,7 @@ import { BackButton, NavBar } from "@/ui/NavBar";
 import { showUndo } from "@/ui/undoToast";
 import classes from "./inbox.module.css";
 
-type Folder = "inbox" | "done";
+type Folder = "inbox" | "reply" | "done";
 /** Survives list ⇄ thread navigation on phones (the route remounts). */
 const folderStore = new Store<Folder>("inbox");
 
@@ -55,17 +55,35 @@ export function InboxScreen() {
   const compact = useCompact();
   const { items, states, loading } = useInbox();
   const folder = useStore(folderStore);
-  const visible = useMemo(() => items.filter((i) => !!states.get(i.key)?.done === (folder === "done")), [items, states, folder]);
-  const openCount = useMemo(() => items.filter((i) => !states.get(i.key)?.done).length, [items, states]);
+  const folders = useMemo(() => {
+    const lists: Record<Folder, InboxItem[]> = { inbox: [], reply: [], done: [] };
+    for (const item of items) {
+      const state = states.get(item.key);
+      lists[state?.done ? "done" : "inbox"].push(item);
+      if (needsReply(item, state)) lists.reply.push(item);
+    }
+    return lists;
+  }, [items, states]);
+  const visible = folders[folder];
+  // Resolve the thread independently of its filter. A sent reply removes the
+  // row from Needs reply while the conversation stays open for follow-ups.
   const selected = selectedKey ? items.find((i) => i.key === selectedKey) : undefined;
+  const opened = useRef<string | undefined>(undefined);
+  useEffect(() => {
+    // A deep link can land outside the last folder. Only switch on opening,
+    // never when the user files, replies, or changes filters in the split view.
+    if (!selected || opened.current === selected.key) return;
+    opened.current = selected.key;
+    if (!visible.includes(selected)) folderStore.set(states.get(selected.key)?.done ? "done" : "inbox");
+  }, [selected, states, visible]);
   // Where filing the open message lands: the next one in the list (desktop), else the list.
   const at = visible.findIndex((i) => i.key === selectedKey);
-  const after = compact || at < 0 ? undefined : (visible[at + 1] ?? visible[at - 1]);
+  const after = at >= 0 ? (visible[at + 1] ?? visible[at - 1]) : folder === "reply" ? visible[0] : undefined;
 
-  const list = <MessageList folder={folder} openCount={openCount} items={visible} states={states} selectedKey={selectedKey} loading={loading} />;
+  const list = <MessageList folder={folder} openCount={folders.inbox.length} replyCount={folders.reply.length} items={visible} states={states} selectedKey={selectedKey} loading={loading} />;
   if (compact) {
     if (!selectedKey) return <div className={classes.single}>{list}</div>;
-    return <div className={classes.single}>{selected ? <Thread item={selected} state={states.get(selected.key)} after={undefined} /> : <Missing loading={loading} />}</div>;
+    return <div className={classes.single}>{selected ? <Thread key={selected.key} item={selected} state={states.get(selected.key)} after={undefined} /> : <Missing loading={loading} />}</div>;
   }
   return (
     <div className={classes.split}>
@@ -94,7 +112,7 @@ function Missing({ loading }: { loading: boolean }) {
   );
 }
 
-function MessageList(p: { folder: Folder; openCount: number; items: InboxItem[]; states: ReadonlyMap<string, InboxEntryState>; selectedKey: string | undefined; loading: boolean }) {
+function MessageList(p: { folder: Folder; openCount: number; replyCount: number; items: InboxItem[]; states: ReadonlyMap<string, InboxEntryState>; selectedKey: string | undefined; loading: boolean }) {
   const now = useNow();
   const triage = useAccount().inbox;
   const markAll = () => {
@@ -116,15 +134,16 @@ function MessageList(p: { folder: Folder; openCount: number; items: InboxItem[];
         }
       />
       <div className={classes.listHead}>
-        <p className={classes.subtitle}>Only goals reached, decisions and blockers from your agents.</p>
         <SegmentedControl
           fullWidth
           size="xs"
+          classNames={{ control: classes.segment, label: classes.segmentLabel }}
           aria-label="Folder"
           value={p.folder}
           onChange={(v) => folderStore.set(v as Folder)}
           data={[
             { value: "inbox", label: p.openCount > 0 ? `Inbox · ${p.openCount}` : "Inbox" },
+            { value: "reply", label: `Needs reply · ${p.replyCount}` },
             { value: "done", label: "Done" },
           ]}
         />
@@ -132,13 +151,15 @@ function MessageList(p: { folder: Folder; openCount: number; items: InboxItem[];
       {p.items.length === 0 && !p.loading ? (
         p.folder === "inbox" ? (
           <EmptyState icon={<MailCheck size={20} strokeWidth={1.75} />} tone="gray" title="You're all caught up" message="Agents write here only when they reach a goal or need a decision from you." />
+        ) : p.folder === "reply" ? (
+          <EmptyState icon={<MailCheck size={20} strokeWidth={1.75} />} tone="green" title="No replies pending" message="Questions and blockers stay here until you reply or mark them as done." />
         ) : (
           <EmptyState icon={<CheckCheck size={20} strokeWidth={1.75} />} tone="gray" title="Nothing marked done" message="Messages you mark as done are kept here." />
         )
       ) : (
-        <ul className={classes.list}>
+        <ul className={classes.list} data-folder={p.folder}>
           {p.items.map((item) => (
-            <MessageRow key={item.key} item={item} state={p.states.get(item.key)} selected={item.key === p.selectedKey} now={now} />
+            <MessageRow key={item.key} item={item} state={p.states.get(item.key)} selected={item.key === p.selectedKey} now={now} showReplyTag={p.folder === "inbox"} />
           ))}
         </ul>
       )}
@@ -146,10 +167,11 @@ function MessageList(p: { folder: Folder; openCount: number; items: InboxItem[];
   );
 }
 
-function MessageRow({ item, state, selected, now }: { item: InboxItem; state: InboxEntryState | undefined; selected: boolean; now: number }) {
+function MessageRow({ item, state, selected, now, showReplyTag }: { item: InboxItem; state: InboxEntryState | undefined; selected: boolean; now: number; showReplyTag: boolean }) {
   const triage = useAccount().inbox;
   const m = item.message;
   const unread = !state?.read && !state?.done;
+  const waiting = showReplyTag && needsReply(item, state);
   const Icon = KIND_ICON[m.kind];
   return (
     <li className={classes.row} data-selected={selected || undefined} data-unread={unread || undefined}>
@@ -171,10 +193,10 @@ function MessageRow({ item, state, selected, now }: { item: InboxItem; state: In
             </span>
           </span>
           <span className={classes.rowSubject}>{m.subject}</span>
-          {(m.body || needsReply(item, state) || state?.repliedAt) && (
+          {(m.body || waiting || state?.repliedAt) && (
             <span className={classes.rowBottom}>
               <span className={classes.rowPreview}>{m.body.replace(/\s+/g, " ")}</span>
-              {needsReply(item, state) ? <span className={classes.tag} data-tone="reply">Needs reply</span> : state?.repliedAt ? <span className={classes.tag}>Replied</span> : null}
+              {waiting ? <span className={classes.tag} data-tone="reply">Needs reply</span> : state?.repliedAt ? <span className={classes.tag}>Replied</span> : null}
             </span>
           )}
         </span>
@@ -196,6 +218,7 @@ function Thread({ item, state, after }: { item: InboxItem; state: InboxEntryStat
   const m = item.message;
   const [draft, setDraft] = useState("");
   const [sending, setSending] = useState(false);
+  const sentReply = useRef<HTMLDivElement>(null);
 
   // Opening a message reads it.
   useEffect(() => triage.markRead(item.key), [triage, item.key]);
@@ -208,7 +231,12 @@ function Thread({ item, state, after }: { item: InboxItem; state: InboxEntryStat
       await account.sendText(item.session, replyText(m, reply));
       triage.recordReply(item.key, reply);
       setDraft("");
-      notifications.show({ message: `Reply sent to ${item.sessionTitle}`, autoClose: 2500 });
+      // Keep confirmation in the thread so a toast doesn't cover the back
+      // button on phones. Still notify if the user left while sending.
+      requestAnimationFrame(() => {
+        if (sentReply.current) sentReply.current.scrollIntoView({ block: "nearest" });
+        else notifications.show({ message: `Reply sent to ${item.sessionTitle}`, autoClose: 2500 });
+      });
     } catch (e) {
       notifications.show({ color: "red", title: "Couldn't send your reply. Try again.", message: e instanceof Error ? e.message : String(e) });
     } finally {
@@ -294,7 +322,7 @@ function Thread({ item, state, after }: { item: InboxItem; state: InboxEntryStat
             </div>
           )}
           {state?.reply && state.repliedAt && (
-            <div className={classes.userBubble}>
+            <div ref={sentReply} className={classes.userBubble} role="status">
               <div className={classes.userMeta}>You · {fullDate(state.repliedAt)}</div>
               <div className={classes.userText}>{state.reply}</div>
             </div>

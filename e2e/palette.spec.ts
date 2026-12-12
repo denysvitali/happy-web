@@ -1,5 +1,6 @@
 import { expect, test } from "@playwright/test";
-import { createMock, linkAndOpen, watchCsp } from "./mock";
+import { demoRecords, opsRecords } from "../src/components/chat/fixtures";
+import { createMock, linkAndOpen, MOCK_SERVER, watchCsp } from "./mock";
 
 async function open(page: import("@playwright/test").Page) {
   const mock = createMock();
@@ -118,4 +119,89 @@ test("Esc that dismisses a dropdown does not also leave the session", async ({ p
   await page.keyboard.press("Escape");
   await expect(page.getByRole("listbox")).toHaveCount(0);
   await expect(page).toHaveURL(/#\/s\/s1$/);
+});
+
+test("overview previews requests and follows Inbox questions through a reply", async ({ page }) => {
+  const violations = watchCsp(page);
+  await open(page);
+  const home = page.getByRole("main");
+  const needs = home.getByRole("button", { name: "Needs you 4" });
+  await needs.click();
+  await expect(needs).toHaveAttribute("aria-pressed", "true");
+  await expect(home.getByRole("article")).toHaveCount(4);
+  await expect(home.getByText(/Flash the rebuilt image now/)).toBeVisible();
+  await expect(home.getByRole("link", { name: /Fix flaky login/ })).toHaveAttribute("href", "#/s/s1");
+  await home.getByRole("link", { name: /Should the daemon reconnect/ }).click();
+  await expect(page).toHaveURL(/#\/inbox\/r4\/i-sleep$/);
+  const views = page.getByRole("group", { name: "Session views" });
+  await expect(views.getByRole("button", { name: "Needs you 4" })).toBeVisible();
+  await page.getByRole("button", { name: "Wait for the network" }).click();
+  await expect(views.getByRole("button", { name: "Needs you 3" })).toBeVisible();
+  await page.getByRole("link", { name: "Happy overview" }).click();
+  await expect(home.getByRole("button", { name: "Needs you 3" })).toBeVisible();
+  await expect(home.getByText(/Should the daemon reconnect/)).toHaveCount(0);
+  expect(violations).toEqual([]);
+});
+
+test("phone focus views reach hidden sessions and preserve folder collapse", async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 680 });
+  await open(page);
+  const list = page.getByRole("navigation", { name: "Sessions" });
+  const folder = list.getByRole("button", { name: /^Web client,/ });
+  const target = list.getByRole("link", { name: /Phone push navigation/ });
+  await folder.click();
+  await expect(target).toHaveCount(0);
+  await page.getByRole("button", { name: "Needs you 4" }).click();
+  await expect(list.getByRole("link")).toHaveCount(4);
+  await expect(target).toHaveAttribute("href", "#/inbox/r5/i-push");
+  await page.getByRole("button", { name: "All", exact: true }).click();
+  await expect(folder).toHaveAttribute("aria-expanded", "false");
+  await expect(target).toHaveCount(0);
+  await list.getByRole("link", { name: /Fix flaky login/ }).click();
+  await page.getByRole("button", { name: /Switch session/ }).click();
+  const dialog = page.getByRole("dialog", { name: "Command palette" });
+  await dialog.getByRole("combobox").fill("terraform");
+  await dialog.getByRole("option").click();
+  await expect(page).toHaveURL(/#\/s\/s3$/);
+});
+
+test("brackets follow search results and slash works with the folded rail", async ({ page }) => {
+  await open(page);
+  await page.keyboard.press("/");
+  const search = page.getByRole("searchbox", { name: "Search sessions" });
+  await expect(search).toBeFocused();
+  await search.fill("web client");
+  const results = page.getByRole("navigation", { name: "Sessions" }).getByRole("link");
+  await expect(results).toHaveCount(1);
+  await search.press("Enter");
+  await expect(page).toHaveURL(/#\/s\/s2$/);
+  await page.locator("body").press("]");
+  await expect(page).toHaveURL(/#\/s\/s2$/);
+  await page.getByRole("button", { name: "Hide sidebar" }).click();
+  await page.locator("body").press("/");
+  await expect(page.getByRole("dialog", { name: "Command palette" })).toBeVisible();
+});
+
+test("New session in this directory opens the local project", async ({ page }) => {
+  await open(page);
+  await page.getByRole("button", { name: "New session in this directory" }).first().click();
+  await expect(page.getByRole("dialog").getByLabel("Directory")).toHaveValue("/home/denys/src/dotfiles");
+});
+
+test("unread session counts follow read state, independently of outstanding requests", async ({ page }) => {
+  const mock = createMock();
+  await mock.install(page);
+  await page.addInitScript(
+    ([key, seen]) => localStorage.getItem(key) ?? localStorage.setItem(key, seen),
+    [`happy.seen:${MOCK_SERVER}`, JSON.stringify({ s1: demoRecords.length - 20, s6: opsRecords.length - 30 })] as const,
+  );
+  await linkAndOpen(page, mock);
+  const sidebar = page.getByRole("complementary");
+  await sidebar.getByRole("button", { name: "Unread 2" }).click();
+  const list = sidebar.getByRole("navigation", { name: "Sessions" });
+  await expect(list.getByRole("link")).toHaveCount(2);
+  await list.getByRole("link", { name: /Fix flaky login/ }).click();
+  await expect(sidebar.getByRole("button", { name: "Unread 1" })).toHaveAttribute("aria-pressed", "true");
+  await expect(list.getByRole("link")).toHaveCount(1);
+  await expect(sidebar.getByRole("button", { name: "Needs you 4" })).toBeVisible();
 });

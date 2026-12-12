@@ -409,3 +409,31 @@ describe("lifecycleNotice", () => {
     expect(lifecycleNotice({ lifecycleState: "archived", lifecycleStateError: "auto-restart failed: x" })?.tone).toBe("warning");
   });
 });
+
+describe("attention queue", () => {
+  const item = mk("in", { inbox: [
+    { id: "q", kind: "question", subject: "Which client?", createdAt: NOW - 2 },
+    { id: "b", kind: "blocked", subject: "Need a review", createdAt: NOW - 1 },
+    { id: "g", kind: "goal_reached", subject: "Tests passed", createdAt: NOW },
+  ] }, { active: false });
+
+  it("keeps unread and unanswered independent and refreshes cached summaries after triage", () => {
+    const read = new Map([["in/b", { read: true }]]);
+    const first = deriveViews([item], status, machines, NOW, undefined, undefined, read);
+    expect(first[0]).toMatchObject({ group: "attention", attention: { kind: "blocked", messageId: "b" } });
+    expect(ids(groupViews(first, { query: "review" }).attention)).toEqual(["in"]);
+    const replied = new Map([["in/b", { repliedAt: NOW }]]);
+    expect(deriveViews([item], status, machines, NOW, undefined, undefined, replied)[0]?.attention?.messageId).toBe("q");
+    const done = new Map([["in/b", { done: true }], ["in/q", { done: true }]]);
+    expect(deriveViews([item], status, machines, NOW, undefined, undefined, done)[0]).toMatchObject({ group: "recent", statusLine: "Done — Tests passed" });
+  });
+
+  it("puts pending tools first, ignores archives and prioritizes last-turn questions over tasks", () => {
+    const pending = { ...item, agentState: { requests: { a: { tool: "Edit", arguments: { file_path: "app.ts" } } } } };
+    const waiting = mk("wait", { lastTurn: { text: "Continue?", endedWithQuestion: true }, todos: [{ id: "t", content: "Write tests" }] });
+    const [ask, archive, turn] = views([pending, { ...pending, archived: true }, waiting]);
+    expect(ask?.attention).toEqual({ kind: "approval", text: "Edit app.ts" });
+    expect(archive?.attention).toBeUndefined();
+    expect(turn).toMatchObject({ group: "attention", attention: { kind: "question", text: "Continue?" } });
+  });
+});

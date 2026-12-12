@@ -71,7 +71,7 @@ export function parseInboxMessage(raw: unknown, sessionId: string): InboxMessage
 
 const itemCache = new WeakMap<SessionItem, InboxItem[]>();
 
-function itemsOf(s: SessionItem): InboxItem[] {
+export function sessionInbox(s: SessionItem): InboxItem[] {
   const hit = itemCache.get(s);
   if (hit) return hit;
   const out: InboxItem[] = [];
@@ -91,7 +91,7 @@ function itemsOf(s: SessionItem): InboxItem[] {
 
 /** Every session's messages, newest first. */
 export function inboxCatalog(sessions: readonly SessionItem[]): InboxItem[] {
-  return sessions.flatMap(itemsOf).sort((a, b) => b.message.createdAt - a.message.createdAt || (a.key < b.key ? -1 : 1));
+  return sessions.flatMap(sessionInbox).sort((a, b) => b.message.createdAt - a.message.createdAt || (a.key < b.key ? -1 : 1));
 }
 
 export function unreadCount(items: readonly InboxItem[], states: ReadonlyMap<string, InboxEntryState>): number {

@@ -1,9 +1,11 @@
 import { Autocomplete, Select, UnstyledButton } from "@mantine/core";
 import { Folder, FolderOpen, Laptop } from "lucide-react";
 import { useId, useMemo } from "react";
-import type { MachineItem } from "@/lib/sync/account";
-import { machineName } from "@/lib/sync/decode";
-import { abbreviateHome, resolveHome } from "@/lib/sync/spawn";
+import { useNow } from "@/app/hooks";
+import type { MachineItem, SessionItem } from "@/lib/sync/account";
+import { machineName, sessionTitle } from "@/lib/sync/decode";
+import { abbreviateHome, resolveHome, sessionsInDirectory } from "@/lib/sync/spawn";
+import { Callout } from "@/ui/Callout";
 import { FormRow, FormSection } from "@/ui/FormSection";
 import classes from "./new-session.module.css";
 import { autofocus } from "@/ui/autofocus";
@@ -11,6 +13,7 @@ import { autofocus } from "@/ui/autofocus";
 const within = { withinPortal: false } as const;
 
 export function LocalFields(p: {
+  sessions: SessionItem[];
   machines: MachineItem[];
   machine: MachineItem;
   onMachine: (id: string) => void;
@@ -19,9 +22,11 @@ export function LocalFields(p: {
   onDirectory: (d: string) => void;
 }) {
   const uid = useId();
+  const now = useNow();
   const home = p.machine.meta.homeDir;
   const options = useMemo(() => p.folders.map((f) => abbreviateHome(f, home)), [p.folders, home]);
   const resolved = resolveHome(p.directory, home);
+  const neighbors = useMemo(() => sessionsInDirectory(p.sessions, p.machine, resolved, now), [p.sessions, p.machine, resolved, now]);
   return (
     <FormSection title="Workspace">
       {p.machines.length > 1 && (
@@ -58,11 +63,21 @@ export function LocalFields(p: {
         {options.length > 0 && (
           <div className={classes.chips} aria-label="Recent folders">
             {options.slice(0, 3).map((f) => (
-              <UnstyledButton key={f} className={classes.chip} data-active={f === p.directory.trim() || undefined} onClick={() => p.onDirectory(f)} title={f}>
+              <UnstyledButton key={f} className={classes.chip} data-active={resolveHome(f, home) === resolved || undefined} onClick={() => p.onDirectory(f)} title={f}>
                 <Folder size={12} strokeWidth={2} />
                 <span>{f}</span>
               </UnstyledButton>
             ))}
+          </div>
+        )}
+        {neighbors.length > 0 && (
+          <div className={classes.neighbors}>
+            <Callout title={`${neighbors.length} active ${neighbors.length === 1 ? "session uses" : "sessions use"} this directory`}>
+              {neighbors.slice(0, 3).map((s) => (
+                <div key={s.id}>{sessionTitle(s.meta, s.id)}{s.meta.gitBranch && ` · ${s.meta.gitBranch}`}</div>
+              ))}
+              {neighbors.length > 3 && `and ${neighbors.length - 3} more`}
+            </Callout>
           </div>
         )}
       </FormRow>

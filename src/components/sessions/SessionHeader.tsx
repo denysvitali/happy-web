@@ -1,7 +1,8 @@
-import { Ellipsis, GitCompare, Search } from "lucide-react";
+import { ChevronDown, Ellipsis, GitCompare, Search } from "lucide-react";
 import { useNavigate } from "@tanstack/react-router";
-import { useMemo, type ReactNode } from "react";
+import { useContext, useMemo, type ReactNode } from "react";
 import { useMachines, useNow } from "@/app/hooks";
+import { OpenPalette, useCompact } from "@/components/shell/nav";
 import { NavButton } from "@/components/shell/NavButton";
 import { PodBadge, SessionAvatar } from "@/components/status";
 import classes from "@/components/chat/chat.module.css";
@@ -17,6 +18,8 @@ import { SessionMenu } from "./SessionMenu";
  * `actions` lead the trailing buttons. */
 export function SessionHeader({ session, status, onFind, actions }: { session: SessionItem; status: SessionStatus; onFind?: () => void; actions?: ReactNode }) {
   const navigate = useNavigate();
+  const openPalette = useContext(OpenPalette);
+  const compact = useCompact();
   const machines = useMachines().data;
   const now = useNow();
   const machineMap = useMemo(() => new Map((machines ?? []).map((m) => [m.id, m])), [machines]);
@@ -28,9 +31,12 @@ export function SessionHeader({ session, status, onFind, actions }: { session: S
       <NavButton />
       <SessionAvatar view={{ ...v, pending: approval ? v.pending : 0 }} agent={v.agent} size={30} />
       <div className={classes.headerMain}>
-        <div className={classes.headerTitle} title={v.title}>
-          {v.title}
-        </div>
+        {compact && openPalette ? (
+          <button type="button" className={classes.switchSession} onClick={openPalette} aria-label={`Switch session, current session: ${v.title}`} aria-haspopup="dialog">
+            <span className={classes.headerTitle}>{v.title}</span>
+            <ChevronDown size={14} aria-hidden />
+          </button>
+        ) : <div className={classes.headerTitle} title={v.title}>{v.title}</div>}
         <div className={classes.headerSub}>
           <span className={classes.headerStatus} data-tone={approval ? "approval" : status}>
             {statusText(v)}

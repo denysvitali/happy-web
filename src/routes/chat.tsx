@@ -102,10 +102,9 @@ function Messages({
   });
 
   // Reading position: `away` once scrolled off the bottom; `read` is how many
-  // messages the reader had seen there, `left` the blocks at that moment.
+  // messages the reader had seen there.
   const [away, setAway] = useState(false);
   const read = useRef(0);
-  const left = useRef<readonly unknown[]>(blocks);
   const latest = useRef(blocks);
   latest.current = blocks;
   const lastOwn = useRef<string | undefined>(undefined);
@@ -235,7 +234,6 @@ function Messages({
     stick.current = at;
     topRow.current = at ? null : visibleTop();
     if (at) read.current = messageCount(latest.current);
-    else if (!away) left.current = latest.current;
     setAway(!at);
   };
   const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
@@ -248,7 +246,6 @@ function Messages({
   };
 
   const unseen = away ? unseenCount(blocks, read.current) : 0;
-  const showJump = away && (unseen > 0 || blocks !== left.current);
   const since = useMemo(() => {
     const u = blocks.findLast((b) => b.type === "user" && !b.pending);
     return u?.type === "user" ? u.at : undefined;
@@ -363,11 +360,11 @@ function Messages({
           )}
         </div>
       )}
-      {showJump && (
+      {away && (
         <div className={classes.floatBottom}>
           <UnstyledButton className={classes.jump} data-new={unseen > 0 || undefined} onClick={jump} aria-label={jumpLabel(unseen)}>
             <ArrowDown size={15} strokeWidth={2.25} />
-            {jumpLabel(unseen)}
+            {unseen > 0 && jumpLabel(unseen)}
           </UnstyledButton>
         </div>
       )}

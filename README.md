@@ -33,10 +33,25 @@ there is no root (agent containers), unpacks them plus fonts from Debian package
 `happy-cli-go` commit (`proto/server/v1`, `proto/rpc/v1`). happy-cli-go is private, so CI
 needs a repository secret `HAPPY_CLI_GO_TOKEN` (fine-grained, contents: read).
 
+## Following several sessions
+
+**Needs you** collects approvals, questions and blockers across projects and collapsed
+folders. Each session appears once. Open an Inbox request from this view to reply
+directly. Reading it leaves it in the queue until you answer or mark it done.
+**Unread** counts sessions with new chat replies. Both views exclude archived sessions.
+
+On desktop, select a count on the overview to focus on that group. On a phone, tap
+the chat title to switch sessions. Unsent text and images stay in memory while you
+switch. Images are retained for up to five sessions and are cleared on reload.
+
+Starting a local session shows other active sessions using the same directory on
+that machine, based on session metadata. Separate checkouts and Kubernetes pods
+are excluded.
+
 ## Keyboard shortcuts
 
 `Cmd/Ctrl+K` command palette (sessions and actions), `?` cheat-sheet, `/` search sessions,
-`N` new session, `[` / `]` previous/next session, `G` then `H` home, `Esc` back. Plain-key
+`N` new session, `[` / `]` previous/next visible session, `G` then `H` home, `Esc` back. Plain-key
 shortcuts are ignored while typing or when a dialog is open (`src/components/palette/shortcuts.ts`).
 
 ## Installing as an app

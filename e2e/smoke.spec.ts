@@ -108,6 +108,8 @@ test("new session sends the chosen provider", async ({ page }) => {
   await page.getByRole("button", { name: "New session" }).first().click();
   const dialog = page.getByRole("dialog");
   await dialog.getByRole("button", { name: "~/src/app" }).click();
+  await expect(dialog.getByText("1 active session uses this directory")).toBeVisible();
+  await expect(dialog.getByText("Fix flaky login test")).toBeVisible();
   await dialog.getByRole("button", { name: "Advanced" }).click();
   await dialog.getByRole("combobox", { name: "Provider", exact: true }).click();
   await page.getByRole("option", { name: "Z.AI (GLM-5.1)" }).click();

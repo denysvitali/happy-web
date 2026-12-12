@@ -40,7 +40,7 @@ test("Antigravity session shows plan quota and context meter without unknown row
   await linkAndOpen(page, mock);
 
   await page.getByText("Antigravity usage session").first().click();
-  await expect(page.getByText("Usage looks healthy.")).toBeVisible();
+  await expect(page.getByRole("region", { name: "Conversation" }).getByText("Usage looks healthy.")).toBeVisible();
   // ACP usage record must not render an unknown block.
   await expect(page.getByText(/unknown/i)).toHaveCount(0);
 

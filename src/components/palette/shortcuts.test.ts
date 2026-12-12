@@ -69,6 +69,7 @@ describe("isPaletteChord", () => {
 
 describe("resolveShortcut", () => {
   it("maps single keys", () => {
+    expect(resolveShortcut(key("/"), false).action).toBe("search");
     expect(resolveShortcut(key("n"), false).action).toBe("newSession");
     expect(resolveShortcut(key("["), false).action).toBe("prev");
     expect(resolveShortcut(key("]"), false).action).toBe("next");

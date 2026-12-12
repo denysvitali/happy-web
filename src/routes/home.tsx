@@ -1,21 +1,21 @@
-import { Button, Code } from "@mantine/core";
-import { useNavigate } from "@tanstack/react-router";
-import { Activity, CircleAlert, History, Laptop, MonitorOff, Plus, RefreshCw, Rocket, ShieldQuestion, Sparkles, WifiOff } from "lucide-react";
-import { memo, useMemo } from "react";
+import { Button } from "@mantine/core";
+import { Link, useNavigate } from "@tanstack/react-router";
+import { Activity, ArrowRight, CircleCheck, CircleHelp, GitCompare, History, Laptop, Mail, MessageCircle, OctagonPause, Plus, RefreshCw, ShieldQuestion, WifiOff } from "lucide-react";
+import { memo, useMemo, useState } from "react";
 import { useAccount } from "@/app/auth";
+import { sessionHref } from "@/components/sessions/destination";
+import { FirstSession } from "@/components/sessions/FirstSession";
 import { useSessionViews } from "@/components/sessions/useSessionViews";
 import { openSpawnModal } from "@/components/shell/spawn";
-import { AttentionBadge, PodBadge, SessionAvatar } from "@/components/status";
-import { byRank, dominantAgent, groupViews, metaLine as meta, statusText, type SessionView } from "@/lib/sync/sessionList";
+import { PodBadge, SessionAvatar, UnreadBadge } from "@/components/status";
+import { canBrowseFiles } from "@/lib/sync/files";
+import { byRank, dominantAgent, metaLine, statusText, type SessionView } from "@/lib/sync/sessionList";
+import { sessionTodos } from "@/lib/sync/todos";
 import { Callout } from "@/ui/Callout";
 import { EmptyState } from "@/ui/EmptyState";
 import { CardSkeleton, StatSkeleton } from "@/ui/Skeleton";
-import { StatCard } from "@/ui/StatCard";
 import { Tick } from "@/ui/Tick";
 import classes from "./home.module.css";
-
-const RECENT_LIMIT = 8;
-const ACTIVE_LIMIT = 12;
 
 function greeting(now: number): string {
   const h = new Date(now).getHours();
@@ -24,261 +24,204 @@ function greeting(now: number): string {
 
 const dateFormat = new Intl.DateTimeFormat(undefined, { weekday: "long", month: "long", day: "numeric" });
 
-function firstRequestTool(v: SessionView): string | undefined {
-  const r = v.item.agentState.requests;
-  if (!r) return undefined;
-  for (const k in r) return r[k]!.tool;
-  return undefined;
-}
-
-const href = (id: string) => `#/s/${encodeURIComponent(id)}`;
+const filters = {
+  attention: { label: "Needs you", icon: CircleHelp, empty: "Nothing needs your attention" },
+  active: { label: "Active", icon: Activity, empty: "Nothing running right now" },
+  unread: { label: "Unread", icon: Mail, empty: "All caught up" },
+  offline: { label: "Offline", icon: History, empty: "No offline sessions" },
+};
+type Filter = keyof typeof filters;
+const requests = {
+  approval: { icon: ShieldQuestion, label: "Approval" },
+  question: { icon: MessageCircle, label: "Question" },
+  blocked: { icon: OctagonPause, label: "Blocked" },
+};
 
 const SessionCard = memo(function SessionCard({ v, badgeAgent }: { v: SessionView; badgeAgent: boolean }) {
-  const tool = v.pending ? firstRequestTool(v) : undefined;
-  const sub = meta(v);
+  const ask = v.attention;
+  const kind = ask && requests[ask.kind];
+  const tasks = sessionTodos(v.item.meta.todos);
+  const review = canBrowseFiles(v.item) && (v.gitDirty > 0 || v.gitAhead > 0);
+  const summary = ask?.text || v.statusLine;
+  const sub = metaLine(v);
   return (
-    <a className={classes.card} href={href(v.id)} data-attention={v.pending > 0 || undefined}>
-      <div className={classes.cardHead}>
-        <SessionAvatar view={v} agent={badgeAgent ? v.agent : undefined} size={32} />
-        <div className={classes.cardText}>
-          <div className={classes.cardTitle}>{v.title}</div>
-          {sub && <div className={classes.cardSub}>{sub}</div>}
+    <article className={classes.card} data-kind={ask?.kind}>
+      <a className={classes.primary} href={sessionHref(v, true)}>
+        <div className={classes.cardHead}>
+          <SessionAvatar view={v} agent={badgeAgent ? v.agent : undefined} size={34} />
+          <div className={classes.cardText}>
+            <div className={classes.cardTitle} title={v.title}>{v.title}</div>
+            {sub && <div className={classes.cardSub} title={sub}>{sub}</div>}
+          </div>
+          {v.unread && <span aria-label={`${v.unread} unread`} role="img"><UnreadBadge label={v.unread} /></span>}
         </div>
-      </div>
-      {tool && (
-        <div className={classes.cardAsk}>
-          <ShieldQuestion size={14} strokeWidth={2} className={classes.attnIcon} />
-          <span>
-            Wants to use <strong>{tool}</strong>
-            {v.pending > 1 ? ` and ${v.pending - 1} more` : ""}
-          </span>
+        {summary && <div className={classes.summary} title={summary}>{summary}</div>}
+        <div className={classes.cardFooter}>
+          {kind ? (
+            <span className={classes.kind}><kind.icon size={14} />{kind.label}</span>
+          ) : <span data-status={v.status}>{statusText(v)}</span>}
+          {v.ago && <span className={classes.ago}>{v.ago}</span>}
+          <PodBadge pod={v.pod} />
+          {ask && <span className={classes.action}>{ask.kind === "approval" ? "Review" : "Reply"} <ArrowRight size={14} /></span>}
+        </div>
+      </a>
+      {(tasks || review) && (
+        <div className={classes.extras}>
+          {tasks && (
+            <span className={classes.progress}>
+              <progress value={tasks.done} max={tasks.total} aria-label="Tasks complete" />
+              {tasks.done}/{tasks.total} tasks
+            </span>
+          )}
+          {review && (
+            <Link to="/s/$sessionId/review" params={{ sessionId: v.id }} className={classes.review} title="Review Git changes">
+              <GitCompare size={14} />{[v.gitDirty ? `${v.gitDirty} changed` : "", v.gitAhead ? `${v.gitAhead} unpushed` : ""].filter(Boolean).join(" · ")}
+            </Link>
+          )}
         </div>
       )}
-      <div className={classes.cardFooter}>
-        <span className={classes.cardFooterText}>
-          {statusText(v)}
-          {v.ago ? ` · ${v.ago === "now" ? "just now" : `${v.ago} ago`}` : ""}
-        </span>
-        {!tool && <AttentionBadge count={v.pending} />}
-        <PodBadge pod={v.pod} />
-      </div>
-    </a>
+    </article>
   );
 });
 
 const ActivityRow = memo(function ActivityRow({ v, badgeAgent }: { v: SessionView; badgeAgent: boolean }) {
-  const sub = meta(v);
+  const sub = v.statusLine || metaLine(v);
   return (
-    <a className={classes.activityRow} href={href(v.id)} data-archived={v.status === "archived" || undefined}>
-      <SessionAvatar view={{ ...v, pending: 0 }} agent={badgeAgent ? v.agent : undefined} size={28} />
-      <div className={classes.activityMain}>
-        <div className={classes.activityTitle}>{v.title}</div>
-        {sub && <div className={classes.activitySub}>{sub}</div>}
+    <Link to="/s/$sessionId" params={{ sessionId: v.id }} className={classes.activityRow}>
+      <SessionAvatar view={v} agent={badgeAgent ? v.agent : undefined} size={30} />
+      <div className={classes.cardText}>
+        <div className={classes.cardTitle}>{v.title}</div>
+        {sub && <div className={classes.cardSub}>{sub}</div>}
       </div>
+      <UnreadBadge label={v.unread} />
       <PodBadge pod={v.pod} />
-      <span className={classes.activityWhen}>{v.status === "archived" ? "Archived" : v.ago}</span>
-    </a>
+      <span className={classes.ago}>{v.status === "archived" ? "Archived" : v.ago}</span>
+    </Link>
   );
 });
 
-function SectionTitle({ icon, tone, children, count }: { icon: React.ReactNode; tone?: "attention" | "active"; children: React.ReactNode; count?: number }) {
-  return (
-    <h2 className={classes.sectionTitle} data-tone={tone}>
-      <span className={classes.sectionIcon} aria-hidden>
-        {icon}
-      </span>
-      {children}
-      {count !== undefined && <span className={classes.sectionCount}>{count}</span>}
-    </h2>
-  );
+/** Keep the overview live even while the pointer is holding the sidebar order. */
+function overview(views: SessionView[]) {
+  const queues: Record<Filter | "recent", SessionView[]> = { attention: [], active: [], offline: [], unread: [], recent: [] };
+  for (const v of views) {
+    if (v.item.archived) {
+      queues.recent.push(v);
+      continue;
+    }
+    if (v.unread) queues.unread.push(v);
+    if (v.attention) queues.attention.push(v);
+    else if (v.status === "idle") {
+      queues.offline.push(v);
+      queues.recent.push(v);
+    } else queues.active.push(v);
+  }
+  queues.attention.sort(byRank);
+  queues.active.sort((a, b) => Number(b.status === "thinking") - Number(a.status === "thinking") || byRank(a, b));
+  queues.recent.sort(byRank);
+  queues.unread.sort(byRank);
+  queues.offline.sort(byRank);
+  return queues;
 }
 
-/** Overview: the "/" detail pane of the split view. Phones never render it (the list is home), so it has no phone styles. */
+/** Desktop overview. On phones the session list is home. */
 export function HomeScreen() {
   const account = useAccount();
   const navigate = useNavigate();
-  const { views, sessions, machines, onlineMachines, now } = useSessionViews();
-  const g = useMemo(() => groupViews(views), [views]);
+  const { views, sessions, machines, onlineMachines, machinesLoaded, now } = useSessionViews();
+  const [filter, setFilter] = useState<Filter | null>(null);
+  const [limit, setLimit] = useState(24);
+  const queues = useMemo(() => overview(views), [views]);
   const usual = useMemo(() => dominantAgent(views), [views]);
-  const badge = (v: SessionView) => usual !== undefined && v.agent !== usual;
-  // Matches the Active section below (sessions blocked on an approval count there instead).
-  const thinking = g.active.filter((e) => e.view.status === "thinking").length;
-  // Thinking sessions first, then by last activity (groupViews' order).
-  const active = useMemo(
-    () => [...g.active].sort((a, b) => Number(b.view.status === "thinking") - Number(a.view.status === "thinking")).slice(0, ACTIVE_LIMIT),
-    [g.active],
-  );
-  const recent = useMemo(
-    () =>
-      [...g.recent, ...g.archived.slice(0, RECENT_LIMIT)]
-        .map((e) => e.view)
-        .sort(byRank)
-        .slice(0, RECENT_LIMIT),
-    [g.recent, g.archived],
-  );
-
   const canSpawn = onlineMachines.length > 0;
   const spawn = () => openSpawnModal(account, onlineMachines, (id) => void navigate({ to: "/s/$sessionId", params: { sessionId: id } }));
   const empty = sessions.isSuccess && views.length === 0;
-  const failed = sessions.isError;
-  const loading = sessions.isPending && !failed;
-  const retry = (
-    <Button variant="light" size="xs" radius="xl" leftSection={<RefreshCw size={14} />} loading={sessions.isFetching} onClick={() => void sessions.refetch()}>
-      Retry
-    </Button>
-  );
-
+  const select = (key: Filter | null) => {
+    setFilter(key === filter ? null : key);
+    setLimit(24);
+  };
+  const sections: (Filter | "recent")[] = filter ? [filter] : ["attention", "active", "recent"];
   return (
     <div className={classes.page}>
       <div className={classes.inner}>
         <header className={classes.hero}>
-          <div className={classes.heroText}>
+          <div>
             <div className={classes.eyebrow}>{dateFormat.format(now)}</div>
             <h1 className={classes.title}>{greeting(now)}</h1>
-            {loading && <p className={classes.lede}>Loading sessions…</p>}
           </div>
           <div className={classes.heroAction}>
-            <Button radius="xl" leftSection={<Plus size={16} strokeWidth={2.25} />} onClick={spawn} disabled={!canSpawn}>
-              New session
-            </Button>
-            {!canSpawn && machines.length > 0 && <span className={classes.hint}>No machine is online</span>}
+            {machinesLoaded && <span className={classes.machines}><Laptop size={15} />{onlineMachines.length} of {machines.length} online</span>}
+            <Button radius="xl" leftSection={<Plus size={16} strokeWidth={2.25} />} onClick={spawn} disabled={!canSpawn}>New session</Button>
           </div>
         </header>
 
-        {loading && (
+        {sessions.isPending && (
           <>
             <div className={classes.stats} aria-busy="true">
-              {[0, 1, 2, 3].map((i) => (
-                <StatSkeleton key={i} />
-              ))}
+              {[0, 1, 2, 3].map((i) => <StatSkeleton key={i} />)}
             </div>
             <div className={classes.cards}>
-              {[0, 1, 2].map((i) => (
-                <CardSkeleton key={i} />
-              ))}
+              {[0, 1].map((i) => <CardSkeleton key={i} />)}
             </div>
           </>
         )}
-
-        {failed && (
+        {sessions.isError && (
           <div className={classes.stateCard}>
             {sessions.data ? (
-              <Callout tone="warning" title="Couldn't refresh sessions" action={retry}>
+              <Callout tone="warning" title="Couldn't refresh sessions" action={<Button variant="light" onClick={() => void sessions.refetch()}>Retry</Button>}>
                 Showing what we last loaded.
               </Callout>
             ) : (
-              <EmptyState tone="red" icon={<WifiOff size={22} strokeWidth={1.75} />} title="Couldn't load your sessions" message="The server didn't answer. Check your connection and try again." action={retry} />
+              <EmptyState
+                tone="red" icon={<WifiOff />} title="Couldn't load your sessions" message="The server didn't answer. Check your connection and try again."
+                action={<Button variant="light" leftSection={<RefreshCw size={14} />} loading={sessions.isFetching} onClick={() => void sessions.refetch()}>Retry</Button>}
+              />
             )}
           </div>
         )}
-
-        {empty && (
-          <div className={classes.stateCard}>
-            <EmptyState
-              size="lg"
-              icon={canSpawn ? <Rocket size={26} strokeWidth={1.6} /> : <MonitorOff size={26} strokeWidth={1.6} />}
-              title="No sessions yet"
-              message={
-                canSpawn ? (
-                  "Start an agent on one of your computers and it shows up here, live."
-                ) : (
-                  <>
-                    No computer is online. Run <Code>happy daemon start</Code> on one, then start a session.
-                  </>
-                )
-              }
-              action={
-                <Button radius="xl" leftSection={<Plus size={16} strokeWidth={2.25} />} onClick={spawn} disabled={!canSpawn}>
-                  Start your first session
-                </Button>
-              }
-            />
+        {empty && <div className={classes.stateCard}><FirstSession /></div>}
+        {views.length > 0 && (
+          <div className={classes.stats} role="group" aria-label="Filter overview">
+            {(Object.keys(filters) as Filter[]).map((key) => {
+              const { label, icon: Icon } = filters[key];
+              return (
+                <button type="button" key={key} data-key={key} aria-pressed={filter === key} onClick={() => select(key)}>
+                  <span className={classes.statIcon}><Icon size={17} strokeWidth={2} /></span>
+                  {label}
+                  <strong><Tick value={queues[key].length} /></strong>
+                </button>
+              );
+            })}
           </div>
         )}
-
-        {!sessions.isPending && !empty && !(failed && !sessions.data) && (
-          <div className={classes.stats}>
-            <StatCard
-              icon={<Activity size={14} strokeWidth={2.25} />}
-              tone="green"
-              label="Active"
-              value={<Tick value={g.active.length} />}
-              detail={thinking > 0 ? `${thinking} working` : "None working"}
-            />
-            <StatCard
-              icon={<CircleAlert size={14} strokeWidth={2.25} />}
-              tone={g.attention.length > 0 ? "orange" : "gray"}
-              label={g.attention.length === 1 ? "Needs approval" : "Need approval"}
-              value={<Tick value={g.attention.length} />}
-            />
-            <StatCard icon={<History size={14} strokeWidth={2.25} />} tone="gray" label="Offline" value={<Tick value={g.recent.length} />} />
-            <StatCard
-              icon={<Laptop size={14} strokeWidth={2.25} />}
-              tone="accent"
-              label="Machines online"
-              value={
-                <>
-                  <Tick value={onlineMachines.length} />
-                  <span className={classes.of}> / {machines.length}</span>
-                </>
-              }
-            />
-          </div>
-        )}
-
-        {g.attention.length > 0 && (
-          <section>
-            <SectionTitle icon={<CircleAlert size={15} strokeWidth={2.25} />} tone="attention" count={g.attention.length}>
-              Needs attention
-            </SectionTitle>
-            <div className={classes.cards}>
-              {g.attention.map((e) => (
-                <SessionCard key={e.view.id} v={e.view} badgeAgent={badge(e.view)} />
-              ))}
-            </div>
-          </section>
-        )}
-
-        {!loading && !empty && !(failed && !sessions.data) && (
-        <section>
-          <SectionTitle icon={<Activity size={15} strokeWidth={2.25} />} tone="active" count={g.active.length}>
-            Active
-          </SectionTitle>
-          {active.length > 0 ? (
-            <div className={classes.cards}>
-              {active.map((e) => (
-                <SessionCard key={e.view.id} v={e.view} badgeAgent={badge(e.view)} />
-              ))}
-            </div>
-          ) : (
-            <div className={classes.emptyCard}>
-              <EmptyState
-                size="sm"
-                tone="gray"
-                icon={<Sparkles size={18} strokeWidth={1.75} />}
-                title="Nothing running right now"
-                action={
-                  <Button variant="light" size="xs" radius="xl" leftSection={<Plus size={14} />} onClick={spawn} disabled={!canSpawn}>
-                    Start a session
-                  </Button>
-                }
-              />
-            </div>
-          )}
-          {g.active.length > ACTIVE_LIMIT && <p className={classes.more}>+{g.active.length - ACTIVE_LIMIT} more in the sidebar</p>}
-        </section>
-        )}
-
-        {recent.length > 0 && (
-          <section>
-            <SectionTitle icon={<History size={15} strokeWidth={2.25} />}>Recent</SectionTitle>
-            <div className={classes.activity}>
-              {recent.map((v) => (
-                <ActivityRow key={v.id} v={v} badgeAgent={badge(v)} />
-              ))}
-            </div>
-          </section>
-        )}
+        {views.length > 0 && sections.map((key) => {
+          const list = queues[key];
+          if (!filter && list.length === 0) return null;
+          const shown = list.slice(0, filter ? limit : key === "recent" ? 8 : 12);
+          const rows = key === "recent" || key === "offline";
+          return (
+            <section key={key}>
+              <div className={classes.sectionHead}>
+                <h2>{key === "recent" ? "Recent" : filters[key].label}</h2>
+                {filter && <button type="button" onClick={() => select(null)}>Show all sessions</button>}
+                {!filter && key !== "recent" && shown.length < list.length && (
+                  <button type="button" onClick={() => select(key)}>View all {list.length}</button>
+                )}
+              </div>
+              {key !== "recent" && !shown.length && (
+                <EmptyState tone="green" icon={<CircleCheck />} title={filters[key].empty} />
+              )}
+              <div className={rows ? classes.activity : classes.cards}>
+                {shown.map((v) => {
+                  const Card = rows ? ActivityRow : SessionCard;
+                  return <Card key={v.id} v={v} badgeAgent={usual !== undefined && v.agent !== usual} />;
+                })}
+              </div>
+              {filter && list.length > limit && (
+                <Button className={classes.more} variant="light" onClick={() => setLimit(limit + 24)}>Show more</Button>
+              )}
+            </section>
+          );
+        })}
       </div>
     </div>
   );

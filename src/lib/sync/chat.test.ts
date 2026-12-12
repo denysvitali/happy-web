@@ -33,6 +33,15 @@ describe("dedupe", () => {
     expect(s.maxSeq).toBe(a.seq);
   });
 
+  it("deduplicates within the same page as well as against prior messages", () => {
+    const a = msg(user("1"));
+    const b = msg(user("2"));
+    const c = msg(user("3"));
+    const s = addMessages(emptyChat, [a, b, { ...a, id: "other" }, { ...b, seq: c.seq }, c]);
+    expect(s.messages).toEqual([a, b, c]);
+    expect(addMessages(s, [a, b, c])).toBe(s);
+  });
+
   it("sorts out-of-order arrivals by seq", () => {
     const a = msg(user("1"));
     const b = msg(user("2"));

@@ -167,7 +167,9 @@ for (const vp of VIEWPORTS) {
       await expect(page.getByRole("dialog")).toHaveCount(0);
       await page.getByRole("main").getByRole("button", { name: "Session actions" }).click();
       await page.getByRole("menuitem", { name: "After restart…" }).click();
-      await page.getByRole("dialog").getByRole("switch").check({ force: true });
+      const restart = page.getByRole("dialog", { name: "Continue after restart" });
+      await restart.locator("label").filter({ hasText: "Continue after restart" }).click();
+      await expect(restart.getByRole("switch")).toBeChecked();
       await page.waitForTimeout(300);
       await shot(page, "04d3-after-restart");
       await page.keyboard.press("Escape");
@@ -365,10 +367,11 @@ for (const vp of VIEWPORTS) {
       await shot(page, "15-archived");
       // Inbox: list, then a question with suggested replies (light + dark).
       await page.goto("/#/inbox");
-      await expect(page.getByText("Only goals reached, decisions and blockers from your agents.")).toBeVisible();
+      const inbox = page.getByRole("main");
+      await expect(inbox.getByText("Needs reply · 2", { exact: true })).toBeVisible();
       await page.waitForTimeout(300);
       await shot(page, "18-inbox");
-      await page.getByRole("link", { name: /Should the daemon reconnect/ }).click();
+      await inbox.getByRole("link", { name: /Should the daemon reconnect/ }).click();
       await expect(page.getByRole("heading", { name: /Should the daemon reconnect/ })).toBeVisible();
       await page.waitForTimeout(300);
       await shot(page, "18b-inbox-thread");

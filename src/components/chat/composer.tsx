@@ -1,16 +1,16 @@
 import { Tooltip } from "@mantine/core";
 import { notifications } from "@mantine/notifications";
-import { ArrowUp, ImagePlus, Square } from "lucide-react";
+import { ArrowUp, ImagePlus, LoaderCircle, Square } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState, type ClipboardEvent, type DragEvent, type KeyboardEvent, type ReactNode } from "react";
+import { useAuth } from "@/app/auth";
+import { useStore } from "@/app/hooks";
 import type { OutgoingImage } from "@/lib/sync/chatStore";
 import { IconButton } from "@/ui/IconButton";
-import { getDraft, onPrefill, recall, setDraft } from "./draft";
-import { MAX_TOTAL_BASE64, prepareImage, type Attachment } from "./attachments";
+import { getDraft, imageDraft, onPrefill, recall, setDraft } from "./draft";
 import { ImageStrip } from "./images";
 import classes from "./chat.module.css";
 
 const MAX_HEIGHT = 200;
-const MAX_IMAGES = 6;
 /** One paste bigger than this is refused: it would stall the textarea and exceed what a message can carry. */
 const MAX_PASTE = 100_000;
 
@@ -46,8 +46,10 @@ export function Composer({
   tools?: ReactNode;
 }) {
   const [text, setText] = useState(() => getDraft(draftKey));
-  const [images, setImages] = useState<Attachment[]>([]);
-  const [busy, setBusy] = useState(false);
+  const { state: login } = useAuth();
+  const [draft] = useState(() => imageDraft(login, draftKey));
+  const { images, pending } = useStore(draft.state);
+  const busy = pending > 0;
   const [dragging, setDragging] = useState(false);
   const ref = useRef<HTMLTextAreaElement>(null);
   const fileRef = useRef<HTMLInputElement>(null);
@@ -86,37 +88,19 @@ export function Composer({
   const attach = async (files: Blob[]) => {
     const picked = files.filter((f) => f.type.startsWith("image/"));
     if (!canAttach || picked.length === 0) return;
-    setBusy(true);
-    try {
-      const prepared: Attachment[] = [];
-      for (const f of picked) prepared.push(await prepareImage(f));
-      setImages((cur) => {
-        const next = [...cur];
-        let total = next.reduce((n, i) => n + i.data.length, 0);
-        for (const a of prepared) {
-          if (next.length >= MAX_IMAGES || total + a.data.length > MAX_TOTAL_BASE64) {
-            notifications.show({ color: "orange", message: "That is as many images as one message can carry." });
-            break;
-          }
-          next.push(a);
-          total += a.data.length;
-        }
-        return next;
-      });
-    } catch (e) {
-      notifications.show({ color: "red", title: "Could not attach the image", message: e instanceof Error ? e.message : String(e) });
-    } finally {
-      setBusy(false);
-    }
+    const { skipped, failed } = await draft.add(picked);
+    if (!ref.current) return;
+    if (failed) notifications.show({ color: "red", message: failed === 1 ? "Could not read one image." : `Could not read ${failed} images.` });
+    if (skipped) notifications.show({ color: "orange", message: `Skipped ${skipped} ${skipped === 1 ? "image" : "images"}. A message can hold up to six images within the size limit.` });
   };
 
-  const ready = !disabled && !busy && (text.trim() !== "" || images.length > 0);
+  const ready = !disabled && !busy && (images.length ? canAttach : text.trim() !== "");
   const stoppable = canAbort && !!onAbort;
   const send = () => {
-    if (!ready) return;
+    if (!ready || draft.state.get().pending) return;
     onSend(text.trim(), images.map(({ mime, data }) => ({ mime, data })));
     edit("");
-    setImages([]);
+    if (images.length) draft.clear();
   };
   const onKey = (e: KeyboardEvent<HTMLTextAreaElement>) => {
     if (e.nativeEvent.isComposing) return;
@@ -183,16 +167,17 @@ export function Composer({
         onDrop={onDrop}
       >
         {images.length > 0 && (
-          <ImageStrip images={images.map((i) => i.url)} onRemove={(i) => setImages((cur) => cur.filter((_, j) => j !== i))} />
+          <ImageStrip images={images.map((i) => i.url)} onRemove={(i) => draft.remove(i)} />
         )}
+        {!canAttach && images.length > 0 && <small role="status">Remove the images to send a message to this text-only agent.</small>}
         <div className={classes.capsuleRow}>
           {canAttach && (
             <>
               <Tooltip label="Attach images" openDelay={300}>
                 <IconButton
-                  label="Attach images"
+                  label={busy ? `Preparing images, ${pending} left` : "Attach images"}
                   className={classes.attach}
-                  icon={<ImagePlus size={18} strokeWidth={1.9} />}
+                  icon={busy ? <LoaderCircle className={classes.spinner} size={18} /> : <ImagePlus size={18} strokeWidth={1.9} />}
                   onClick={() => fileRef.current?.click()}
                   disabled={disabled || busy}
                 />

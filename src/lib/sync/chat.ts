@@ -60,17 +60,24 @@ function streamIdsOf(m: ChatMessage): string[] {
 }
 
 export function addMessages(state: ChatState, incoming: ChatMessage[]): ChatState {
-  const seqs = new Set(state.messages.map((m) => m.seq));
-  const fresh = incoming.filter((m) => !state.ids.has(m.id) && !seqs.has(m.seq));
-  if (fresh.length === 0) return state;
+  // Live rows normally append in order. Only backfill and overlapping
+  // pages need an index of previous sequences and a sort.
+  if (incoming.every((m) => state.ids.has(m.id))) return state;
+  const append = incoming.every((m, i) => m.seq > (i ? incoming[i - 1]!.seq : state.maxSeq));
+  const seqs = append ? undefined : new Set(state.messages.map((m) => m.seq));
   const ids = new Set(state.ids);
+  const fresh = incoming.filter((m) => {
+    if (ids.has(m.id) || seqs?.has(m.seq)) return false;
+    ids.add(m.id);
+    seqs?.add(m.seq);
+    return true;
+  });
+  if (!fresh.length) return state;
   const finalStreams = new Set(state.finalStreams);
   const previews = new Map(state.previews);
   const landed = new Set<string>();
   let maxSeq = state.maxSeq;
   for (const m of fresh) {
-    ids.add(m.id);
-    seqs.add(m.seq);
     maxSeq = Math.max(maxSeq, m.seq);
     if (m.localId) landed.add(m.localId);
     for (const sid of streamIdsOf(m)) {
@@ -85,7 +92,8 @@ export function addMessages(state: ChatState, incoming: ChatMessage[]): ChatStat
       }
     }
   }
-  const messages = [...state.messages, ...fresh].sort((a, b) => a.seq - b.seq);
+  const messages = state.messages.concat(fresh);
+  if (!append) messages.sort((a, b) => a.seq - b.seq);
   return {
     messages,
     ids,
@@ -403,6 +411,9 @@ export function buildView(state: ChatState, agentState: AgentState, halted = fal
   const tools = new Map<string, ToolBlock>();
   /** Calls still open when a later top-level `ready` ended their turn. */
   const ended = new Map<ToolBlock, number>();
+  // Each tool only needs checking at its first turn boundary. Keep the
+  // full id index for late results and background task updates.
+  const turnTools: ToolBlock[] = [];
   /** Background agents by the task id of their launch receipt. */
   const tasks = new Map<string, ToolBlock>();
   let turnOpen = false;
@@ -414,6 +425,7 @@ export function buildView(state: ChatState, agentState: AgentState, halted = fal
       // child never overlays the parent chat; the real call fills it in.
       t = { type: "tool", key: `anchor:${id}`, id, name: "Agent", input: undefined, children: [], at, synthetic: true };
       tools.set(id, t);
+      turnTools.push(t);
       top.push(t);
     }
     return t;
@@ -455,7 +467,10 @@ export function buildView(state: ChatState, agentState: AgentState, halted = fal
         to.push({ type: "unknown", key, label: item.type });
         break;
       case "ready":
-        if (!item.parent) for (const t of tools.values()) if (!t.result && !ended.has(t)) ended.set(t, at);
+        if (!item.parent) {
+          for (const t of turnTools) if (!t.result) ended.set(t, at);
+          turnTools.length = 0;
+        }
         return;
       case "tool-call": {
         const own = AGENT_TOOLS.has(item.name);
@@ -472,6 +487,7 @@ export function buildView(state: ChatState, agentState: AgentState, halted = fal
         } else {
           const block: ToolBlock = { type: "tool", key, id: item.id, name: item.name, input: item.input, children: [], at };
           tools.set(item.id, block);
+          turnTools.push(block);
           to.push(block);
         }
         const t = tools.get(item.id)!;

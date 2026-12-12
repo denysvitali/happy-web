@@ -57,6 +57,95 @@ describe("ChatStore", () => {
     expect(store.meta.get()).toEqual({ loading: false, firstSeq: 1 });
   });
 
+  it("recovers a socket jump from the last covered seq even after a failed gap fetch", async () => {
+    const { api, getMessages } = fakeApi(13, 20, [1]);
+    getMessages.mockResolvedValueOnce({ messages: range(1, 10).map(row), hasMore: false });
+    const store = new ChatStore("s", api, cipher);
+    await store.open(10);
+    await store.onSocketMessage(row(13));
+    expect(seqs(store)).toEqual([...range(1, 10), 13]);
+    await vi.waitFor(() => expect(store.meta.get().error).toMatch(/stalled/));
+    await store.catchUp();
+    expect(getMessages.mock.calls.map((call) => call[1])).toEqual([0, 10, 10]);
+    expect(seqs(store)).toEqual(range(1, 13));
+    expect(store.meta.get().error).toBeUndefined();
+    await store.onSocketMessage(row(14));
+    await store.catchUp();
+    expect(getMessages.mock.calls.at(-1)?.[1]).toBe(14);
+  });
+
+  it("keeps socket messages arriving while the tail request is in flight", async () => {
+    const { api, getMessages } = fakeApi(11, 20);
+    let finish!: () => void;
+    getMessages.mockImplementationOnce(() => new Promise((resolve) => {
+      finish = () => resolve({ messages: range(1, 10).map(row), hasMore: false });
+    }));
+    const store = new ChatStore("s", api, cipher);
+    const opening = store.open(10);
+    await vi.waitFor(() => expect(getMessages).toHaveBeenCalledOnce());
+    await store.onSocketMessage(row(11));
+    expect(seqs(store)).toEqual([11]);
+    finish();
+    await opening;
+    await vi.waitFor(() => expect(getMessages).toHaveBeenCalledTimes(2));
+    expect(getMessages.mock.calls[1]?.[1]).toBe(10);
+    expect(seqs(store)).toEqual(range(1, 11));
+  });
+
+  it("crosses empty tail and backfill ranges, then stops searching at the start", async () => {
+    const { api, getMessages } = fakeApi(0, 10);
+    getMessages.mockImplementation(async (_id, after) => ({
+      messages: [12, 95].filter((seq) => seq > after).map(row),
+      hasMore: false,
+    }));
+    const store = new ChatStore("s", api, cipher);
+    await store.open(450);
+    await settle(store);
+    expect(store.meta.get()).toEqual({ loading: false, firstSeq: 251 });
+    await store.loadOlder();
+    expect(seqs(store)).toEqual([95]);
+    expect(store.meta.get().firstSeq).toBe(51);
+    await store.loadOlder();
+    await store.loadOlder();
+    expect(store.meta.get().firstSeq).toBe(1);
+    expect(seqs(store)).toEqual([12, 95]);
+    expect(getMessages.mock.calls.map((call) => call[1])).toEqual([420, 370, 320, 270, 250, 50, 0]);
+  });
+
+  it("does not skip older rows when byte caps split a range over 100 pages", async () => {
+    const { api } = fakeApi(400, 1);
+    const store = new ChatStore("s", api, cipher);
+    await store.open(400);
+    await settle(store);
+    await store.loadOlder();
+    expect(seqs(store)).toEqual(range(1, 400));
+  });
+
+  it("resumes a stalled forward cursor and follows every byte-capped page without a known tail", async () => {
+    const { api, getMessages } = fakeApi(105, 1);
+    getMessages.mockResolvedValueOnce({ messages: [row(1)], hasMore: true })
+      .mockResolvedValueOnce({ messages: [row(1)], hasMore: true });
+    const store = new ChatStore("s", api, cipher);
+    await store.open(undefined);
+    expect(store.meta.get().error).toBe("Message history did not advance");
+    await store.catchUp();
+    expect(getMessages.mock.calls[2]?.[1]).toBe(1);
+    expect(seqs(store)).toEqual(range(1, 105));
+  });
+
+  it("stops on a non-advancing page and keeps its retry boundary", async () => {
+    const { api, getMessages } = fakeApi(400, 200);
+    const store = new ChatStore("s", api, cipher);
+    await store.open(400);
+    await settle(store);
+    getMessages.mockResolvedValueOnce({ messages: [], hasMore: true });
+    await store.loadOlder();
+    expect(store.meta.get()).toMatchObject({ firstSeq: 201, error: "Message history did not advance" });
+    await store.loadOlder();
+    expect(store.meta.get().error).toBeUndefined();
+    expect(seqs(store)).toEqual(range(1, 400));
+  });
+
   it("a failed backfill stops loading and leaves Load earlier to the user", async () => {
     const { api } = fakeApi(100, 100, [2]);
     const store = new ChatStore("s", api, cipher);

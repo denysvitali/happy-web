@@ -1,17 +1,18 @@
-import { Button, Menu, Tooltip } from "@mantine/core";
+import { Button, Menu, Tooltip, VisuallyHidden } from "@mantine/core";
 import { useMediaQuery } from "@mantine/hooks";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { Archive, ArchiveRestore, BookOpenText, Check, CircleAlert, CircleCheckBig, Command, Ellipsis, FolderInput, FolderPlus, MessagesSquare, SearchX, SlidersHorizontal, Square, SquarePen, Trash2, X } from "lucide-react";
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState, type ReactNode, type Ref } from "react";
 import { useAccount } from "@/app/auth";
 import { useStore } from "@/app/hooks";
 import { useCompact } from "@/components/shell/nav";
-import { openSpawnModal } from "@/components/shell/spawn";
+import { openNewSession } from "@/components/shell/spawn";
 import { ProjectSwatch } from "@/components/status";
 import { folderRows, hasFolders } from "@/lib/sync/folderList";
 import type { MachineItem } from "@/lib/sync/account";
 import type { Filing } from "@/lib/sync/folders";
-import { agentLabel, facets, flattenSections, groupViews, isLiveSession, projectSections, statusSections, type Grouping, type ListRow, type Runtime, type SessionView } from "@/lib/sync/sessionList";
+import { agentLabel, byRank, facets, matches, queryTokens, flattenSections, groupViews, isLiveSession, projectSections, statusSections, type Grouping, type ListRow, type Runtime, type SessionView } from "@/lib/sync/sessionList";
+import { machinesFor } from "@/lib/sync/spawn";
 import { Callout } from "@/ui/Callout";
 import { EmptyState } from "@/ui/EmptyState";
 import { IconButton } from "@/ui/IconButton";
@@ -20,6 +21,7 @@ import { SearchField } from "@/ui/SearchField";
 import { SectionHeader } from "@/ui/SectionHeader";
 import { useSessionActions } from "./actions";
 import { filing, useFolderActions } from "./folderActions";
+import { FirstSession } from "./FirstSession";
 import { FOLDER_HEIGHT, FOLDER_HEIGHT_COMPACT, FolderRow } from "./FolderRow";
 import { HEADER_HEIGHT, HEADER_HEIGHT_COMPACT, ROW_HEIGHT, ROW_HEIGHT_COMPACT, SessionRow, type RowSelect } from "./SessionRow";
 import classes from "./sessions.module.css";
@@ -58,11 +60,6 @@ function loadShowEmptyFolders(): boolean {
   }
 }
 
-function isTyping(t: EventTarget | null): boolean {
-  if (!(t instanceof HTMLElement)) return false;
-  return t.isContentEditable || t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.tagName === "SELECT";
-}
-
 function rowKey(r: ListRow): string {
   switch (r.type) {
     case "header":
@@ -93,23 +90,30 @@ function loadCollapsed(): Set<string> {
 type DragSource = { kind: "session" | "folder"; id: string };
 type DragItem = { kind: "session"; items: Filing[]; selection: boolean } | { kind: "folder"; id: string };
 
+export interface ListNavigation {
+  search: () => void;
+  step: (delta: number) => void;
+}
+
+type Scope = "all" | "attention" | "unread";
+
 interface Props {
+  ref?: Ref<ListNavigation>;
   views: SessionView[];
   loading: boolean;
   error: Error | null;
   activeId: string | undefined;
-  onOpen: (id: string) => void;
+  onOpen: (id: string, messageId?: string) => void;
   onPalette: () => void;
   onRetry?: (() => void) | undefined;
   /** Online machines (the New session modal only offers these). */
   machines?: MachineItem[] | undefined;
-  /** Called with the new session's id after "New session in this directory…" spawns. */
-  onSpawnInDir?: ((id: string) => void) | undefined;
 }
 
 /** Grouped, searchable, virtualized session list with keyboard navigation. */
-export function SessionList({ views, loading, error, activeId, onOpen, onPalette, onRetry, machines = [], onSpawnInDir }: Props) {
+export function SessionList({ ref, views, loading, error, activeId, onOpen, onPalette, onRetry, machines = [] }: Props) {
   const account = useAccount();
+  const [scope, setScope] = useState<Scope>("all");
   const [query, setQuery] = useState("");
   const [agent, setAgent] = useState<string | null>(null);
   const [runtime, setRuntime] = useState<Runtime | null>(null);
@@ -164,13 +168,27 @@ export function SessionList({ views, loading, error, activeId, onOpen, onPalette
     }
   }, [folders.status, folders.doc]);
   // Searching is flat (and reaches into the archive); folders shape the list otherwise.
-  const foldered = !searching && hasFolders(folders.doc);
+  const foldered = scope === "all" && !searching && hasFolders(folders.doc);
+  // Focused lists reach through collapsed folders without changing the tree.
+  const queues = useMemo(() => {
+    const attention: SessionView[] = [];
+    const unread: SessionView[] = [];
+    const tokens = queryTokens(query);
+    for (const v of views) {
+      if (v.item.archived || (!v.attention && !v.unread) || !matches(v, tokens, { agent, runtime })) continue;
+      if (v.attention) attention.push(v);
+      if (v.unread) unread.push(v);
+    }
+    return { attention, unread };
+  }, [views, query, agent, runtime]);
   const rows = useMemo(() => {
+    if (scope !== "all")
+      return [...queues[scope]].sort(byRank).map((view): ListRow => ({ type: "session", view, depth: 0, inProject: false }));
     if (foldered)
       return folderRows(views, folders.doc, { agent, runtime }, { collapsed, archivedOpen, grouping, archivedInFolders, showEmptyFolders, keepEmptyFolders });
     const grouped = groupViews(views, { query, agent, runtime });
     return flattenSections(grouping === "project" ? projectSections(grouped) : statusSections(grouped), { archivedOpen: archivedOpen || searching });
-  }, [foldered, views, folders.doc, query, agent, runtime, collapsed, archivedOpen, searching, grouping, archivedInFolders, showEmptyFolders, keepEmptyFolders]);
+  }, [scope, queues, foldered, views, folders.doc, query, agent, runtime, collapsed, archivedOpen, searching, grouping, archivedInFolders, showEmptyFolders, keepEmptyFolders]);
   const setGrouping = (g: Grouping) => {
     setGroupingState(g);
     try {
@@ -354,14 +372,20 @@ export function SessionList({ views, loading, error, activeId, onOpen, onPalette
   );
   // "New session in this directory…": the New session modal with the project's
   // directory preselected, on its machine when that's still online.
-  const newSessionIn = useCallback(
-    (project: string) => {
-      const machineId = views.find((v) => v.project === project)?.item.meta.machineId;
-      const onlineId = machineId && machines.some((m) => m.id === machineId) ? machineId : undefined;
-      openSpawnModal(account, machines, (id) => onSpawnInDir?.(id), onlineId);
-    },
-    [account, machines, views, onSpawnInDir],
-  );
+  const directoryHosts = useMemo(() => {
+    const local = new Set(machinesFor(machines, "local").map((m) => m.id));
+    const hosts = new Map<string, { machineId: string; directory: string }>();
+    for (const v of views) {
+      const id = v.item.meta.machineId;
+      if (v.runtime === "local" && !v.item.archived && id && local.has(id) && !hosts.has(v.project)) {
+        hosts.set(v.project, { machineId: id, directory: v.item.meta.path || v.project });
+      }
+    }
+    return hosts;
+  }, [views, machines]);
+  const newSessionIn = (project: string) => {
+    openNewSession(account, { machines, ...directoryHosts.get(project) }, onOpen);
+  };
 
   const compact = useCompact();
   const [rowH, headerH, folderH] = compact ? [ROW_HEIGHT_COMPACT, HEADER_HEIGHT_COMPACT, FOLDER_HEIGHT_COMPACT] : [ROW_HEIGHT, HEADER_HEIGHT, FOLDER_HEIGHT];
@@ -381,17 +405,24 @@ export function SessionList({ views, loading, error, activeId, onOpen, onPalette
     virtualizer.measure();
   }, [virtualizer, compact]);
 
-  // "/" focuses search from anywhere that is not a text field.
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key !== "/" || e.metaKey || e.ctrlKey || e.altKey || isTyping(e.target)) return;
-      e.preventDefault();
+  const openResult = useCallback((id: string) => {
+    onOpen(id, scope === "attention" ? byId.get(id)?.attention?.messageId : undefined);
+  }, [onOpen, scope, byId]);
+
+  useImperativeHandle(ref, () => ({
+    search() {
       searchRef.current?.focus();
       searchRef.current?.select();
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, []);
+    },
+    step(delta) {
+      const { ids, at } = sessionIndex;
+      const from = activeId ? ids.indexOf(activeId) : -1;
+      const id = ids[from < 0 ? (delta > 0 ? 0 : ids.length - 1) : from + delta];
+      if (!id) return;
+      virtualizer.scrollToIndex(at.get(id)!, { align: "auto" });
+      openResult(id);
+    },
+  }), [sessionIndex, virtualizer, activeId, openResult]);
 
   const move = useCallback(
     (delta: number, focusRow: boolean, fromId?: string) => {
@@ -418,7 +449,7 @@ export function SessionList({ views, loading, error, activeId, onOpen, onPalette
     } else if (e.key === "Enter") {
       e.preventDefault();
       const id = cursor && sessionIndex.at.has(cursor) ? cursor : sessionIndex.ids[0];
-      if (id) onOpen(id);
+      if (id) openResult(id);
     } else if (e.key === "Escape") {
       if (query) setQuery("");
       else e.currentTarget.blur();
@@ -436,7 +467,7 @@ export function SessionList({ views, loading, error, activeId, onOpen, onPalette
       clearSelection();
     } else if (e.key === "Enter" && e.target === e.currentTarget) {
       const id = cursor && sessionIndex.at.has(cursor) ? cursor : undefined;
-      if (id) onOpen(id);
+      if (id) openResult(id);
     }
   };
 
@@ -528,6 +559,31 @@ export function SessionList({ views, loading, error, activeId, onOpen, onPalette
           </Menu.Dropdown>
         </Menu>
       </div>
+      {(views.length > 0 || scope !== "all") && (
+        <div className={classes.scopes} role="group" aria-label="Session views">
+          {(["all", "attention", "unread"] as const).map((key) => (
+            <button
+              key={key}
+              type="button"
+              data-scope={key}
+              aria-pressed={key === scope}
+              onClick={() => {
+                if (scope === key) return;
+                setScope(key);
+                setCursor(null);
+                clearSelection();
+                virtualizer.scrollToOffset(0);
+              }}
+            >
+              {key === "all" ? "All" : key === "attention" ? "Needs you" : "Unread"}
+              {key !== "all" && <span>{queues[key].length > 99 ? "99+" : queues[key].length}</span>}
+            </button>
+          ))}
+        </div>
+      )}
+      <VisuallyHidden role="status">
+        {cursorVisible && `${byId.get(cursorVisible)?.title}, ${sessionIndex.ids.indexOf(cursorVisible) + 1} of ${sessionIndex.ids.length}`}
+      </VisuallyHidden>
       {filtered && (
         <div className={classes.chips}>
           {agent && (
@@ -562,13 +618,15 @@ export function SessionList({ views, loading, error, activeId, onOpen, onPalette
             </Callout>
           </div>
         )}
-        {!loading && !error && rows.length === 0 && (
+        {!loading && !error && views.length === 0 && compact && <FirstSession />}
+        {!loading && !error && rows.length === 0 && views.length > 0 && (
           <EmptyState
+            action={scope !== "all" && <Button variant="light" size="xs" onClick={() => setScope("all")}>All sessions</Button>}
             size="sm"
             tone="gray"
             icon={searching || filtered ? <SearchX size={18} strokeWidth={1.75} /> : <MessagesSquare size={18} strokeWidth={1.75} />}
-            title={searching || filtered ? "No matching sessions" : "No sessions yet"}
-            message={searching || filtered ? "Try a different search or clear the filters." : "Start one with the compose button."}
+            title={searching || filtered ? "No matching sessions" : scope === "attention" ? "Nothing needs your attention" : scope === "unread" ? "All caught up" : "No sessions yet"}
+            message={searching || filtered ? "Try a different search or clear the filters." : scope === "all" && machines.length ? "Start one with the compose button." : undefined}
           />
         )}
         <div style={{ height: virtualizer.getTotalSize(), position: "relative" }}>
@@ -576,7 +634,7 @@ export function SessionList({ views, loading, error, activeId, onOpen, onPalette
             const r = rows[vi.index]!;
             const rootKey = r.type === "folders" ? "r:" : r.type === "session" && foldered && folderAnchors.has(r.view.id) ? `r:${r.view.id}` : undefined;
             const content = r.type === "header" ? (
-              <GroupHeader row={r} searching={searching} onToggle={() => setArchivedOpen((o) => !o)} onNewSessionInDir={newSessionIn} />
+              <GroupHeader row={r} searching={searching} onToggle={() => setArchivedOpen((o) => !o)} onNewSessionInDir={r.project && directoryHosts.has(r.project) ? newSessionIn : undefined} />
             ) : r.type === "folders" ? (
               <div className={classes.groupHeader}>
                 <SectionHeader label="Folders" count={r.count} level={3} />
@@ -601,6 +659,7 @@ export function SessionList({ views, loading, error, activeId, onOpen, onPalette
                 inProject={r.inProject}
                 badgeAgent={usualAgent !== undefined && r.view.agent !== usualAgent}
                 active={r.view.id === activeId}
+                followRequest={scope === "attention"}
                 cursor={r.view.id === cursorVisible}
                 first={!isItem(rows[vi.index - 1])}
                 last={!isItem(rows[vi.index + 1])}
@@ -688,7 +747,6 @@ function FolderRoot({ children, dropKey, drop, target }: { children: ReactNode; 
 }
 
 function GroupHeader({ row, searching, onToggle, onNewSessionInDir }: { row: Extract<ListRow, { type: "header" }>; searching: boolean; onToggle: () => void; onNewSessionInDir?: ((project: string) => void) | undefined }) {
-  const [menu, setMenu] = useState(false);
   const attention = row.group === "attention";
   const toggle = row.collapsible && !searching;
   const icon = attention ? <CircleAlert size={12} strokeWidth={2.5} /> : row.project !== undefined ? <ProjectSwatch project={row.project} /> : undefined;
@@ -699,10 +757,9 @@ function GroupHeader({ row, searching, onToggle, onNewSessionInDir }: { row: Ext
     <div
       className={classes.groupHeader}
       title={row.project || undefined}
-      data-menu={menu || undefined}
       onContextMenu={canNewSessionInDir ? (e) => {
         e.preventDefault();
-        setMenu(true);
+        onNewSessionInDir(dir);
       } : undefined}
     >
       <SectionHeader
@@ -715,22 +772,14 @@ function GroupHeader({ row, searching, onToggle, onNewSessionInDir }: { row: Ext
         onToggle={toggle ? onToggle : undefined}
       />
       {canNewSessionInDir && (
-        <Menu position="bottom-start" width={220} shadow="md" opened={menu} onChange={setMenu}>
-          <Menu.Target>
-            <IconButton className={classes.headerActions} label="New session in this directory" icon={<SquarePen size={14} strokeWidth={2} />} />
-          </Menu.Target>
-          <Menu.Dropdown>
-            <Menu.Item
-              leftSection={<SquarePen size={14} strokeWidth={2} />}
-              onClick={() => {
-                setMenu(false);
-                onNewSessionInDir?.(row.project!);
-              }}
-            >
-              New session in this directory…
-            </Menu.Item>
-          </Menu.Dropdown>
-        </Menu>
+        <Tooltip label="New session in this directory" openDelay={400}>
+          <IconButton
+            className={classes.headerActions}
+            label="New session in this directory"
+            icon={<SquarePen size={14} strokeWidth={2} />}
+            onClick={() => onNewSessionInDir(dir)}
+          />
+        </Tooltip>
       )}
     </div>
   );

@@ -342,7 +342,7 @@ function NewSessionForm({ account, opts, onSpawned, onCancel }: { account: Accou
             advanced={advanced}
           />
         ) : (
-          <LocalFields machines={locals} machine={machine} onMachine={setLocalId} folders={folders} directory={directory} onDirectory={setDirectory} />
+          <LocalFields sessions={sessions} machines={locals} machine={machine} onMachine={setLocalId} folders={folders} directory={directory} onDirectory={setDirectory} />
         )}
         <FormSection title="Agent">
           <FormRow layout="bare">

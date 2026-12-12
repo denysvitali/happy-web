@@ -2,7 +2,7 @@
 import { useEffect, useRef } from "react";
 
 export type ShortcutAction =
-  "palette" | "help" | "newSession" | "home" | "inbox" | "prev" | "next" | "back" | "sidebar";
+  "palette" | "search" | "help" | "newSession" | "home" | "inbox" | "prev" | "next" | "back" | "sidebar";
 
 export interface KeyInfo {
   key: string;
@@ -110,6 +110,8 @@ export function resolveShortcut(e: KeyInfo, pendingG: boolean): Resolved {
   if (k === "?") return { action: "help", pendingG: false };
   if (e.shiftKey) return none;
   switch (k.toLowerCase()) {
+    case "/":
+      return { action: "search", pendingG: false };
     case "n":
       return { action: "newSession", pendingG: false };
     case "g":

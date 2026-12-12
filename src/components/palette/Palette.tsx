@@ -8,7 +8,9 @@ import {
   ArchiveRestore,
   BookOpenText,
   Copy,
+  FolderTree,
   Gauge,
+  GitCompare,
   Inbox,
   Keyboard,
   LayoutGrid,
@@ -32,9 +34,11 @@ import {
   type KeyboardEvent,
   type ReactNode,
 } from "react";
+import { useNavigate } from "@tanstack/react-router";
 import { useSessionActions } from "@/components/sessions/actions";
 import { SessionAvatar } from "@/components/status";
 import type { MachineItem } from "@/lib/sync/account";
+import { canBrowseFiles } from "@/lib/sync/files";
 import { machineName } from "@/lib/sync/decode";
 import {
   agentLabel,
@@ -52,7 +56,7 @@ export interface PaletteProps {
   activeId: string | undefined;
   /** Online machines. */
   machines: MachineItem[];
-  onOpenSession: (id: string) => void;
+  onOpenSession: (id: string, messageId?: string) => void;
   onNewSession: (machineId?: string) => void;
   onSettings: () => void;
   onUsage: () => void;
@@ -63,8 +67,9 @@ export interface PaletteProps {
   onForget: () => void;
 }
 
-type GroupKey = "current" | "recent" | "sessions" | "actions";
+type GroupKey = "attention" | "current" | "recent" | "sessions" | "actions";
 const GROUP_LABEL: Record<GroupKey, string> = {
+  attention: "Needs you",
   current: "This session",
   recent: "Recent",
   sessions: "Sessions",
@@ -103,12 +108,13 @@ function sessionItem(v: SessionView, run: () => void): Item {
     { text: agentLabel(v.agent), weight: 0.6 * w },
     { text: m.path ?? "", weight: 0.5 * w },
     { text: m.gitBranch ?? "", weight: 0.4 * w },
+    { text: v.statusLine, weight: 0.45 * w },
     { text: v.id, weight: 0.3 * w },
   ];
   return {
     id: `s-${v.id}`,
     title: v.title,
-    subtitle: metaLine(v),
+    subtitle: v.attention?.text || metaLine(v),
     leading: (
       <SessionAvatar view={v} size={28} />
     ),
@@ -202,6 +208,7 @@ function Body({
   choose,
 }: PaletteProps & { choose: (run: () => void) => void }) {
   const actions = useSessionActions();
+  const navigate = useNavigate();
   const { setColorScheme } = useMantineColorScheme();
   const scheme = useComputedColorScheme("light");
   const [query, setQuery] = useState("");
@@ -213,17 +220,33 @@ function Body({
     [views, activeId],
   );
 
-  const sessionItems = useMemo(
-    () =>
-      views.map((v) => sessionItem(v, () => choose(() => onOpenSession(v.id)))),
-    [views, choose, onOpenSession],
-  );
+  // Opening the switcher builds only its visible items. The full search
+  // index (including archived sessions) is only needed once typing starts.
+  const searching = query.trim() !== "";
+  const sessionItems = useMemo(() => {
+    const item = (v: SessionView) => sessionItem(v, () => choose(() => onOpenSession(v.id)));
+    const request = (v: SessionView) => sessionItem(v, () => choose(() => onOpenSession(v.id, v.attention?.messageId)));
+    if (searching) return { all: views.map(item), recent: [], attention: [] };
+    const sessions = views.filter((v) => !v.item.archived && v.id !== activeId).sort((a, b) => b.lastActivity - a.lastActivity);
+    const attention = sessions.filter((v) => v.attention).slice(0, 3);
+    const recent = sessions.filter((v) => !attention.includes(v)).slice(0, 5);
+    return { all: [], attention: attention.map(request), recent: recent.map(item) };
+  }, [views, searching, activeId, choose, onOpenSession]);
 
   const { currentItems, actionItems } = useMemo(() => {
     const currentItems: Item[] = [];
     if (current) {
       const s = current.item;
       const live = isLiveSession(s);
+      if (canBrowseFiles(s)) {
+        const params = { sessionId: s.id };
+        currentItems.push(
+          action("c-review", "Review Git changes", tile(GitCompare), () =>
+            choose(() => void navigate({ to: "/s/$sessionId/review", params })), { keywords: "diff commit" }),
+          action("c-files", "Browse files", tile(FolderTree), () =>
+            choose(() => void navigate({ to: "/s/$sessionId/files", params, search: { path: "" } }))),
+        );
+      }
       if (!s.undecryptable)
         currentItems.push(
           action(
@@ -367,6 +390,7 @@ function Body({
     return { currentItems, actionItems };
   }, [
     current,
+    navigate,
     machines,
     scheme,
     actions,
@@ -385,19 +409,16 @@ function Body({
   const groups = useMemo<Group[]>(() => {
     let g: Group[];
     if (!q) {
-      const recent = sessionItems
-        .filter((_, i) => views[i]!.group !== "archived")
-        .sort((a, b) => (b.recency ?? 0) - (a.recency ?? 0))
-        .slice(0, 5);
       g = [
+        { key: "recent", items: sessionItems.recent },
+        { key: "attention", items: sessionItems.attention },
         { key: "current", items: currentItems },
-        { key: "recent", items: recent },
         { key: "actions", items: actionItems },
       ];
     } else {
       g = [
         { key: "current", items: rank(currentItems, q) },
-        { key: "sessions", items: rank(sessionItems, q, 8) },
+        { key: "sessions", items: rank(sessionItems.all, q, 8) },
         { key: "actions", items: rank(actionItems, q, 8) },
       ];
       // The group holding the best match leads.
@@ -407,7 +428,7 @@ function Body({
       g.sort((a, b) => best(b) - best(a));
     }
     return g.filter((x) => x.items.length > 0);
-  }, [q, sessionItems, currentItems, actionItems, views]);
+  }, [q, sessionItems, currentItems, actionItems]);
 
   const flat = useMemo(() => groups.flatMap((g) => g.items), [groups]);
   const index = Math.min(active, Math.max(0, flat.length - 1));

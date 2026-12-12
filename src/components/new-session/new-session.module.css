@@ -86,6 +86,7 @@
 
 /* ---- fields ---------------------------------------------------------------- */
 
+.neighbors { margin-top: 10px; overflow-wrap: anywhere; }
 .mono { font-family: var(--happy-font-mono); }
 .monoInput { font-family: var(--happy-font-mono); font-size: var(--happy-text-subhead); }
 

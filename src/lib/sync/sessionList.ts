@@ -3,7 +3,7 @@
 // per change; per-session derivation is cached on the (immutable) SessionItem.
 import { activityAt, type MachineItem, type SessionItem } from "./account";
 import { MACHINE_PRESENCE_MS, STATUS_LABEL, displayPath, machineName, sessionTitle, type SessionMetadata, type SessionStatus } from "./decode";
-import { awaitsUser, inboxKey, parseInboxMessage, type InboxEntryState } from "./inbox";
+import { needsReply, sessionInbox, type InboxEntryState } from "./inbox";
 import { Store } from "./store";
 import { sessionTodos } from "./todos";
 
@@ -18,6 +18,14 @@ export const GROUP_LABEL: Record<SessionGroup, string> = {
   recent: "Recent",
   archived: "Archived",
 };
+
+/** The next decision for a session. Inbox replies have their own thread. */
+export interface Attention {
+  kind: "approval" | "question" | "blocked";
+  text: string;
+  messageId?: string;
+  createdAt?: number;
+}
 
 export interface SessionView {
   id: string;
@@ -43,6 +51,7 @@ export interface SessionView {
   gitAhead: number;
   /** True when the agent's last turn ended with a question or set_status(waiting=true). */
   waitingQuestion: boolean;
+  attention?: Attention;
   /** Unread agent replies badge ("3", "99+"), "" when all read. */
   unread: string;
   group: SessionGroup;
@@ -134,25 +143,31 @@ function compactLine(text: string, max = 140): string {
   return flat.length > max ? `${flat.slice(0, max - 1)}…` : flat;
 }
 
-function requestSummary(s: SessionItem, pending: number): string {
+function requestSummary(s: SessionItem, pending: number): { statusLine: string; attention: Attention } {
   const reqs = s.agentState.requests;
-  if (!reqs) return "";
+
   for (const k in reqs) {
     const req = reqs[k]!;
     const args = req.arguments && typeof req.arguments === "object" ? (req.arguments as Record<string, unknown>) : undefined;
     if (req.tool === "AskUserQuestion" && Array.isArray(args?.questions)) {
       const first = args.questions[0] as Record<string, unknown> | undefined;
       if (typeof first?.question === "string" && first.question.trim()) {
-        return `Waiting on you: ${compactLine(first.question)}`;
+        const text = compactLine(first.question);
+        return { statusLine: `Waiting on you: ${text}`, attention: { kind: "question", text } };
       }
     }
     if ((req.tool === "Bash" || req.tool === "bash") && typeof args?.command === "string" && args.command.trim()) {
-      return `Needs OK: ${compactLine(args.command, 80)}`;
+      const text = compactLine(args.command, 80);
+      return { statusLine: `Needs OK: ${text}`, attention: { kind: "approval", text } };
     }
     const more = pending > 1 ? ` (+${pending - 1} more)` : "";
-    return `Needs OK to use ${req.tool}${more}`;
+    const target = typeof args?.file_path === "string" ? ` ${args.file_path}` : "";
+    return {
+      statusLine: `Needs OK to use ${compactLine(req.tool + target)}${more}`,
+      attention: { kind: "approval", text: compactLine(`${req.tool}${target}${more}`) },
+    };
   }
-  return "";
+  return { statusLine: "Needs approval", attention: { kind: "approval", text: "Review request" } };
 }
 
 export interface LifecycleNotice {
@@ -185,7 +200,7 @@ export function deriveSessionSummary(
   s: SessionItem,
   pending: number,
   inboxStates: ReadonlyMap<string, InboxEntryState> = NO_INBOX,
-): { statusLine: string; gitDirty: number; gitAhead: number; waitingQuestion: boolean } {
+): Pick<SessionView, "statusLine" | "gitDirty" | "gitAhead" | "waitingQuestion" | "attention"> {
   const lt = s.meta.lastTurn;
   const live = s.latestText && s.latestText.at > (lt?.text?.trim() ? (lt.updatedAt ?? 0) : 0) ? s.latestText : undefined;
   const gitDirty = !s.archived && typeof lt?.gitDirty === "number" && lt.gitDirty > 0 ? Math.floor(lt.gitDirty) : 0;
@@ -194,21 +209,34 @@ export function deriveSessionSummary(
   const waitingQuestion = !s.archived && !live && lt?.endedWithQuestion === true;
 
   if (!s.archived && pending > 0) {
-    return { statusLine: requestSummary(s, pending) || "Needs approval", gitDirty, gitAhead, waitingQuestion: false };
+    return { ...requestSummary(s, pending), gitDirty, gitAhead, waitingQuestion: false };
   }
 
-  if (!s.archived && Array.isArray(s.meta.inbox) && s.meta.inbox.length > 0) {
-    for (let i = s.meta.inbox.length - 1; i >= 0; i--) {
-      const msg = parseInboxMessage(s.meta.inbox[i], s.id);
-      if (!msg) continue;
-      const st = inboxStates.get(inboxKey(s.id, msg.id));
-      if (st?.done) continue;
-      if (awaitsUser(msg.kind) && st?.repliedAt) continue;
-      if (msg.kind === "blocked") return { statusLine: `Blocked: ${compactLine(msg.subject)}`, gitDirty, gitAhead, waitingQuestion: true };
-      if (msg.kind === "question") return { statusLine: `Waiting on you: ${compactLine(msg.subject)}`, gitDirty, gitAhead, waitingQuestion: true };
-      return { statusLine: `Done — ${compactLine(msg.subject)}`, gitDirty, gitAhead, waitingQuestion: false };
+  // A newer goal notification must not hide an unanswered question.
+  let goal: string | undefined;
+  if (!s.archived && s.meta.inbox?.length) {
+    const items = sessionInbox(s);
+    for (let i = items.length - 1; i >= 0; i--) {
+      const item = items[i]!;
+      const state = inboxStates.get(item.key);
+      if (state?.done) continue;
+      const msg = item.message;
+      if (msg.kind === "goal_reached") goal ??= compactLine(msg.subject);
+      else if (needsReply(item, state)) {
+        const text = compactLine(msg.subject);
+        return {
+          statusLine: `${msg.kind === "blocked" ? "Blocked" : "Waiting on you"}: ${text}`,
+          attention: { kind: msg.kind, text, messageId: msg.id, createdAt: msg.createdAt },
+          gitDirty, gitAhead, waitingQuestion: true,
+        };
+      }
     }
   }
+  if (waitingQuestion) {
+    const text = compactLine(lt?.text ?? "") || "Waiting for your reply";
+    return { statusLine: text, attention: { kind: "question", text }, gitDirty, gitAhead, waitingQuestion };
+  }
+  if (goal) return { statusLine: `Done — ${goal}`, gitDirty, gitAhead, waitingQuestion };
 
   const notice = s.archived ? null : lifecycleNotice(s.meta);
   if (notice) {
@@ -258,6 +286,18 @@ type Static = Pick<SessionView, "title" | "project" | "gitBranch" | "agent" | "r
 const NO_UNREAD: ReadonlyMap<string, string> = new Map();
 const staticCache = new WeakMap<SessionItem, Static>();
 const viewCache = new WeakMap<SessionItem, SessionView>();
+// Session items and triage snapshots are immutable. Clock/presence ticks
+// should not have to re-parse every task tree and Inbox entry.
+const summaries = new WeakMap<SessionItem, { states: typeof NO_INBOX; value: ReturnType<typeof deriveSessionSummary> }>();
+
+function summaryOf(s: SessionItem, pending: number, inbox: typeof NO_INBOX) {
+  const states = s.meta.inbox?.length ? inbox : NO_INBOX;
+  const hit = summaries.get(s);
+  if (hit?.states === states) return hit.value;
+  const value = deriveSessionSummary(s, pending, states);
+  summaries.set(s, { states, value });
+  return value;
+}
 
 function staticOf(s: SessionItem, machine: string): Static {
   const hit = staticCache.get(s);
@@ -311,12 +351,12 @@ export function deriveViews(
     const mi = s.meta.machineId ? machines.get(s.meta.machineId) : undefined;
     const st = staticOf(s, mi ? machineName(mi.meta, mi.id) : (s.meta.host ?? ""));
     const status = statusOf(s);
-    const ago = status === "thinking" ? "now" : formatAgo(activityAt(s), now);
     const badge = unread.get(s.id) ?? "";
     const activity = activityAt(s);
-    const group = groupOf(status, st.pending);
+    const sum = summaryOf(s, st.pending, inboxStates);
+    const ago = status === "thinking" ? "now" : formatAgo(sum.attention?.createdAt ?? activity, now);
+    const group = sum.attention ? "attention" : groupOf(status, st.pending);
     const placed = order ? order.place(s.id, activity, group, status === "thinking") : { rank: activity, group };
-    const sum = deriveSessionSummary(s, st.pending, inboxStates);
     const prev = viewCache.get(s);
     if (
       prev &&
@@ -329,6 +369,8 @@ export function deriveViews(
       prev.statusLine === sum.statusLine &&
       prev.gitDirty === sum.gitDirty &&
       prev.gitAhead === sum.gitAhead &&
+      prev.attention?.messageId === sum.attention?.messageId &&
+      prev.attention?.kind === sum.attention?.kind &&
       prev.waitingQuestion === sum.waitingQuestion
     ) {
       out[i] = prev;
@@ -339,6 +381,7 @@ export function deriveViews(
       item: s,
       ...st,
       ...sum,
+      search: sum.statusLine ? `${st.search}\n${sum.statusLine.toLowerCase()}` : st.search,
       status,
       group: placed.group,
       lastActivity: activity,
@@ -575,8 +618,9 @@ export function isMachineOnline(m: MachineItem, now: number): boolean {
 
 
 /** Status words for a session; a pending approval blocks the agent, so it outranks "thinking". */
-export function statusText(v: Pick<SessionView, "status" | "pending">): string {
-  return v.pending > 0 && v.status !== "archived" ? "Needs approval" : STATUS_LABEL[v.status];
+export function statusText(v: Pick<SessionView, "status" | "pending" | "attention">): string {
+  if (!v.pending || v.status === "archived") return STATUS_LABEL[v.status];
+  return v.attention?.kind === "question" ? "Needs reply" : "Needs approval";
 }
 
 /** Secondary line for a session: project, then where it runs: the machine

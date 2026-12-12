@@ -1,7 +1,7 @@
 import { Tooltip } from "@mantine/core";
 import { Link, useNavigate, useParams } from "@tanstack/react-router";
 import { CircleUserRound, Inbox, PanelLeftClose, PanelLeftOpen, SquarePen } from "lucide-react";
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useRef } from "react";
 import { useAccount, useAuth } from "@/app/auth";
 import { confirmForget } from "@/components/account/forget";
 import { openSettings, openUsage } from "@/components/account/open";
@@ -11,7 +11,8 @@ import { useInbox } from "@/components/inbox/useInbox";
 import { PaletteHost } from "@/components/palette/PaletteHost";
 import { useGlobalShortcuts } from "@/components/palette/shortcuts";
 import { useSessionActions } from "@/components/sessions/actions";
-import { SessionList } from "@/components/sessions/SessionList";
+import { sessionDestination } from "@/components/sessions/destination";
+import { SessionList, type ListNavigation } from "@/components/sessions/SessionList";
 import { useSessionViews } from "@/components/sessions/useSessionViews";
 import { StatusDot } from "@/components/status";
 import { groupViews } from "@/lib/sync/sessionList";
@@ -71,16 +72,16 @@ function SidebarToggle({ rail }: { rail: boolean }) {
 }
 
 /** The session sidebar; `rail` folds it to a column of icons (split view only). */
-export function Sidebar({ rail = false }: { rail?: boolean }) {
+export function Sidebar({ rail, hidden, paletteOpen, setPaletteOpen }: { rail: boolean; hidden: boolean; paletteOpen: boolean; setPaletteOpen: (open: boolean) => void }) {
   const account = useAccount();
   const navigate = useNavigate();
-  const params: { sessionId?: string; toolId?: string } = useParams({ strict: false });
+  const params: { sessionId?: string; toolId?: string; inboxSession?: string } = useParams({ strict: false });
   const { forget } = useAuth();
-  const [paletteOpen, setPaletteOpen] = useState(false);
+  const list = useRef<ListNavigation>(null);
   const { views, sessions, machines, machinesLoaded, onlineMachines } = useSessionViews();
   const sessionActions = useSessionActions();
 
-  const open = useCallback((id: string) => void navigate({ to: "/s/$sessionId", params: { sessionId: id } }), [navigate]);
+  const open = useCallback((id: string, messageId?: string) => void navigate(sessionDestination(id, messageId)), [navigate]);
   const recap = useCallback(() => {
     void import("@/components/sessions/RecapSheet").then((m) =>
       m.openRecap({
@@ -96,12 +97,11 @@ export function Sidebar({ rail = false }: { rail?: boolean }) {
   const settings = () => openSettings({ account, onDemo: demo, onShortcuts: openShortcuts, onForget: () => confirmForget(forget) });
   const usage = () => openUsage(account);
 
-  // Sidebar order without filters: needs attention, active, recent (archived are skipped).
-  const order = useMemo(() => {
-    const g = groupViews(views);
-    return [...g.attention, ...g.active, ...g.recent].map((e) => e.view.id);
-  }, [views]);
   const step = (delta: number) => {
+    if (list.current) return list.current.step(delta);
+    // Folded rail has no list. Compute the fallback order only on demand.
+    const g = groupViews(views);
+    const order = [...g.attention, ...g.active, ...g.recent].map((e) => e.view.id);
     if (order.length === 0) return;
     const at = params.sessionId ? order.indexOf(params.sessionId) : -1;
     const next = at < 0 ? (delta > 0 ? 0 : order.length - 1) : at + delta;
@@ -111,7 +111,11 @@ export function Sidebar({ rail = false }: { rail?: boolean }) {
 
   useGlobalShortcuts({
     paletteOpen,
-    palette: () => setPaletteOpen((o) => !o),
+    palette: () => setPaletteOpen(!paletteOpen),
+    search: () => {
+      if (!list.current || hidden) setPaletteOpen(true);
+      else list.current.search();
+    },
     help: openShortcuts,
     newSession: canSpawn ? () => spawn() : undefined,
     home: () => void navigate({ to: "/" }),
@@ -179,7 +183,7 @@ export function Sidebar({ rail = false }: { rail?: boolean }) {
         </Tooltip>
       </div>
 
-      <SessionList views={views} loading={sessions.isPending} error={sessions.error} activeId={params.sessionId} onOpen={open} onPalette={() => setPaletteOpen(true)} onRetry={() => void sessions.refetch()} machines={onlineMachines} onSpawnInDir={open} />
+      <SessionList ref={list} views={views} loading={sessions.isPending} error={sessions.error} activeId={params.sessionId ?? params.inboxSession} onOpen={open} onPalette={() => setPaletteOpen(true)} onRetry={() => void sessions.refetch()} machines={onlineMachines} />
 
       {host}
 

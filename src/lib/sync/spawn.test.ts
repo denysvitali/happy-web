@@ -25,6 +25,7 @@ import {
   recentFolders,
   repoSuggestions,
   resolveHome,
+  sessionsInDirectory,
   spawnBackends,
 } from "./spawn";
 import { findProfile, providerSpawn } from "./profiles";
@@ -51,6 +52,22 @@ describe("spawn helpers (Flutter parity)", () => {
     expect(kubernetesCheckoutPath({}, "git@github.com:acme/happy-web")).toBe("/workspace/happy-web");
     expect(kubernetesCheckoutPath({ kubernetesCheckoutBaseDir: "/src/" }, "https://x/y/Foo Bar/")).toBe("/src/foo-bar");
     expect(kubernetesCheckoutPath({}, "https://x/---")).toBe("/workspace/repository");
+  });
+
+  it("reports active local neighbors only on the same machine and directory", () => {
+    const host = machine("m", { homeDir: "/home/u" });
+    const now = 1_000_000;
+    const live = { ...session("a", { machineId: "m", path: "/home/u/work" }, now), active: true, activeAt: now };
+    const items = [
+      live,
+      { ...live, archived: true },
+      { ...live, activeAt: 1 },
+      { ...live, meta: { ...live.meta, machineId: "other" } },
+      { ...live, meta: { ...live.meta, path: "/home/u/work2" } },
+      { ...live, meta: { ...live.meta, podName: "remote" } },
+    ];
+    expect(sessionsInDirectory(items, host, "~/work/", now)).toEqual([live]);
+    expect(sessionsInDirectory(items, host, "", now)).toEqual([]);
   });
 
   it("chooses backends like Flutter", () => {

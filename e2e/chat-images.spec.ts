@@ -29,6 +29,31 @@ const TINY_PNG = Buffer.from(
   "base64",
 );
 
+test("image drafts stay with their session and clear on send", async ({ page }) => {
+  const mock = createMock();
+  await mock.install(page);
+  await linkAndOpen(page, mock);
+  await page.goto("/#/s/s2");
+  const message = page.getByRole("textbox", { name: "Message" });
+  const remove = page.getByRole("button", { name: /^Remove image/ });
+  await message.fill("Check these screenshots");
+  const image = { name: "pixel.png", mimeType: "image/png", buffer: TINY_PNG };
+  await page.locator('input[type="file"]').setInputFiles([image, { ...image, buffer: Buffer.from("invalid") }, image]);
+  await expect(remove).toHaveCount(2);
+  await remove.last().click();
+  await page.goto("/#/s/s1");
+  await expect(message).toHaveValue("");
+  await expect(remove).toHaveCount(0);
+  await page.goto("/#/s/s2");
+  await expect(message).toHaveValue("Check these screenshots");
+  await expect(remove).toHaveCount(1);
+  await page.getByRole("button", { name: "Send", exact: true }).click();
+  await expect.poll(() => mock.sent.length).toBe(1);
+  const sent = mock.sent[0]!.record as { content: { type: string }[] };
+  expect(sent.content.map((b) => b.type)).toEqual(["text", "image"]);
+  await expect(remove).toHaveCount(0);
+});
+
 test("Antigravity starting pod lists models immediately and supports picture attachments", async ({ page }) => {
   const mock = createMock();
   mock.sessions.unshift({
@@ -112,7 +137,7 @@ test("Antigravity image reads fetch the file from the session", async ({ page })
   await mock.install(page);
   await linkAndOpen(page, mock);
   await page.goto("/#/s/s-agy-img");
-  await expect(page.getByText("Looks right.")).toBeVisible();
+  await expect(page.getByRole("region", { name: "Conversation" }).getByText("Looks right.")).toBeVisible();
   await page.getByRole("button", { name: /screenshot\.png/ }).first().click();
   const img = page.locator('main img[src^="data:image/png"]').first();
   await expect(img).toBeVisible();

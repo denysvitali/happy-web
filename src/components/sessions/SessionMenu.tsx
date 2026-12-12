@@ -1,5 +1,5 @@
 import { Menu, Text } from "@mantine/core";
-import { Archive, ArchiveRestore, CircleCheck, Copy, Ellipsis, FolderInput, FolderOpen, FolderTree, Pencil, RotateCw, Server, Square, Trash2 } from "lucide-react";
+import { Archive, ArchiveRestore, CircleCheck, Copy, Ellipsis, FolderInput, FolderOpen, FolderTree, GitCompare, Pencil, RotateCw, Server, Square, Trash2 } from "lucide-react";
 import { useNavigate } from "@tanstack/react-router";
 import type { ReactElement } from "react";
 import { useAccount } from "@/app/auth";
@@ -52,6 +52,11 @@ export function SessionMenu({ session: s, opened, onChange, target, onSelect }: 
         {canBrowseFiles(s) && (
           <Menu.Item leftSection={<FolderTree size={14} />} onClick={() => void navigate({ to: "/s/$sessionId/files", params: { sessionId: s.id }, search: { path: "" } })}>
             Browse files
+          </Menu.Item>
+        )}
+        {canBrowseFiles(s) && (
+          <Menu.Item leftSection={<GitCompare size={14} />} onClick={() => void navigate({ to: "/s/$sessionId/review", params: { sessionId: s.id } })}>
+            Review Git changes
           </Menu.Item>
         )}
         {s.meta.machineId && !s.undecryptable && (

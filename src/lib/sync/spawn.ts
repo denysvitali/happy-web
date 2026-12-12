@@ -4,7 +4,7 @@
 // features/sessions/widgets/new_session_resolution.dart.
 import type { SpawnHappySessionRequest } from "@/gen/daemon_pb";
 import type { MachineItem, SessionItem } from "./account";
-import type { MachineMetadata } from "./decode";
+import { sessionStatus, type MachineMetadata } from "./decode";
 import { agentKey, agentUsesProfiles, NO_PROFILE, providerSpawn, type ProviderProfile, type ProviderSpawn } from "./profiles";
 
 export type SpawnBackend = "local" | "kubernetes";
@@ -124,6 +124,18 @@ export function resolveHome(path: string, homeDir: string | undefined): string {
   const p = path.trim();
   if (!homeDir || !(p === "~" || p.startsWith("~/"))) return p;
   return homeDir.replace(/\/+$/, "") + p.slice(1);
+}
+
+/** Exact directory matches on the same local daemon. Two checkouts of a
+ * repo or two pods with identical paths do not necessarily share files. */
+export function sessionsInDirectory(sessions: readonly SessionItem[], machine: MachineItem, directory: string, now: number): SessionItem[] {
+  const path = (value: string) => resolveHome(value, machine.meta.homeDir).replace(/(.)\/+$/, "$1");
+  const target = path(directory);
+  if (!target) return [];
+  return sessions.filter((s) =>
+    s.meta.machineId === machine.id && !isKubernetesSession(s) && sessionStatus(s, now) === "active" &&
+    s.meta.path && path(s.meta.path) === target,
+  );
 }
 
 /** Abbreviates the home directory as `~` for display. */

@@ -176,6 +176,12 @@ for (const vp of VIEWPORTS) {
       await page.mouse.move(0, 0);
       await both(page, "working");
 
+      // A reader can always get back to the bottom, even in a quiet chat.
+      await scr.evaluate((el) => (el.scrollTop = 0));
+      const jump = page.getByRole("button", { name: "Jump to latest" });
+      await jump.click();
+      await expect(jump).toHaveCount(0);
+
       // Scrolled up, then a message arrives (the post-send catch-up returns it).
       let extra = false;
       await page.route("**/v3/sessions/s1/messages**", (route) => {

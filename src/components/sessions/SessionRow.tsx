@@ -5,6 +5,7 @@ import { AttentionBadge, PodBadge, SessionAvatar, UnreadBadge } from "@/componen
 import { metaLine, type SessionView } from "@/lib/sync/sessionList";
 import { SwipeAction } from "@/ui/SwipeAction";
 import { useSessionActions } from "./actions";
+import { sessionHref } from "./destination";
 import { SessionMenu } from "./SessionMenu";
 import classes from "./sessions.module.css";
 import type { TouchPress } from "./touchDrag";
@@ -23,6 +24,7 @@ interface Props {
   /** Badge the agent on the avatar (it differs from the usual one). */
   badgeAgent?: boolean;
   active: boolean;
+  followRequest: boolean;
   cursor: boolean;
   /** Position within its group, for the phone's rounded group card. */
   first?: boolean;
@@ -47,14 +49,14 @@ export interface RowSelect {
 const noop = () => {};
 
 /** Memoized: re-renders only when its view object (see deriveViews) or flags change. */
-export const SessionRow = memo(function SessionRow({ view: v, depth, inProject, badgeAgent, active, cursor, first, last, select, selecting, selected }: Props) {
+export const SessionRow = memo(function SessionRow({ view: v, depth, inProject, badgeAgent, active, followRequest, cursor, first, last, select, selecting, selected }: Props) {
   const [menu, setMenu] = useState(false);
   const actions = useSessionActions();
   const meta = metaLine(v, { inProject });
   const subline = v.statusLine || meta;
   const gitTag = v.gitDirty > 0 || v.gitAhead > 0 ? [v.gitDirty > 0 ? `+${v.gitDirty}` : "", v.gitAhead > 0 ? `↑${v.gitAhead}` : ""].filter(Boolean).join(" ") : "";
   // Blocked on an approval is not "thinking", whatever the ephemeral says.
-  const thinking = v.status === "thinking" && v.pending === 0;
+  const thinking = v.status === "thinking" && !v.attention;
   return (
     <div
       className={classes.row}
@@ -62,6 +64,7 @@ export const SessionRow = memo(function SessionRow({ view: v, depth, inProject, 
       data-cursor={cursor || undefined}
       data-menu={menu || undefined}
       data-status={v.status}
+      data-attention={v.attention?.kind}
       data-child={depth > 0 || undefined}
       data-first={first || undefined}
       data-last={last || undefined}
@@ -78,9 +81,9 @@ export const SessionRow = memo(function SessionRow({ view: v, depth, inProject, 
       <SwipeAction className={classes.swipe} label="Archive" icon={<Archive size={18} />} disabled={v.item.archived || selecting} onCommit={() => actions.swipeArchive(v.item)}>
         <a
           className={classes.rowLink}
-          href={`#/s/${encodeURIComponent(v.id)}`}
+          href={sessionHref(v, followRequest)}
           aria-current={active ? "page" : undefined}
-          aria-label={`${v.title}, ${STATUS_LABEL[v.status]}${v.pending ? ", needs approval" : ""}${v.unread ? `, ${v.unread} unread` : ""}${selected ? ", selected" : ""}`}
+          aria-label={`${followRequest && v.attention?.messageId ? "Reply in Inbox: " : ""}${v.title}, ${STATUS_LABEL[v.status]}${v.attention ? `, ${v.statusLine}` : ""}${v.unread ? `, ${v.unread} unread` : ""}${selected ? ", selected" : ""}`}
           // Cmd/Ctrl-click selects (like a file manager); Shift-click selects a range.
           onClick={(e) => {
             if (!select || !(selecting || e.metaKey || e.ctrlKey || e.shiftKey)) return;
@@ -107,11 +110,11 @@ export const SessionRow = memo(function SessionRow({ view: v, depth, inProject, 
               </span>
             </span>
             <span className={classes.rowBottom}>
-              <span className={classes.rowMeta} data-summary={v.statusLine ? true : undefined}>
-                {subline || " "}
+              <span className={classes.rowMeta} title={subline} data-summary={v.statusLine ? true : undefined}>
+                {v.attention?.text || subline || " "}
               </span>
               {gitTag && <span className={classes.gitTag} title={`${v.gitDirty} uncommitted, ${v.gitAhead} unpushed`}>{gitTag}</span>}
-              <AttentionBadge count={v.pending} />
+              {v.attention?.kind === "approval" && <AttentionBadge count={v.pending} />}
               <PodBadge pod={v.pod} />
               <UnreadBadge label={v.unread} />
             </span>

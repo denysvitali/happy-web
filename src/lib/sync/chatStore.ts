@@ -31,7 +31,7 @@ const CHUNK = 50;
 export interface ChatMeta {
   loading: boolean;
   error?: string | undefined;
-  /** Lowest seq loaded; > 1 means older history exists. */
+  /** Lowest seq searched, even across empty ranges. Values > 1 allow paging back. */
   firstSeq: number;
 }
 
@@ -75,7 +75,11 @@ export class ChatStore {
   /** Oldest after_seq of the initial window; undefined until open(). */
   private start: number | undefined;
   /** Where open()'s forward fill begins (newest TAIL messages). */
-  private tail: number | undefined;
+  private tail = 0;
+  /** Highest seq covered by a fetch or consecutive socket rows. A socket
+   * jump can put state.maxSeq ahead of this until the missing page lands. */
+  private forward = 0;
+  private gapQueued = false;
   private texts = new Map<string, { text: string; opts: SendOptions | undefined; images: readonly OutgoingImage[] }>();
 
   constructor(
@@ -116,6 +120,7 @@ export class ChatStore {
   }
 
   private apply(msgs: ChatMessage[]): void {
+    if (!msgs.length) return;
     this.state.update((s) => {
       let next = addMessages(s, msgs);
       if (msgs.some((m) => m.norm.items.some((i) => i.kind === "ready"))) next = clearPreviews(next);
@@ -123,49 +128,48 @@ export class ChatStore {
     });
   }
 
-  /** Pages forward from `afterSeq`, applying each page as it lands: pages are
+  /** Pages forward from the covered cursor, applying each page as it lands: pages are
    * byte-capped, so a long history streams in instead of arriving as one
    * multi-MB response. */
-  private async pageForward(afterSeq: number, traceParent?: SpanContext): Promise<number> {
-    let after = afterSeq;
+  private async pageForward(traceParent?: SpanContext): Promise<number> {
     let total = 0;
-    for (let i = 0; i < 100; i++) {
+    for (;;) {
+      const after = this.forward;
       const res = await this.api.getMessages(this.sessionId, after, PAGE, undefined, traceParent);
+      const last = res.messages.at(-1);
+      if (res.hasMore && (!last || last.seq <= after)) throw new Error("Message history did not advance");
       total += res.messages.length;
       this.apply(await this.decryptRows(res.messages));
-      const last = res.messages.at(-1);
-      if (!res.hasMore || !last) break;
-      after = last.seq;
+      // Consecutive socket messages may have arrived during this request.
+      if (last) this.forward = Math.max(this.forward, last.seq);
+      if (!res.hasMore) return total;
     }
-    return total;
   }
 
   /** Forward fill shared by open and catch-up. Until the initial load has
    * succeeded it resumes from what already landed, so a load that failed
    * midway (timeout on a slow link) is retried by the next catch-up instead
    * of leaving the chat dead until it is reopened. */
-  private fill(name: string): Promise<void> {
-    return this.serial(() =>
-      tracer.withSpan(name, { attributes: { "happy.component": "chat", "happy.session.id": this.sessionId } }, async (span) => {
-        const afterSeq = Math.max(this.tail ?? 0, this.state.get().maxSeq);
-        span.setAttribute("happy.chat.after_seq", afterSeq);
-        const count = await this.pageForward(afterSeq, span.context);
+  private fill(name: string, gapOnly = false): Promise<void> {
+    return this.serial(() => {
+      if (gapOnly) {
+        this.gapQueued = false;
+        if (this.forward >= this.state.get().maxSeq) return Promise.resolve();
+      }
+      return tracer.withSpan(name, { attributes: { "happy.component": "chat", "happy.session.id": this.sessionId } }, async (span) => {
+        span.setAttribute("happy.chat.after_seq", this.forward);
+        const count = await this.pageForward(span.context);
         span.setAttribute("happy.messages.count", count);
-        const firstSeq = this.firstLoaded();
         if (!this.loaded) {
           this.loaded = true;
-          const older = firstSeq - 1 > (this.start ?? 0);
-          this.meta.set({ loading: older, firstSeq });
+          const older = this.tail > (this.start ?? 0);
+          this.meta.set({ loading: older, firstSeq: this.tail + 1 });
           if (older) void this.backfill();
         } else if (this.meta.get().error) {
-          this.meta.update((m) => ({ ...m, error: undefined, firstSeq }));
+          this.meta.update((m) => ({ ...m, error: undefined }));
         }
-      }),
-    );
-  }
-
-  private firstLoaded(): number {
-    return this.state.get().messages[0]?.seq ?? 0;
+      });
+    });
   }
 
   /** Initial load, newest first: the last TAIL messages render as soon as they
@@ -174,6 +178,7 @@ export class ChatStore {
     const last = lastSeq ?? 0;
     this.start = Math.max(0, last - PAGE);
     this.tail = Math.max(0, last - TAIL);
+    this.forward = this.tail;
     return this.fill("chat.open");
   }
 
@@ -200,15 +205,17 @@ export class ChatStore {
    * holds. */
   private async prepend(after: number, before: number): Promise<void> {
     const rows: MessageRow[] = [];
-    for (let i = 0; i < 100 && after < before - 1; i++) {
+    const firstSeq = after + 1;
+    while (after < before - 1) {
       const res = await this.api.getMessages(this.sessionId, after, before - 1 - after);
       rows.push(...res.messages.filter((m) => m.seq < before));
       const last = res.messages.at(-1);
-      if (!res.hasMore || !last || last.seq >= before - 1) break;
+      if (!res.hasMore) break;
+      if (!last || last.seq <= after) throw new Error("Message history did not advance");
       after = last.seq;
     }
     this.apply(await this.decryptRows(rows));
-    this.meta.update((m) => ({ ...m, firstSeq: this.firstLoaded() || m.firstSeq }));
+    this.meta.update((m) => ({ ...m, firstSeq, error: undefined }));
   }
 
   /** "Load earlier": the PAGE messages before the oldest loaded one. */
@@ -226,10 +233,13 @@ export class ChatStore {
 
   /** Socket `new-message`; a seq gap triggers an HTTP catch-up. */
   async onSocketMessage(row: MessageRow): Promise<void> {
-    if (!this.loaded) return;
-    const gap = row.seq > this.state.get().maxSeq + 1;
+    if (this.start === undefined) return;
     this.apply(await this.decryptRows([row]));
-    if (gap) void this.catchUp();
+    if (row.seq === this.forward + 1) this.forward = row.seq;
+    else if (row.seq > this.forward && !this.gapQueued) {
+      this.gapQueued = true;
+      void this.fill("chat.catch_up", true);
+    }
   }
 
   /** Ephemeral `message-stream`: Codex `model-output` and ACP/OpenCode `message` snapshots. */

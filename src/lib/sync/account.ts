@@ -819,10 +819,18 @@ export class Account {
         this.setPresence([{ id: e.id, activeAt: e.activeAt, thinking: e.active && e.thinking === true }]);
         this.patchSession(e.id, (s) => ({ ...s, active: e.active, activeAt: e.activeAt }));
         return;
-      case "alive-batch":
+      case "alive-batch": {
         this.setPresence(e.sessions.map((s) => ({ id: s.id, activeAt: s.activeAt, thinking: s.thinking === true })));
-        for (const x of e.sessions) this.patchSession(x.id, (s) => ({ ...s, active: true, activeAt: x.activeAt }));
+        // A reconnect can report the entire fleet. Update the cache once per batch.
+        const times = new Map(e.sessions.map((s) => [s.id, s.activeAt]));
+        if (times.size) this.qc.setQueryData<SessionItem[]>(sessionsKey, (list) =>
+          list?.map((s) => {
+            const activeAt = times.get(s.id);
+            return activeAt === undefined || (s.active && s.activeAt === activeAt) ? s : { ...s, active: true, activeAt };
+          }),
+        );
         return;
+      }
       case "machine-activity":
         this.qc.setQueryData<MachineItem[]>(machinesKey, (l) =>
           l?.map((m) => (m.id === e.id ? { ...m, active: e.active, activeAt: e.activeAt } : m)),
