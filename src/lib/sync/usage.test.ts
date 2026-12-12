@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { normalizeRecord } from "./normalize";
 import {
+  availableResets,
+  resetCountdown,
   contextMeter,
   contextUsageOf,
   defaultContextWindow,
@@ -99,6 +101,33 @@ describe("usage limits", () => {
     expect(reached?.limitReached).toBe(true);
     expect(reached?.windows[0]?.label).toBe("1-Hour");
     expect(parseCodexUsage({ success: false, error: "x" })).toBeNull();
+  });
+
+  it("orders only available reset credits by expiry and ages out cached entries", () => {
+    const credit = (hours: number) => ({
+      reset_type: "codex_rate_limits", status: "available", expires_at: new Date(NOW + hours * 3_600_000).toISOString(),
+    });
+    const usage = parseCodexUsage({ success: true, data: { rate_limit_reset_credits: {
+      available_count: 3,
+      credits: [credit(48), { ...credit(1), status: "consumed" }, credit(2), null, credit(-1)],
+    } } }, NOW);
+    const resets = availableResets(usage?.resets, NOW);
+    expect(resets).toEqual({ count: 2, dated: [
+      { label: "Full reset", expiresAt: NOW + 7_200_000 },
+      { label: "Full reset", expiresAt: NOW + 172_800_000 },
+    ] });
+    expect(availableResets(usage?.resets, NOW + 7_200_000)?.count).toBe(1);
+    expect(availableResets(usage?.resets, NOW + 172_800_000)).toBeUndefined();
+    expect(resetCountdown(NOW + 7_380_000, NOW)).toBe("2h 3m");
+    expect(resetCountdown(NOW + 59_000, NOW)).toBe("<1m");
+  });
+
+  it("shows a count without inventing missing reset deadlines", () => {
+    const parse = (raw: unknown) => parseCodexUsage({ success: true, data: { rate_limit_reset_credits: raw } })?.resets;
+    expect(parse({ available_count: 2 })).toEqual({ count: 2, dated: [] });
+    expect(parse({ available_count: 0 })).toBeUndefined();
+    expect(parse({ available_count: -1 })).toBeUndefined();
+    expect(parse({ credits: [{ status: "available", expires_at: "bad" }] })).toEqual({ count: 1, dated: [] });
   });
 
   it("formats Codex balances without exposing raw precision or inventing a zero", () => {

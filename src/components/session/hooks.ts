@@ -60,7 +60,7 @@ export function useUsageLimits(session: SessionItem) {
   const now = useNow();
   const online = !machine || isMachineOnline(machine, now);
   const query = usePlanUsage(account, provider, machineId, online);
-  return { provider, machineId, query, online };
+  return { provider, machineId, query, online, now };
 }
 
 class CodexUnavailable extends Error {}

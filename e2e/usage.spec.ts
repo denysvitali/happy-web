@@ -186,3 +186,65 @@ test("narrow usage sheet keeps long machine names inside the row and separates e
     return box.left >= group.left && box.right <= group.right && label.bottom <= box.top;
   })).toBe(true);
 });
+
+test("Codex warns before a reset expires and removes it even without a refresh", async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 812 });
+  await page.emulateMedia({ colorScheme: "dark" });
+  const mock = createMock();
+  await page.clock.install();
+  const now = Date.now();
+  const reset = (ms: number) => ({ reset_type: "codex_rate_limits", status: "available", expires_at: new Date(now + ms).toISOString() });
+  await mock.install(page, { rpc: { "get-codex-usage": () => ({
+    success: true,
+    data: {
+      plan_type: "prolite",
+      rate_limit: { primary_window: { used_percent: 3, limit_window_seconds: 604800, reset_after_seconds: 580000 } },
+      credits: { balance: "61149.30" },
+      rate_limit_reset_credits: { available_count: 2, credits: [reset(14 * 86400000), reset(45_000)] },
+    },
+  }) } });
+  await linkAndOpen(page, mock);
+  await page.goto("/#/s/s2");
+  const notice = page.getByRole("link", { name: /Codex reset/ });
+  await expect(notice).toContainText("2 Codex resets · Next expires in <1m");
+  await expect(notice).toHaveAttribute("data-urgency", "critical");
+  await expect(notice).toHaveAttribute("href", "https://chatgpt.com/settings/usage");
+  await page.getByRole("button", { name: /Codex 7-Day usage 3%/ }).click();
+  const card = page.getByRole("dialog");
+  await expect(card.getByText("Full reset")).toHaveCount(2);
+  await expect(card.locator("time").first()).toHaveAttribute("datetime", reset(45_000).expires_at);
+  await page.clock.fastForward(50_000);
+  await expect(notice).toContainText("1 Codex reset · Expires in 13d");
+  await expect(notice).not.toHaveAttribute("data-urgency");
+  await expect(card.getByText("1 reset available")).toBeVisible();
+  await expect(card.getByText("Full reset")).toHaveCount(1);
+});
+
+test("Codex shows a count without deadlines and highlights same-day expiries after refresh", async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 740 });
+  const mock = createMock();
+  let calls = 0;
+  await mock.install(page, { rpc: { "get-codex-usage": () => ({
+    success: true,
+    data: {
+      plan_type: "prolite",
+      rate_limit: { primary_window: { used_percent: 3, limit_window_seconds: 604800 } },
+      rate_limit_reset_credits: {
+        available_count: 1,
+        credits: ++calls === 1 ? undefined : [{ status: "available", expires_at: new Date(Date.now() + 30_000_000).toISOString() }],
+      },
+    },
+  }) } });
+  await linkAndOpen(page, mock);
+  await page.goto("/#/s/s2");
+  const notice = page.getByRole("link", { name: /Codex reset/ });
+  await expect(notice).toContainText("1 Codex reset available");
+  await page.getByRole("button", { name: /Codex 7-Day usage/ }).click();
+  await expect(page.getByText("Check ChatGPT for expiry dates.")).toBeVisible();
+  await page.getByRole("button", { name: "Refresh Codex usage" }).click();
+  await expect(notice).toHaveAttribute("data-urgency", "warn");
+  await expect(notice).toContainText("Expires in 8h");
+  await page.getByRole("button", { name: "Details" }).click();
+  const sheet = page.getByRole("dialog", { name: "Usage", exact: true });
+  await expect(sheet.getByText("1 reset available")).toBeVisible();
+});

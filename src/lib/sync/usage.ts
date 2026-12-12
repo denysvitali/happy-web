@@ -48,7 +48,14 @@ export interface UsageWindow {
   resetsAt?: number | undefined;
 }
 
+interface ResetCredits {
+  count: number;
+  dated: { label: string; expiresAt: number }[];
+}
+
 export interface UsageSummary {
+  /** Redeemable Codex resets, separate from automatic window refreshes. */
+  resets?: ResetCredits;
   provider: UsageProvider;
   /** Most important first: the header pill shows `windows[0]`. */
   windows: UsageWindow[];
@@ -155,6 +162,32 @@ function creditBalance(raw: unknown): string {
   return creditFormat.format(balance);
 }
 
+function parseResetCredits(raw: unknown): ResetCredits | undefined {
+  if (!isObj(raw)) return undefined;
+  const dated: ResetCredits["dated"] = [];
+  let available = 0;
+  for (const credit of Array.isArray(raw.credits) ? raw.credits : []) {
+    if (!isObj(credit) || credit.status !== "available") continue;
+    available++;
+    const expiresAt = isoMs(credit.expires_at);
+    if (!expiresAt) continue;
+    const label = credit.reset_type === "codex_rate_limits" ? "Full reset" : str(credit.title)?.trim() || "Usage reset";
+    dated.push({ label, expiresAt });
+  }
+  const count = num(raw.available_count) ?? available;
+  if (!Number.isSafeInteger(count) || count <= 0) return undefined;
+  dated.sort((a, b) => a.expiresAt - b.expiresAt);
+  return { count, dated: dated.slice(0, count) };
+}
+
+// A cached reading can outlive a credit, especially while offline.
+export function availableResets(resets: ResetCredits | undefined, now: number) {
+  if (!resets) return;
+  const dated = resets.dated.filter((credit) => credit.expiresAt > now);
+  const count = resets.count - (resets.dated.length - dated.length);
+  if (count > 0) return { count, dated };
+}
+
 /** `get-codex-usage` → `{success, data: {rate_limit, credits, plan_type}, error}`. */
 export function parseCodexUsage(res: unknown, now = Date.now()): UsageSummary | null {
   if (!isObj(res) || res.success !== true || !isObj(res.data)) return null;
@@ -182,8 +215,9 @@ export function parseCodexUsage(res: unknown, now = Date.now()): UsageSummary | 
     const limitReached = limit.limit_reached === true || limit.allowed === false;
     if (extra.length || limitReached) pools.push({ name: titleCase(name), windows: extra, limitReached });
   }
-  if (!windows.length && !facts.length && !pools.length && rl.limit_reached !== true && rl.allowed !== false) return null;
-  return { provider: "codex", windows, facts, pools, limitReached: rl.limit_reached === true || rl.allowed === false };
+  const resets = parseResetCredits(d.rate_limit_reset_credits);
+  if (!resets && !windows.length && !facts.length && !pools.length && rl.limit_reached !== true && rl.allowed !== false) return null;
+  return { provider: "codex", windows, facts, pools, resets, limitReached: rl.limit_reached === true || rl.allowed === false };
 }
 
 function agyGroupShortName(name: string | undefined): string {
@@ -394,13 +428,21 @@ export function shortWindowLabel(label: string): string {
 export function formatResetIn(resetsAt: number | undefined, now: number): string | undefined {
   if (resetsAt === undefined) return undefined;
   const mins = Math.round((resetsAt - now) / 60_000);
-  if (mins <= 0) return "resets soon";
+  return mins <= 0 ? "resets soon" : `resets in ${formatDuration(mins)}`;
+}
+
+export function resetCountdown(expiresAt: number, now: number): string {
+  const mins = Math.floor((expiresAt - now) / 60_000);
+  return mins < 1 ? "<1m" : formatDuration(mins);
+}
+
+function formatDuration(mins: number): string {
   const d = Math.floor(mins / 1440);
   const h = Math.floor((mins % 1440) / 60);
   const m = mins % 60;
-  if (d > 0) return `resets in ${d}d${h ? ` ${h}h` : ""}`;
-  if (h > 0) return `resets in ${h}h${m ? ` ${m}m` : ""}`;
-  return `resets in ${m}m`;
+  if (d > 0) return `${d}d${h ? ` ${h}h` : ""}`;
+  if (h > 0) return `${h}h${m ? ` ${m}m` : ""}`;
+  return `${m}m`;
 }
 
 /** ok < 80%, warn ≥ 80%, critical ≥ 95% of a limit used. */

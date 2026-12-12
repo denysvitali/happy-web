@@ -1,12 +1,12 @@
 import { Popover } from "@mantine/core";
-import { ChartNoAxesColumn, ChevronRight, RefreshCw } from "lucide-react";
+import { AlarmClock, ChartNoAxesColumn, ChevronRight, ExternalLink, RefreshCw, RotateCcw } from "lucide-react";
 import { useState } from "react";
 import { useAccount } from "@/app/auth";
 import { useNow } from "@/app/hooks";
 import { openUsage } from "@/components/account/open";
-import type { Account, SessionItem } from "@/lib/sync/account";
-import { UsageFailure, formatResetIn, headlineWindow, shortWindowLabel, usageLevel, type UsageProvider, type UsageWindow } from "@/lib/sync/usage";
-import { useUsageLimits, type usePlanUsage } from "./hooks";
+import type { Account } from "@/lib/sync/account";
+import { UsageFailure, availableResets, formatResetIn, headlineWindow, resetCountdown, shortWindowLabel, usageLevel, type UsageProvider, type UsageWindow } from "@/lib/sync/usage";
+import type { useUsageLimits, usePlanUsage } from "./hooks";
 import classes from "./session.module.css";
 
 const USAGE_PROVIDER_NAME: Record<UsageProvider, string> = {
@@ -16,6 +16,59 @@ const USAGE_PROVIDER_NAME: Record<UsageProvider, string> = {
 };
 
 const resetTime = new Intl.DateTimeFormat(undefined, { weekday: "short", hour: "numeric", minute: "2-digit" });
+
+const expiryTime = new Intl.DateTimeFormat(undefined, {
+  month: "short", day: "numeric", hour: "numeric", minute: "2-digit", timeZoneName: "short",
+});
+const manageResetsUrl = "https://chatgpt.com/settings/usage";
+type PlanUsage = ReturnType<typeof useUsageLimits>;
+
+function urgency(expiresAt: number | undefined, now: number) {
+  if (!expiresAt) return;
+  const hours = (expiresAt - now) / 3_600_000;
+  return hours <= 1 ? "critical" : hours <= 24 ? "warn" : undefined;
+}
+
+export function ResetNotice({ usage }: { usage: PlanUsage }) {
+  const { query, now, online } = usage;
+  const resets = availableResets(query.data?.resets, now);
+  if (!resets) return null;
+  const { count, dated } = resets;
+  const next = dated[0]?.expiresAt;
+  const level = urgency(next, now);
+  const Icon = level ? AlarmClock : RotateCcw;
+  return (
+    <a className={classes.resetNotice} data-urgency={level} href={manageResetsUrl} target="_blank" rel="noopener noreferrer">
+      <Icon size={16} />
+      <span>
+        {count} Codex {count === 1 ? "reset" : "resets"}
+        {next ? ` · ${count > 1 ? "Next expires" : "Expires"} in ${resetCountdown(next, now)}` : " available"}
+        {(!online || query.isError || query.isPaused) && " · Last known"}
+      </span>
+      <ExternalLink size={14} aria-label="Manage in ChatGPT" />
+    </a>
+  );
+}
+
+function ResetDetails({ resets, now }: { resets: NonNullable<ReturnType<typeof availableResets>>; now: number }) {
+  const { count, dated } = resets;
+  return (
+    <div className={classes.resetDetails}>
+      <strong>{count} {count === 1 ? "reset" : "resets"} available</strong>
+      {dated.map(({ label, expiresAt }, i) => (
+        <div key={i} className={classes.resetRow} data-urgency={urgency(expiresAt, now)}>
+          <div className={classes.usageRowTop}>
+            <span>{label}</span>
+            <strong>Expires in {resetCountdown(expiresAt, now)}</strong>
+          </div>
+          <time dateTime={new Date(expiresAt).toISOString()}>{expiryTime.format(expiresAt)}</time>
+        </div>
+      ))}
+      {count > dated.length && <span>Check ChatGPT for {dated.length ? "other " : ""}expiry dates.</span>}
+      <a href={manageResetsUrl} target="_blank" rel="noopener noreferrer">Manage in ChatGPT <ExternalLink size={13} /></a>
+    </div>
+  );
+}
 
 function WindowRow({ w, now }: { w: UsageWindow; now: number }) {
   const reset = w.resetsAt !== undefined && w.resetsAt <= now ? "Reset time passed" : formatResetIn(w.resetsAt, now);
@@ -50,6 +103,7 @@ interface CardProps {
 export function UsageCard({ account, query, provider, machineId, online, title, onOpen, onClose }: CardProps) {
   const now = useNow(30_000);
   const u = query.data;
+  const resets = availableResets(u?.resets, now);
   const plan = u?.facts.find((f) => f.label === "Plan")?.value;
   const facts = u?.facts.filter((f) => f.label !== "Plan") ?? [];
   const minutes = Math.max(0, Math.floor((now - query.dataUpdatedAt) / 60_000));
@@ -66,6 +120,7 @@ export function UsageCard({ account, query, provider, machineId, online, title, 
         {!onOpen && !u && query.isFetching && <span className={classes.usageRowReset}>Checking…</span>}
         {!onOpen && u && !issue && minutes >= 2 && <span className={classes.usageRowReset}>Updated {age}</span>}
       </div>
+      {resets && <ResetDetails resets={resets} now={now} />}
       {u?.limitReached && <span className={classes.badge}>Limit reached</span>}
       {u?.windows.map((w, i) => <WindowRow key={`${w.label}-${i}`} w={w} now={now} />)}
       {u?.pools?.map((pool, i) => (
@@ -108,9 +163,9 @@ export function UsageCard({ account, query, provider, machineId, online, title, 
   );
 }
 
-export function UsageMeter({ session }: { session: SessionItem }) {
+export function UsageMeter({ usage }: { usage: PlanUsage }) {
   const account = useAccount();
-  const { query, provider, machineId, online } = useUsageLimits(session);
+  const { query, provider, machineId, online } = usage;
   const [opened, setOpened] = useState(false);
   if (!provider || !machineId) return null;
   const u = query.data;

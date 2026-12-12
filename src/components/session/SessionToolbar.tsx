@@ -10,11 +10,11 @@ import { canSwitchProvider } from "@/lib/sync/spawn";
 import { ContextMeter } from "./ContextMeter";
 import { DaybreakPicker } from "./DaybreakPicker";
 import { EffortPicker } from "./EffortPicker";
-import type { SessionSwitch } from "./hooks";
+import { useUsageLimits, type SessionSwitch } from "./hooks";
 import { ModelPicker } from "./ModelPicker";
 import { PermissionPicker } from "./PermissionPicker";
 import { ProviderPicker } from "./ProviderPicker";
-import { UsageMeter } from "./UsageMeter";
+import { ResetNotice, UsageMeter } from "./UsageMeter";
 import classes from "./session.module.css";
 import styles from "./selection.module.css";
 
@@ -52,10 +52,12 @@ function PendingSelection({ sw }: { sw: SessionSwitch }) {
 export function SessionToolbar({ session, sw, store, children }: { session: SessionItem; sw: SessionSwitch; store: ChatStore | null; children?: ReactNode }) {
   const [expanded, setExpanded] = useState(false);
   const secondaryId = useId();
+  const usage = useUsageLimits(session);
   const provider = canSwitchProvider(session);
   const cyber = sw.kind === "codex" && session.meta.codexCyberAccess;
   return (
     <div className={styles.controls}>
+      <ResetNotice usage={usage} />
       <PendingSelection sw={sw} />
       <div className={`${classes.toolbar} ${styles.row}`}>
         <PermissionPicker sw={sw} />
@@ -86,7 +88,7 @@ export function SessionToolbar({ session, sw, store, children }: { session: Sess
         <span className={`${classes.spacer} ${styles.spacer}`} />
         <div className={styles.plan}>{children}</div>
         {store && sw.kind !== "opencode" && <Context session={session} store={store} model={sw.activeModel} />}
-        <UsageMeter session={session} />
+        <UsageMeter usage={usage} />
       </div>
     </div>
   );
