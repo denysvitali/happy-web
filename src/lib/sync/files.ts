@@ -1,7 +1,7 @@
 // Session file browser: the session process's `listDirectory` / `readFile` /
 // `bash` RPCs (happy-cli-go internal/rpc/common_handlers.go), registered by
-// runRemoteSession for every agent and confined to the session's working
-// directory (inside the Pod for Kubernetes sessions). `readFile` stops at 1 MiB, so larger files stream through `bash` +
+// runRemoteSession for every agent (inside the Pod for Kubernetes sessions).
+// Outside the working directory, listings and reads use bash. `readFile` stops at 1 MiB, so larger files stream through `bash` +
 // `dd` in chunks sized to the 1 MiB bash stdout cap; big ones stream to the
 // browser's download manager (streamDownload.ts), else an OPFS temp file, not RAM. Uploads mirror it:
 // `writeFile` for small files, else `dd seek` chunks into a hidden temp file
@@ -23,7 +23,8 @@ export function fileType(t: string): FileEntry["type"] {
 
 /** What the download needs from the account (injected for tests). */
 export interface FileRpc {
-  readFile(path: string): Promise<{ success: boolean; content: string; error: string }>;
+  /** Only available within the session working directory. */
+  readFile?(path: string): Promise<{ success: boolean; content: string; error: string }>;
   bash(command: string, stdin: string): Promise<{ success: boolean; stdout: string; stderr: string; error: string; exitCode: number; stdoutTruncated: boolean }>;
   /** `mustBeNew`: fail if the file exists (daemon `expected_hash: ""`). */
   writeFile(path: string, content: string, mustBeNew: boolean): Promise<{ success: boolean; error: string }>;
@@ -87,12 +88,19 @@ export function splitRel(rel: string): string[] {
   return rel.split("/").filter((p) => p && p !== "." && p !== "..");
 }
 
-export function childPath(rel: string, name: string): string {
-  return [...splitRel(rel), name].join("/");
+/** Preserve existing session-relative links, using absolute URLs elsewhere. */
+export function browsePath(root: string, path: string): string {
+  return absPath(path.startsWith("/") ? "/" : root, path);
 }
 
-export function parentPath(rel: string): string {
-  return splitRel(rel).slice(0, -1).join("/");
+export function sessionRelative(root: string, dir: string): string | undefined {
+  if (dir === root) return "";
+  const prefix = root === "/" ? "/" : root + "/";
+  return dir.startsWith(prefix) ? dir.slice(prefix.length) : undefined;
+}
+
+export function parentPath(dir: string): string {
+  return dir.slice(0, dir.lastIndexOf("/")) || "/";
 }
 
 export function formatSize(n: number): string {
@@ -121,8 +129,29 @@ function decode(b64: string): Uint8Array<ArrayBuffer> {
 
 export class FileError extends Error {}
 
-/** Fetches a file of (listed) `size` bytes. Small files use the confined
- * `readFile`; larger ones `PARALLEL` dd chunks at a time. */
+/** The file RPC can't list outside the cwd. Follow links for browsing only.
+ * NUL separates entries so whitespace in names can't create extra rows. */
+export async function listOutsideDirectory(bash: FileRpc["bash"], dir: string): Promise<FileEntry[]> {
+  if (!dir.startsWith("/") || /[\0\r\n]/.test(dir)) throw new FileError("Unsupported directory path");
+  // Resolve links in batches at depth zero. Walking with -L from "." fails
+  // on common self-referencing links such as /usr/bin/X11 -> .
+  const command = String.raw`IFS= read -r dir && cd -- "$dir" &&
+    LC_ALL=C find . -mindepth 1 -maxdepth 1 -exec sh -c 'find -L "$@" -maxdepth 0 -printf "%y %s %T@ %f\0"' sh {} +`;
+  const r = await bash(command, `${dir}\n`);
+  if (!r.success) throw new FileError(r.stderr.trim() || r.error || "Could not list directory");
+  if (r.stdoutTruncated) throw new FileError("Directory listing exceeds the session output limit");
+  const entries: FileEntry[] = [];
+  for (const row of r.stdout.split("\0")) {
+    if (!row) continue;
+    const match = /^(.) (\d+) (-?[\d.]+) (.*)$/s.exec(row);
+    if (!match) throw new FileError("Invalid directory listing");
+    const [, kind, size, modified, name] = match;
+    if (!name || !validName(name)) continue;
+    entries.push({ name, type: kind === "d" ? "directory" : kind === "f" ? "file" : "other", size: Number(size), modified: Number(modified) * 1000 });
+  }
+  return entries.sort((a, b) => Number(b.type === "directory") - Number(a.type === "directory") || a.name.localeCompare(b.name));
+}
+
 /** Downloads `path` and hands it to the browser as `name`. From SPOOL_FROM
  * it streams into the browser's download manager (streamDownload.ts) where
  * it can, else it is assembled by `fetchFile` and saved as a Blob. */
@@ -136,7 +165,7 @@ export async function downloadFile(rpc: FileRpc, path: string, name: string, siz
 
 export async function fetchFile(rpc: FileRpc, path: string, size: number, onProgress?: (done: number) => void, signal?: AbortSignal): Promise<Blob> {
   if (size > DOWNLOAD_LIMIT) throw new FileError(`files over ${formatSize(DOWNLOAD_LIMIT)} can't be downloaded`);
-  if (size <= READ_FILE_LIMIT) {
+  if (rpc.readFile && size <= READ_FILE_LIMIT) {
     const r = await rpc.readFile(path);
     if (!r.success) throw new FileError(r.error || "read failed");
     const bytes = decode(r.content);

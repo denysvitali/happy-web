@@ -148,3 +148,43 @@ test("files: a download keeps going after leaving the files page", async ({ page
   expect(statSync(await file.path()).size).toBe(BIG_FILE_SIZE);
   expect(mock.rpcCalls.filter((c) => c.method === "s1:bash").length).toBeGreaterThanOrEqual(Math.ceil(BIG_FILE_SIZE / (768 * 1024)));
 });
+
+test("files: browse above the session up to / and download read-only files", async ({ page }) => {
+  const mock = createMock();
+  await mock.install(page, {
+    rpc: {
+      bash: (params) => {
+        const { stdin } = params as { stdin: string };
+        const data: Record<string, string> = {
+          "/home/denys/src": "d 0 0 app\0",
+          "/home/denys": "d 0 0 src\0",
+          "/home": "d 0 0 denys\0",
+          "/": "d 0 0 etc\0d 0 0 private\0",
+          "/etc": "f 5 0 hello.txt\0",
+          "/etc/hello.txt": btoa("hello"),
+        };
+        const stdout = data[stdin.trim()];
+        return stdout === undefined ? { success: false, stderr: "Permission denied", exitCode: 1 } : { success: true, stdout };
+      },
+    },
+  });
+  await linkAndOpen(page, mock);
+  await page.goto("/#/s/s1/files");
+  const up = page.getByRole("button", { name: "..", exact: true });
+  await up.click();
+  await expect(page.getByRole("button", { name: "Upload files" })).toBeHidden();
+  await expect(page.getByRole("button", { name: "Actions for app" })).toBeHidden();
+  await page.getByRole("button", { name: "app", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Upload files" })).toBeVisible();
+  for (let i = 0; i < 4; i++) await up.click();
+  await page.getByRole("button", { name: "private" }).click();
+  await expect(page.getByText("Permission denied")).toBeVisible();
+  await up.click();
+  await expect(up).toBeHidden();
+  await page.getByRole("button", { name: "etc" }).click();
+  await page.reload();
+  const download = page.waitForEvent("download");
+  await page.getByRole("button", { name: /^hello.txt/ }).click();
+  expect(statSync(await (await download).path()).size).toBe(5);
+  expect(mock.rpcCalls.some((c) => c.method === "s1:readFile")).toBe(false);
+});

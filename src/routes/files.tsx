@@ -1,9 +1,5 @@
-// A session's working directory, browsed over the session's own file RPCs
-// (src/lib/sync/files.ts). Directories navigate (`?path=` relative to the
-// session root); images open in a viewer, other files download, large ones
-// in chunks with progress. Files
-// picked with the upload button or dropped on the page go to the open folder.
-// The header makes folders; each row's menu deletes.
+// Browse the session filesystem from its working directory. Only folders
+// within that directory offer upload, create and delete actions.
 import { Link, useNavigate, useParams, useSearch } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Menu, Text } from "@mantine/core";
@@ -18,7 +14,7 @@ import chat from "@/components/chat/chat.module.css";
 import { RenameForm } from "@/components/sessions/RenameForm";
 import { sessionTitle } from "@/lib/sync/decode";
 import type { ViewerImage } from "@/components/files/ImageViewer";
-import { absPath, canBrowseFiles, childPath, DOWNLOAD_LIMIT, formatSize, imageType, makeDir, parentPath, PREVIEW_LIMIT, removePath, sweepSpool, splitRel, UPLOAD_LIMIT, uploadFile, validName, type FileEntry, type FileRpc } from "@/lib/sync/files";
+import { absPath, browsePath, canBrowseFiles, listOutsideDirectory, DOWNLOAD_LIMIT, formatSize, imageType, makeDir, parentPath, PREVIEW_LIMIT, removePath, sweepSpool, sessionRelative, UPLOAD_LIMIT, uploadFile, validName, type FileEntry, type FileRpc } from "@/lib/sync/files";
 import { formatAgo } from "@/lib/sync/sessionList";
 import { CopyButton } from "@/ui/CopyButton";
 import { EmptyState } from "@/ui/EmptyState";
@@ -59,20 +55,20 @@ function droppedFiles(e: DragEvent): { files: File[]; folders: number } {
 
 export function FilesScreen() {
   const { sessionId } = useParams({ from: "/authed/s/$sessionId/files" });
-  const { path: rel } = useSearch({ from: "/authed/s/$sessionId/files" });
+  const { path } = useSearch({ from: "/authed/s/$sessionId/files" });
   const navigate = useNavigate();
   const account = useAccount();
   const sessions = useSessions();
   const now = useNow(60_000);
   const session = sessions.data?.find((s) => s.id === sessionId);
-  const root = session?.meta.path ?? "";
-  const dir = absPath(root, rel);
-  const parts = splitRel(rel);
+  const root = absPath(session?.meta.path ?? "/", "");
+  const dir = browsePath(root, path);
+  const inSession = sessionRelative(root, dir) !== undefined;
   const browsable = session ? canBrowseFiles(session) : false;
   // The filter belongs to one folder; navigating clears it.
-  const [filterState, setFilterState] = useState({ rel, q: "" });
-  const filter = filterState.rel === rel ? filterState.q : "";
-  const setFilter = (q: string) => setFilterState({ rel, q });
+  const [filterState, setFilterState] = useState({ dir, q: "" });
+  const filter = filterState.dir === dir ? filterState.q : "";
+  const setFilter = (q: string) => setFilterState({ dir, q });
   const transfers = useDownloads(sessionId);
   const [uploads, setUploads] = useState<readonly Upload[]>([]);
   const [dragging, setDragging] = useState(false);
@@ -87,10 +83,19 @@ export function FilesScreen() {
     return () => all.forEach((a) => a.abort());
   }, []);
 
+  const rpc: FileRpc = useMemo(
+    () => ({
+      readFile: inSession ? (p) => account.readFile(sessionId, p) : undefined,
+      bash: (c, stdin) => account.bash(sessionId, c, stdin),
+      writeFile: (p, content, mustBeNew) => account.writeFile(sessionId, p, content, mustBeNew),
+    }),
+    [account, sessionId, inSession],
+  );
+
   const list = useQuery({
     queryKey: ["files", sessionId, dir],
     enabled: browsable,
-    queryFn: () => account.listDirectory(sessionId, dir),
+    queryFn: () => inSession ? account.listDirectory(sessionId, dir) : listOutsideDirectory(rpc.bash, dir),
     staleTime: 10_000,
     retry: false,
   });
@@ -99,20 +104,11 @@ export function FilesScreen() {
     return (list.data ?? []).filter((e) => !q || e.name.toLowerCase().includes(q));
   }, [list.data, filter]);
 
-  const rpc: FileRpc = useMemo(
-    () => ({
-      readFile: (p) => account.readFile(sessionId, p),
-      bash: (c, stdin) => account.bash(sessionId, c, stdin),
-      writeFile: (p, content, mustBeNew) => account.writeFile(sessionId, p, content, mustBeNew),
-    }),
-    [account, sessionId],
-  );
-
-  const download = (e: FileEntry) => toggleDownload(rpc, sessionId, absPath(root, childPath(rel, e.name)), e.name, e.size);
+  const download = (e: FileEntry) => toggleDownload(rpc, sessionId, absPath(dir, e.name), e.name, e.size);
 
   /** Opens the viewer on `e`, paging through the folder's (filtered) images. */
   const view = (e: FileEntry) => {
-    const images = entries.filter(viewable).map((i) => ({ name: i.name, path: absPath(root, childPath(rel, i.name)), size: i.size }));
+    const images = entries.filter(viewable).map((i) => ({ name: i.name, path: absPath(dir, i.name), size: i.size }));
     setViewer({ images, start: Math.max(0, images.findIndex((i) => i.name === e.name)) });
   };
 
@@ -228,7 +224,7 @@ export function FilesScreen() {
     });
   };
 
-  const rowMenu = (e: FileEntry) => (
+  const rowMenu = (e: FileEntry) => !inSession && !viewable(e) ? null : (
     <Menu position="bottom-end" width={160} shadow="md">
       <Menu.Target>
         <IconButton size="sm" label={`Actions for ${e.name}`} icon={<Ellipsis size={16} />} />
@@ -239,9 +235,9 @@ export function FilesScreen() {
             Download
           </Menu.Item>
         )}
-        <Menu.Item color="red" leftSection={<Trash2 size={14} />} onClick={() => remove(e)}>
+        {inSession && <Menu.Item color="red" leftSection={<Trash2 size={14} />} onClick={() => remove(e)}>
           Delete…
-        </Menu.Item>
+        </Menu.Item>}
       </Menu.Dropdown>
     </Menu>
   );
@@ -251,6 +247,10 @@ export function FilesScreen() {
     onDragOver: (e: DragEvent) => {
       if (!hasFiles(e)) return;
       e.preventDefault();
+      if (!inSession) {
+        e.dataTransfer.dropEffect = "none";
+        return;
+      }
       e.dataTransfer.dropEffect = "copy";
       setDragging(true);
     },
@@ -262,11 +262,11 @@ export function FilesScreen() {
       e.preventDefault();
       setDragging(false);
       const { files, folders } = droppedFiles(e);
-      startUploads(files, folders);
+      if (inSession) startUploads(files, folders);
     },
   };
 
-  const title = parts.at(-1) ?? (session ? sessionTitle(session.meta, session.id) : "Files");
+  const title = !session ? "Files" : dir === root ? sessionTitle(session.meta, session.id) : dir.split("/").pop() || "/";
   const header = (
     <header className={chat.header}>
       <Link to="/s/$sessionId" params={{ sessionId }} className={agent.back} aria-label="Back to the chat">
@@ -275,13 +275,13 @@ export function FilesScreen() {
       </Link>
       <div className={chat.headerMain}>
         <div className={agent.title}>{title}</div>
-        {root && (
+        {session?.meta.path && (
           <div className={agent.sub}>
             <span title={dir}>{dir}</span>
           </div>
         )}
       </div>
-      {browsable && (
+      {browsable && inSession && (
         <>
           <IconButton label="New directory" icon={<FolderPlus size={18} />} onClick={newFolder} />
           <IconButton label="Upload files" icon={<Upload size={18} />} onClick={() => picker.current?.click()} />
@@ -298,7 +298,7 @@ export function FilesScreen() {
           />
         </>
       )}
-      {root && <CopyButton value={dir} label="Copy path" />}
+      {session?.meta.path && <CopyButton value={dir} label="Copy path" />}
     </header>
   );
 
@@ -318,7 +318,8 @@ export function FilesScreen() {
     );
   }
 
-  const toDir = (path: string) => void navigate({ to: "/s/$sessionId/files", params: { sessionId }, search: { path } });
+  const toDir = (target: string) => void navigate({ to: "/s/$sessionId/files", params: { sessionId }, search: { path: sessionRelative(root, target) ?? target } });
+  const up = dir !== "/" && <ListRow title=".." leading={<CornerLeftUp size={18} className={classes.icon} />} onClick={() => toDir(parentPath(dir))} />;
 
   return (
     <>
@@ -348,16 +349,19 @@ export function FilesScreen() {
               <ListSkeleton rows={6} twoLine />
             </ListSection>
           ) : list.isError ? (
-            <EmptyState icon={<FolderX />} title="Couldn't list this folder" message={list.error.message} />
+            <>
+              {up && <ListSection variant="inset">{up}</ListSection>}
+              <EmptyState icon={<FolderX />} title="Couldn't list this folder" message={list.error.message} />
+            </>
           ) : (
-            <ListSection variant="inset" footer={`Up to ${formatSize(DOWNLOAD_LIMIT)} per file. Drop files here to upload them to this folder.`}>
-              {parts.length > 0 && <ListRow title=".." leading={<CornerLeftUp size={18} className={classes.icon} />} onClick={() => toDir(parentPath(rel))} />}
+            <ListSection variant="inset" footer={inSession ? `Up to ${formatSize(DOWNLOAD_LIMIT)} per file. Drop files here to upload them to this folder.` : "Read-only outside the session working directory."}>
+              {up}
               {entries.map((e) => {
-                const path = absPath(root, childPath(rel, e.name));
+                const path = absPath(dir, e.name);
                 const t = transfers.get(path);
                 const when = e.modified ? formatAgo(e.modified, now) : "";
                 if (e.type === "directory")
-                  return <ListRow key={e.name} title={e.name} subtitle={when} leading={<Folder size={18} className={classes.folder} />} chevron accessory={rowMenu(e)} onClick={() => toDir(childPath(rel, e.name))} />;
+                  return <ListRow key={e.name} title={e.name} subtitle={when} leading={<Folder size={18} className={classes.folder} />} chevron accessory={rowMenu(e)} onClick={() => toDir(path)} />;
                 if (e.type !== "file") return <ListRow key={e.name} title={e.name} subtitle="Not a regular file" leading={<File size={18} className={classes.icon} />} accessory={rowMenu(e)} dimmed />;
                 const size = e.size;
                 const pct = t && size ? Math.floor((t.done / size) * 100) : 0;

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { absPath, CHUNK_BYTES, chunkCommand, childPath, DOWNLOAD_LIMIT, fetchAnyFile, fetchFile, MEMORY_DOWNLOAD_LIMIT, SPOOL_FROM, sweepSpool, formatSize, imageType, retryTransient, makeDir, parentPath, removePath, UPLOAD_CHUNK, uploadFile, validName, type FileRpc } from "./files";
+import { absPath, CHUNK_BYTES, chunkCommand, browsePath, listOutsideDirectory, sessionRelative, DOWNLOAD_LIMIT, fetchAnyFile, fetchFile, MEMORY_DOWNLOAD_LIMIT, SPOOL_FROM, sweepSpool, formatSize, imageType, retryTransient, makeDir, parentPath, removePath, UPLOAD_CHUNK, uploadFile, validName, type FileRpc } from "./files";
 
 const b64 = (bytes: Uint8Array) => btoa(String.fromCharCode(...bytes));
 
@@ -36,9 +36,32 @@ describe("paths", () => {
     expect(absPath("/home/u/app", "dist/./x")).toBe("/home/u/app/dist/x");
     expect(absPath("/home/u/app", "../../etc")).toBe("/home/u/app/etc");
     expect(absPath("/", "tmp")).toBe("/tmp");
-    expect(childPath("a/b", "c")).toBe("a/b/c");
-    expect(parentPath("a/b/c")).toBe("a/b");
-    expect(parentPath("a")).toBe("");
+  });
+
+  it("uses absolute paths beyond the working directory and stops at /", () => {
+    expect(browsePath("/app", "dist")).toBe("/app/dist");
+    expect(browsePath("/app", "/etc")).toBe("/etc");
+    expect(parentPath("/app")).toBe("/");
+    expect(parentPath("/")).toBe("/");
+    expect(sessionRelative("/app", "/app")).toBe("");
+    expect(sessionRelative("/app", "/app/dist")).toBe("dist");
+    expect(sessionRelative("/", "/etc")).toBe("etc");
+    expect(sessionRelative("/app", "/app2")).toBeUndefined();
+  });
+
+  it("lists hidden and spaced names outside the cwd and rejects truncated results", async () => {
+    const result = { success: true, error: "", stdout: "f 4 12.5 .a b\0d 0 1 foo\0p 0 1 pipe\0", stderr: "", exitCode: 0, stdoutTruncated: false };
+    const bash = vi.fn(async (_command: string, _stdin: string) => result);
+    expect(await listOutsideDirectory(bash, "/a $b")).toEqual([
+      { name: "foo", type: "directory", size: 0, modified: 1000 },
+      { name: ".a b", type: "file", size: 4, modified: 12500 },
+      { name: "pipe", type: "other", size: 0, modified: 1000 },
+    ]);
+    expect(bash.mock.calls[0]?.[0]).not.toContain("/a $b");
+    expect(bash.mock.calls[0]?.[1]).toBe("/a $b\n");
+    result.stdoutTruncated = true;
+    await expect(listOutsideDirectory(bash, "/")).rejects.toThrow(/output limit/);
+    await expect(listOutsideDirectory(bash, "/x\ny")).rejects.toThrow(/Unsupported/);
   });
 
   it("never puts the file name in the shell source", () => {
