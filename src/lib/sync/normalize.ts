@@ -25,23 +25,24 @@ export type Item =
       /** A background launch receipt (Claude `isAsync`, or a background
        * shell job's), not the task's end.
        * `taskId` is the id later lifecycle rows may use instead. */
-      async?: { taskId?: string };
+      async?: { taskId?: string; runId?: string };
     }
   /** Background-agent lifecycle (Claude `system` task_* rows, legacy
    * `<task-notification>` user rows). `id` is the Task's tool-use id; legacy
    * rows may only carry the task id. `title` is an agent task's description.
    * A Claude Workflow is one task; `agents` are its agents' latest rows. */
-  | { kind: "task"; id?: string; taskId?: string; status: string; summary?: string; title?: string; agents?: WorkflowAgent[] }
+  | { kind: "task"; id?: string; taskId?: string; status: string; summary?: string; title?: string; runId?: string; agents?: WorkflowAgent[] }
   | { kind: "event"; text: string }
   /** An agent asks the user to sign it in (lib/sync/signIn.ts). */
   | { kind: "sign-in"; request: SignInRequest }
   | { kind: "ready" }
   | { kind: "unknown"; type: string };
 
-/** One agent of a Claude Workflow, from its task's `workflow_progress`. Its
- * transcript never reaches the session: this row is all there is. */
+/** One agent of a Claude Workflow, from its task's `workflow_progress`. The
+ * transcript is read separately by run and agent id. */
 export interface WorkflowAgent {
   index: number;
+  agentId?: string;
   /** Stable per row (same row, same object) so memoized cards can skip it. */
   input: { description: string; prompt?: string; model?: string };
   /** `queued` before it starts, then running / completed / failed / stopped. */
@@ -138,10 +139,11 @@ function imagesOf(content: unknown): string[] {
 // ---- Claude `output` (stream-json SDK messages) ---------------------------
 
 /** `tool_use_result` of a Task launched in the background. */
-function asyncReceipt(r: unknown): { taskId?: string } | undefined {
+function asyncReceipt(r: unknown): { taskId?: string; runId?: string } | undefined {
   if (!isObj(r) || (r.isAsync !== true && r.status !== "async_launched")) return undefined;
   const taskId = first(r, "taskId", "task_id", "agentId", "agent_id");
-  return taskId ? { taskId } : {};
+  const runId = first(r, "runId", "run_id");
+  return { ...(taskId && { taskId }), ...(runId && { runId }) };
 }
 
 /** Claude's receipt for a `run_in_background` shell command (same pattern as
@@ -178,6 +180,8 @@ function taskEvent(data: Obj): Item | undefined {
   // A Workflow's ticks name its newest agent ("Phase: label"), not itself.
   const title = shell ? undefined : workflow && data.subtype !== "task_started" ? s(data.workflow_name) : s(data.description);
   if (title) item.title = title;
+  const runId = first(data, "run_id", "runId");
+  if (workflow && runId) item.runId = runId;
   const agents = workflow ? workflowAgents(data.workflow_progress) : [];
   if (agents.length) item.agents = agents;
   return withTask(item, taskId, s(data.summary));
@@ -205,6 +209,8 @@ function workflowAgents(rows: unknown): WorkflowAgent[] {
     const status =
       state === "done" ? (r.skipped === true ? "stopped" : "completed") : state === "error" ? "failed" : startedAt === undefined && !n(r.tokens) ? "queued" : "running";
     const a: WorkflowAgent = { index, input, status };
+    const agentId = s(r.agentId);
+    if (agentId) a.agentId = agentId;
     const summary = s(r.error) ?? s(r.resultPreview);
     if (summary) a.summary = summary;
     const tool = s(r.lastToolName);

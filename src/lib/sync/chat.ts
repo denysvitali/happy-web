@@ -156,7 +156,7 @@ export interface TaskState {
   /** The task's description: names the agent when its spawn row is older
    * than the loaded history. */
   title?: string | undefined;
-  /** What a Workflow agent is doing now (its transcript never arrives). */
+  /** What a Workflow agent is doing now. */
   activity?: string | undefined;
   at: number;
 }
@@ -178,6 +178,9 @@ export interface ToolBlock {
   synthetic?: boolean;
   /** Background-agent lifecycle (Claude task_* events). */
   task?: TaskState | undefined;
+  /** Claude workflow run on the parent, transcript address on each child. */
+  runId?: string;
+  transcript?: { runId: string; agentId: string };
   /** The agent's own first user row, when the call input has no prompt. */
   prompt?: string | undefined;
 }
@@ -392,6 +395,7 @@ function workflowAgents(w: ToolBlock, agents: readonly WorkflowAgent[], at: numb
     }
     if (b.task && TASK_TERMINAL.has(b.task.status)) continue;
     b.input = a.input;
+    if (w.runId && a.agentId) b.transcript = { runId: w.runId, agentId: a.agentId };
     if (a.startedAt) b.at = a.startedAt;
     b.task = { status: a.status, summary: a.summary, activity: a.activity, at: TASK_TERMINAL.has(a.status) ? (a.endedAt ?? at) : at };
   }
@@ -406,7 +410,7 @@ function stopWorkflowAgents(w: ToolBlock): void {
 
 /** `halted`: the session is known not to be working right now, so nothing
  * outside a background agent can still be running. */
-export function buildView(state: ChatState, agentState: AgentState, halted = false): ChatView {
+export function buildView(state: ChatState, agentState: AgentState, halted = false, layout: "chat" | "agent" = "chat"): ChatView {
   const top: Block[] = [];
   const tools = new Map<string, ToolBlock>();
   /** Calls still open when a later top-level `ready` ended their turn. */
@@ -504,6 +508,7 @@ export function buildView(state: ChatState, agentState: AgentState, halted = fal
         if (t) {
           // Child activity never settles the parent: results only attach by id.
           t.result = { output: item.output, isError: item.isError, status: item.status, at, ...(item.async ? { async: true as const } : {}) };
+          if (item.async?.runId) t.runId = item.async.runId;
           if (item.async?.taskId) tasks.set(item.async.taskId, t);
           if (meta && AGENT_TOOLS.has(t.name)) {
             t.agentMetadata = meta;
@@ -520,6 +525,7 @@ export function buildView(state: ChatState, agentState: AgentState, halted = fal
         const live = item.id && item.title && !TASK_TERMINAL.has(item.status) ? anchor(item.id, at) : undefined;
         const t = live || (item.id && tools.get(item.id)) || (item.taskId && tasks.get(item.taskId)) || undefined;
         if (!t) return;
+        if (item.runId) t.runId = item.runId;
         if (item.agents) workflowAgents(t, item.agents, at);
         // A late progress tick never reopens an agent that already ended.
         if (!(t.task && TASK_TERMINAL.has(t.task.status)))
@@ -574,6 +580,7 @@ export function buildView(state: ChatState, agentState: AgentState, halted = fal
   settleOpen(top, ended, halted);
   settleSignIns(top);
 
+  if (layout === "agent") return { blocks: top, turnOpen };
   return { blocks: [...withDays(groupTurns(groupSteps(top), turnOpen)), ...orphans], turnOpen };
 }
 
@@ -594,6 +601,8 @@ function sameTool(a: ToolBlock, b: ToolBlock): boolean {
   return (
     a.name === b.name &&
     a.input === b.input &&
+    a.transcript?.runId === b.transcript?.runId &&
+    a.transcript?.agentId === b.transcript?.agentId &&
     a.agentMetadata === b.agentMetadata &&
     a.at === b.at &&
     a.synthetic === b.synthetic &&

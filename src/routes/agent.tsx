@@ -1,6 +1,6 @@
 // A sub-agent's own page: its prompt, its transcript (same block views as the
-// chat, nested agents link deeper) and its answer. Read-only; built from the
-// parent session's chat store, so it updates live.
+// chat, nested agents link deeper) and its answer. Workflow agents read their own
+// transcript, other agents live in the parent chat store.
 import { Link, useParams } from "@tanstack/react-router";
 import { UnstyledButton } from "@mantine/core";
 import { ChevronLeft, ExternalLink, LoaderCircle } from "lucide-react";
@@ -13,6 +13,7 @@ import { AgentGlyph, AgentStatusLabel, AgentTime } from "@/components/chat/tools
 import { AgentSession, ImageSession } from "@/components/chat/tools/agent-session";
 import { agentInfo, agentMeta, agentStatus } from "@/components/chat/tools/format";
 import { gapOf, useChat, useChatView } from "@/components/chat/transcript";
+import { useWorkflowTranscript } from "@/components/chat/workflowTranscript";
 import chat from "@/components/chat/chat.module.css";
 import { findTool, type Block, type ToolBlock } from "@/lib/sync/chat";
 import classes from "./agent.module.css";
@@ -57,6 +58,9 @@ export function AgentScreen() {
   const agent = useMemo(() => (view ? findTool(view.blocks, toolId) : undefined), [view, toolId]);
   const parent = useMemo(() => (view ? ancestors(view.blocks, toolId)?.at(-1) : undefined), [view, toolId]);
 
+  const running = !!agent && agentStatus(agent) === "running";
+  const transcript = useWorkflowTranscript(sessionId, agent?.transcript, running);
+
   const onPermission: PermissionHandler = async (id, approved, decision, updatedInput) => {
     await account.answerPermission(sessionId, id, approved, decision, updatedInput);
   };
@@ -84,8 +88,15 @@ export function AgentScreen() {
 
   const info = agentInfo(agent);
   const status = agentStatus(agent);
-  const meta = agentMeta(info, agent.children);
-  const blocks = agent.children;
+  const history = transcript.blocks;
+  const first = history?.[0];
+  const last = history?.at(-1);
+  const prompt = first?.type === "user" ? first.text : info.prompt;
+  const answer = status === "completed" && last?.type === "text" ? last.text : info.resultText;
+  const blocks = history?.length
+    ? history.slice(first?.type === "user" ? 1 : 0, last?.type === "text" && last.text === answer ? -1 : undefined)
+    : agent.children.flatMap<Block>((b) => b.type === "steps" ? b.items : [b]);
+  const meta = agentMeta(info, blocks);
   return (
     <ImageSession value={session && { account, session }}>
       <header className={chat.header}>
@@ -108,7 +119,7 @@ export function AgentScreen() {
       </header>
       <div className={chat.scroller}>
         <div className={`${chat.column} ${chat.transcript} ${classes.body}`}>
-          {info.prompt && <Prompt text={info.prompt} />}
+          {prompt && <Prompt key={agent.id} text={prompt} />}
           {info.settings.length > 0 && (
             <div className={classes.settings}>
               {info.settings.map(([k, v]) => (
@@ -121,7 +132,7 @@ export function AgentScreen() {
           {blocks.length > 0 && (
             <section className={classes.section}>
               <h2 className={classes.label}>Activity</h2>
-              <AgentSession.Provider value={sessionId}>
+              <AgentSession.Provider value={agent.transcript ? undefined : sessionId}>
                 <div>
                   {blocks.map((b, i) => (
                     <div key={b.key} className={chat.row} data-gap={gapOf(blocks[i - 1], b)}>
@@ -132,21 +143,29 @@ export function AgentScreen() {
               </AgentSession.Provider>
             </section>
           )}
-          {status === "running" && (
+          {transcript.error && (
+            <div className={classes.note}>
+              Couldn’t load the full transcript.
+              <UnstyledButton className={chat.more} onClick={() => void transcript.retry()}>Retry</UnstyledButton>
+            </div>
+          )}
+          {transcript.loading ? (
+            <div className={classes.note}><LoaderCircle size={14} className={chat.spinner} aria-hidden />Loading transcript…</div>
+          ) : running && (
             <div className={classes.note}>
               <LoaderCircle size={14} className={chat.spinner} aria-hidden />
               {blocks.length > 0
-                ? "Still working; new steps appear here live."
+                ? "Still working…"
                 : agent.task?.activity
                   ? `Now: ${agent.task.activity}`
                   : "Started; waiting for its first step."}
             </div>
           )}
-          {info.resultText && (
+          {answer && (
             <section className={classes.section}>
               <h2 className={classes.label}>{status === "failed" ? "Error" : "Answer"}</h2>
               <div className={classes.answer} data-status={status}>
-                <Markdown text={info.resultText} replyKey={agent.key} />
+                <Markdown text={answer} replyKey={agent.key} />
               </div>
             </section>
           )}

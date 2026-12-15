@@ -569,6 +569,20 @@ describe("workflow agents", () => {
     tick("task_started", { task_type: "local_workflow", description: "Web UI overhaul", workflow_name: "overhaul" }),
   ];
 
+  it("keeps the transcript address from the launch receipt and progress after completion", () => {
+    const state = addMessages(emptyChat, [
+      ...launch,
+      msg(claude({
+        type: "user",
+        message: { content: [{ type: "tool_result", tool_use_id: "w", content: "Workflow launched" }] },
+        tool_use_result: { status: "async_launched", taskId: "wf1", runId: "wf_test" },
+      })),
+      tick("task_progress", { workflow_progress: [row(1, "shell", "progress", { startedAt: 10, agentId: "a123" })] }),
+      tick("task_progress", { workflow_progress: [row(1, "shell", "done")] }),
+    ]);
+    expect(findTool(buildView(state, {}).blocks, "w#1")?.transcript).toEqual({ runId: "wf_test", agentId: "a123" });
+  });
+
   it("gives each agent of a Workflow its own running sub-agent", () => {
     let s = addMessages(emptyChat, [
       ...launch,

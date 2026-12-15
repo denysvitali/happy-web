@@ -219,3 +219,46 @@ for (const vp of VIEWPORTS) {
     });
   });
 }
+
+test("workflow agent loads paged commands and follows new messages", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.emulateMedia({ colorScheme: "dark" });
+  const call = (id: string, command: string) => ({ type: "tool_use", id, name: "Bash", input: { command } });
+  const reply = (type: string, content: unknown) => ({ type, message: { content }, timestamp: new Date().toISOString() });
+  const mock = createMock();
+  await mock.install(page, { rpc: {
+    "s2:transcript-read": (params) => {
+      const { offset } = params as { offset: number };
+      if (!offset) return { ok: true, nextOffset: 420, hasMore: true, entries: [
+        reply("user", "Check the login tests and report any failures."),
+        reply("assistant", [text("I’ll check the current branch and run the login tests."), call("a", "git branch --show-current")]),
+      ] };
+      if (offset === 420) return { ok: true, nextOffset: 900, hasMore: false, entries: [
+        reply("user", [{ type: "tool_result", tool_use_id: "a", content: "main" }]),
+        reply("assistant", [call("b", "pnpm test login")]),
+      ] };
+      return { ok: true, nextOffset: 1100, hasMore: false, entries: offset === 900 ? [
+        reply("user", [{ type: "tool_result", tool_use_id: "b", content: "12 passed" }]),
+        reply("assistant", [text("All 12 login tests passed. I’ll check the coverage report next.")]),
+      ] : [] };
+    },
+  } });
+  const rows = [
+    say([{ type: "tool_use", id: "w", name: "Workflow", input: {} }]),
+    claude({ type: "system", subtype: "task_progress", tool_use_id: "w", run_id: "wf_test", workflow_progress: [
+      { type: "workflow_agent", index: 1, agentId: "a123", label: "Login tests", state: "progress", startedAt: Date.now(), promptPreview: "Check…" },
+    ] }),
+  ];
+  mock.messages.s2 = rows.map((r, i) => ({ id: String(i), seq: i + 1, createdAt: Date.now(), localId: null, content: mock.enc(r) }));
+  mock.sessions.find((s) => s.id === "s2")!.lastSeq = rows.length;
+  await linkAndOpen(page, mock);
+  await page.goto("/#/s/s2/agent/w%231");
+  await expect(page.getByText("Check the login tests and report any failures.")).toBeVisible();
+  await expect(page.getByRole("button", { name: /Bash git branch/ })).toBeVisible();
+  await expect(page.getByRole("button", { name: /Bash pnpm test login/ })).toBeVisible();
+  await expect(page.getByText(/All 12 login tests passed/)).toBeVisible({ timeout: 10000 });
+  await page.getByRole("button", { name: /Bash pnpm test login/ }).click();
+  await expect(page.getByText("12 passed", { exact: true })).toBeVisible();
+  expect(mock.rpcCalls.filter((c) => c.method === "s2:transcript-read").slice(0, 3).map((c) => c.params))
+    .toEqual([0, 420, 900].map((offset) => ({ offset, runId: "wf_test", agentId: "a123" })));
+});
