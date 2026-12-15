@@ -20,6 +20,8 @@ const mockPng = { size: png.length, read: (start: number, len: number) => png.su
 const MOCK_FILES: Record<string, { size: number; read(start: number, len: number): Buffer }> = {
   "/home/denys/src/app/dist/screenshot.png": mockPng,
   "/tmp/charging.png": mockPng,
+  "/tmp/view360.png": mockPng,
+  "/tmp/my notes.txt": { size: 11, read: () => Buffer.from("Hello world") },
   "/home/denys/src/app/dist/firmware.bin": { size: BIG_FILE_SIZE, read: (_, len) => Buffer.alloc(len) },
 };
 

@@ -56,6 +56,11 @@ path on the session machine, with spaces encoded as `%20`. Happy reads the file
 when you view the reply, so the session must be running and the file must still
 exist. Images up to 64 MiB open in the same viewer as attachments.
 
+To load a file only when clicked, omit the leading `!` as in
+`[Preview the updated UI](sandbox:/tmp/view360.png)`. Links in agent replies
+open images in the viewer, preview plain text up to 1 MiB, and offer downloads
+for other files within the 64 MiB limit.
+
 For diagrams, use a fenced `mermaid` block. Happy renders it locally and keeps
 the source available to copy. If rendering fails, the source stays visible.
 

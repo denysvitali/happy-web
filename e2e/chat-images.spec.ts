@@ -195,6 +195,37 @@ test("sandbox images load inline from the replying session and open in the light
   expect(violations).toEqual([]);
 });
 
+test("sandbox links open session files only on click", async ({ page }) => {
+  const mock = createMockWithReply([
+    "[Preview the updated UI](sandbox:/tmp/view360.png)",
+    "[Notes](sandbox:/tmp/my%20notes.txt)",
+    "[Invalid](sandbox:/tmp/%2e%2e/bad.png)",
+    "[Missing](sandbox:/tmp/gone.png)",
+  ].join("\n\n"));
+  await mock.install(page);
+  await linkAndOpen(page, mock);
+  await page.goto("/#/s/s2");
+  const chat = page.getByRole("region", { name: "Conversation" });
+  const preview = chat.getByRole("button", { name: "Preview the updated UI" });
+  await expect(preview).toBeVisible();
+  await expect(chat.getByRole("button", { name: "Invalid" })).toHaveCount(0);
+  expect(mock.rpcCalls.filter((c) => c.method === "s2:bash")).toHaveLength(0);
+  await preview.click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog.getByAltText("view360.png")).toHaveJSProperty("naturalWidth", 160);
+  await page.keyboard.press("Escape");
+  await expect(preview).toBeFocused();
+  await chat.getByRole("button", { name: "Notes" }).click();
+  await expect(dialog).toContainText("Hello world");
+  const download = page.waitForEvent("download");
+  await dialog.getByRole("button", { name: "Download file" }).click();
+  expect((await download).suggestedFilename()).toBe("my notes.txt");
+  await page.keyboard.press("Escape");
+  await expect(dialog).toBeHidden();
+  await chat.getByRole("button", { name: "Missing" }).click();
+  await expect(dialog).toContainText("file not found");
+});
+
 test("Mermaid diagrams render as local images with source, invalid fences stay code", async ({ page }) => {
   const violations = watchCsp(page);
   const mock = createMockWithReply([

@@ -565,8 +565,10 @@
   color: var(--happy-on-accent);
 }
 .check[data-checked] { background: var(--happy-accent); box-shadow: none; }
-.prose a { color: var(--happy-accent); text-decoration: none; }
-.prose a:hover { text-decoration: underline; text-underline-offset: 2px; }
+.fileText { white-space: pre-wrap; overflow-wrap: anywhere; }
+.fileLink { background: none; border: 0; padding: 0; font: inherit; cursor: pointer; text-align: inherit; }
+.prose a, .prose .fileLink { color: var(--happy-accent); text-decoration: none; }
+.prose a:hover, .prose .fileLink:hover { text-decoration: underline; text-underline-offset: 2px; }
 .prose hr { margin: 1.2em 0; border: 0; border-top: 0.5px solid var(--happy-separator-strong); }
 .prose blockquote { padding: 0 0 0 0.85em; border-left: 2px solid var(--happy-separator-strong); color: var(--happy-label-2); }
 /* GitHub alerts (`> [!NOTE]`, markdown-alerts.ts). */

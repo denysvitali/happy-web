@@ -15,7 +15,7 @@ import remarkGfm from "remark-gfm";
 import { remarkAlerts, type AlertKind } from "./markdown-alerts";
 import { splitStable } from "./markdown-split";
 import { Mermaid } from "./mermaid";
-import { SessionImage } from "./tools/sessionImage";
+import { SessionFileLink, SessionImage } from "./tools/sessionImage";
 import { CopyIcon } from "./primitives";
 import { lineCount, lines } from "./text";
 import classes from "./chat.module.css";
@@ -129,19 +129,20 @@ function Div({ node: _node, children, ...p }: ComponentProps<"div"> & ExtraProps
   );
 }
 
-// Only Markdown image sources may use sandbox:. Never pass these URLs
-// through to the browser or relax react-markdown's link sanitization.
+// Only our custom renderers consume sandbox URLs. Never forward them to the DOM.
 const urlTransform: Options["urlTransform"] = (url, key, node) =>
-  node.tagName === "img" && key === "src" && url.startsWith("sandbox:/") ? url : defaultUrlTransform(url);
+  url.startsWith("sandbox:/") && ((node.tagName === "img" && key === "src") || (node.tagName === "a" && key === "href"))
+    ? url
+    : defaultUrlTransform(url);
 
 function sandboxPath(src: string): string | undefined {
   try {
     const path = decodeURIComponent(src.slice("sandbox:".length).split(/[?#]/, 1)[0]!);
     // The file RPC reads one absolute path per line from stdin.
     if (path.startsWith("//") || /[\\\p{Cc}]/u.test(path) || path.split("/").includes("..")) return;
-    if (typeof imageType(path) === "string") return path;
+    if (!path.endsWith("/")) return path;
   } catch {
-    // Malformed percent encoding. Show the alt text.
+    // Malformed percent encoding. Show the label.
   }
 }
 
@@ -155,12 +156,18 @@ const components: Components = {
     if (typeof src !== "string" || !src) return alt;
     if (!src.startsWith("sandbox:/")) return <img {...p} src={src} alt={alt ?? ""} />;
     const path = sandboxPath(src);
-    if (!path) return alt;
+    if (!path || typeof imageType(path) !== "string") return alt;
     const label = alt || path.slice(path.lastIndexOf("/") + 1);
     return replyKey ? <SessionImage path={path} inline={{ alt: label, replyKey }} /> : label;
   },
   div: Div,
-  a: ({ node: _node, ...p }) => <a {...p} target="_blank" rel="noopener noreferrer nofollow" />,
+  a: function MarkdownLink({ node: _node, href, children, ...p }) {
+    const replyKey = use(ReplyKey);
+    if (!href?.startsWith("sandbox:/")) return <a {...p} href={href} target="_blank" rel="noopener noreferrer nofollow">{children}</a>;
+    const path = sandboxPath(href);
+    if (!replyKey || !path) return children;
+    return <SessionFileLink key={path} path={path} replyKey={replyKey}>{children}</SessionFileLink>;
+  },
   pre: CodeBlock,
   // GFM task items: a drawn box (native disabled checkboxes ignore accent-color).
   input: ({ node: _node, type, checked }) =>
