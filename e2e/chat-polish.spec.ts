@@ -121,6 +121,23 @@ for (const vp of VIEWPORTS) {
       await expect(dialog.getByRole("img", { name: "Attached image 1 of 2" })).toBeVisible();
       await page.waitForTimeout(300);
       await both(page, "lightbox");
+      // Zoom: tap zooms in where it lands, wheel zooms, 0 fits, tap again fits.
+      const frame = dialog.getByRole("button", { name: "Zoom image" });
+      const img = dialog.getByRole("img", { name: "Attached image 1 of 2" });
+      await frame.click({ position: { x: 20, y: 20 } });
+      await expect(dialog.getByRole("button", { name: "Fit image" })).toBeVisible();
+      await expect(img).toHaveCSS("transform", /matrix\(2\.5, 0, 0, 2\.5/);
+      await expect(dialog.getByRole("button", { name: "Zoom out" })).toBeEnabled();
+      await page.waitForTimeout(300);
+      await shot(page, "lightbox-zoomed");
+      await page.keyboard.press("0");
+      await expect(img).toHaveCSS("transform", /matrix\(1, 0, 0, 1, 0, 0\)|none/);
+      await img.hover();
+      await page.mouse.wheel(0, -300);
+      await expect(dialog.getByRole("button", { name: "Fit image" })).toBeVisible();
+      await dialog.getByRole("button", { name: "Fit image" }).click();
+      await expect(frame).toBeVisible();
+      await expect(dialog).toBeVisible();
       await page.keyboard.press("ArrowRight");
       await expect(dialog.getByRole("img", { name: "Attached image 2 of 2" })).toBeVisible();
       const download = page.waitForEvent("download");

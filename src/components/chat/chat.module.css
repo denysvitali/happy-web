@@ -1280,7 +1280,8 @@
   box-shadow: 0 0 0 2px var(--happy-surface);
   cursor: pointer;
 }
-.lightbox { background: transparent; box-shadow: none; }
+/* overflow: visible lets a zoomed image spill past its fitted box over the screen. */
+.lightbox { overflow: visible; background: transparent; box-shadow: none; }
 .lbStage { display: flex; flex-direction: column; align-items: center; gap: 12px; }
 .lbBar {
   display: inline-flex;
@@ -1294,10 +1295,21 @@
   box-shadow: var(--happy-shadow-md);
 }
 .lbCount { min-width: 44px; text-align: center; font-size: var(--happy-text-footnote); font-variant-numeric: tabular-nums; color: var(--happy-label-2); }
-.lightboxImage { display: block; padding: 0; border: 0; background: none; cursor: zoom-out; }
+.lightboxImage { display: block; padding: 0; border: 0; background: none; cursor: zoom-in; touch-action: none; user-select: none; -webkit-user-select: none; }
+.lightboxImage[data-zoomed] { cursor: grab; }
+.lightboxImage[data-zoomed]:active { cursor: grabbing; }
+.lbBar, .lbName { position: relative; z-index: 1; }
 .lbLoading { display: block; margin: 96px; color: var(--happy-label-2); }
 .lbName { max-width: 92vw; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--happy-text-footnote); color: var(--happy-label-2); }
-.lightboxImage img { display: block; max-width: 92vw; max-height: 78dvh; border-radius: var(--happy-radius-md); }
+.lightboxImage img {
+  display: block;
+  max-width: 92vw;
+  max-height: 78dvh;
+  border-radius: var(--happy-radius-md);
+  transition: transform var(--happy-dur) var(--happy-ease-out);
+  will-change: transform;
+}
+.lightboxImage[data-live] img { transition: none; }
 
 /* ---- pinned plan: the agent's todo list, above the composer toolbar ------------------- */
 

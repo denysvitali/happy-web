@@ -1,12 +1,14 @@
 // Full-size viewer for a message's images (lazy chunk, see images.tsx).
 // A Modal, so focus is trapped and handed back to the thumbnail on close.
 // Also the file browser's image viewer: `names` label and name the images,
-// and an empty `src` shows a spinner while it loads.
+// and an empty `src` shows a spinner while it loads. Zoom: click/tap, wheel,
+// pinch, +/-/0; drag pans (zoom.ts).
 import { Modal } from "@mantine/core";
-import { ChevronLeft, ChevronRight, Download, LoaderCircle, X } from "lucide-react";
+import { ChevronLeft, ChevronRight, Download, LoaderCircle, X, ZoomIn, ZoomOut } from "lucide-react";
 import type { KeyboardEvent } from "react";
 import { IconButton } from "@/ui/IconButton";
 import { imageFilename } from "./text";
+import { useZoom } from "./zoom";
 import classes from "./chat.module.css";
 
 interface Props {
@@ -24,10 +26,13 @@ export default function Lightbox({ images, names, index: i, opened, onIndex, onC
   const name = names?.[i];
   const go = (d: number) => onIndex((i + d + images.length) % images.length);
   const many = images.length > 1;
+  const { setFrame, ...zoom } = useZoom(`${i}:${src ?? ""}`);
+  const { s, x, y } = zoom.view;
 
   const onKey = (e: KeyboardEvent) => {
-    if (!many) return;
-    if (e.key === "ArrowLeft") go(-1);
+    if (src && zoom.onKey(e)) e.preventDefault();
+    else if (!many) return;
+    else if (e.key === "ArrowLeft") go(-1);
     else if (e.key === "ArrowRight") go(1);
     else return;
     e.preventDefault();
@@ -44,8 +49,17 @@ export default function Lightbox({ images, names, index: i, opened, onIndex, onC
     <Modal opened={opened} onClose={onClose} onExitTransitionEnd={onClosed} returnFocus={false} size="auto" centered lockScroll={false} withCloseButton={false} padding={0} classNames={{ content: classes.lightbox }} aria-label="Image viewer">
       {i < images.length && (
         <div className={classes.lbStage} onKeyDown={onKey}>
-          <button type="button" className={classes.lightboxImage} onClick={onClose} aria-label="Close image" data-autofocus>
-            {src ? <img src={src} alt={name ?? `Attached image ${i + 1} of ${images.length}`} /> : <LoaderCircle size={28} className={`${classes.spinner} ${classes.lbLoading}`} aria-label={`Loading ${name ?? "image"}`} />}
+          <button
+            type="button"
+            ref={setFrame}
+            className={classes.lightboxImage}
+            {...(src ? zoom.handlers : {})}
+            data-zoomed={zoom.zoomed || undefined}
+            data-live={zoom.live || undefined}
+            aria-label={zoom.zoomed ? "Fit image" : "Zoom image"}
+            data-autofocus
+          >
+            {src ? <img src={src} alt={name ?? `Attached image ${i + 1} of ${images.length}`} draggable={false} style={{ transform: `translate(${x}px, ${y}px) scale(${s})` }} /> : <LoaderCircle size={28} className={`${classes.spinner} ${classes.lbLoading}`} aria-label={`Loading ${name ?? "image"}`} />}
           </button>
           {name && <div className={classes.lbName}>{name}</div>}
           <div className={classes.lbBar} role="toolbar" aria-label="Image controls">
@@ -56,6 +70,8 @@ export default function Lightbox({ images, names, index: i, opened, onIndex, onC
               </span>
             )}
             {many && <IconButton label="Next image" icon={<ChevronRight size={18} />} onClick={() => go(1)} />}
+            <IconButton label="Zoom out" icon={<ZoomOut size={17} />} onClick={zoom.zoomOut} disabled={!src || !zoom.zoomed} />
+            <IconButton label="Zoom in" icon={<ZoomIn size={17} />} onClick={zoom.zoomIn} disabled={!src || !zoom.canZoomIn} />
             <IconButton label="Download image" icon={<Download size={17} />} onClick={download} disabled={!src} />
             <IconButton label="Close" icon={<X size={18} />} onClick={onClose} />
           </div>
