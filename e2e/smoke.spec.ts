@@ -152,3 +152,28 @@ test("Daybreak changes ride on the next Codex message only", async ({ page }) =>
   await expect(page.getByLabel("Message", { exact: true })).toBeVisible();
   await expect(daybreak).toHaveCount(0);
 });
+
+test("Codex questions send selected and typed answers by ID", async ({ page }) => {
+  const mock = createMock();
+  const session = mock.sessions.find((s) => s.id === "s2")!;
+  const input = { codex: true, questions: [
+    { id: "install", header: "Update", question: "Install the update?", options: [{ label: "Stage only" }, { label: "Install now" }] },
+    { id: "when", header: "Timing", question: "When should I retry?", options: null },
+  ] };
+  const data = { type: "tool-call", callId: "q1", name: "AskUserQuestion", input };
+  session.agentState = mock.enc({ requests: { q1: { tool: data.name, arguments: input, createdAt: Date.now() } } });
+  session.agentStateVersion = 1;
+  session.lastSeq = 1;
+  const record = { role: "agent", content: { type: "codex", data } };
+  mock.messages["s2"] = [{ id: "m", seq: 1, createdAt: Date.now(), localId: null, content: JSON.stringify({ t: "encrypted", c: mock.enc(record) }) }];
+  await mock.install(page);
+  await linkAndOpen(page, mock);
+  await page.getByText("Build the web client").first().click();
+  await page.getByRole("radio", { name: "Stage only" }).click();
+  await page.getByLabel("Other answer to: When should I retry?").fill("Tomorrow, after lunch");
+  await page.getByRole("button", { name: "Send answers" }).click();
+  await expect.poll(() => mock.rpcCalls.find((c) => c.method === "s2:permission")?.params).toMatchObject({
+    id: "q1", approved: true,
+    updatedInput: { codexAnswerIds: true, answers: { install: "Stage only", when: "Tomorrow, after lunch" } },
+  });
+});
