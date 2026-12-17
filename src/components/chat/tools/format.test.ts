@@ -13,6 +13,7 @@ import {
   parseMcpName,
   patchChanges,
   questionAnswers,
+  questionsOf,
   readOutput,
   readRange,
   resultParts,
@@ -168,6 +169,11 @@ describe("questionAnswers", () => {
     { question: "One?", multiSelect: false, options: [{ label: "A" }, { label: "B" }] },
     { question: "Many?", multiSelect: true, options: [{ label: "X" }, { label: "Y" }] },
   ];
+  it("keeps Codex answers distinct when prompts repeat", () => {
+    const questions = ["camera", "router"].map((id) => ({ id, question: "Restart?", options: [{ label: "Yes" }] }));
+    const parsed = questionsOf({ codex: true, questions });
+    expect(questionAnswers(parsed, [["Yes"], []], ["", "Wait, please"])).toEqual({ camera: "Yes", router: "Wait, please" });
+  });
   it("waits until every question has an answer", () => {
     expect(questionAnswers(qs, [["A"], []], ["", "  "])).toBeNull();
   });

@@ -398,7 +398,12 @@ function QuestionForm({ b, qs, onPermission }: { b: ToolBlock; qs: Question[]; o
     setBusy(approved ? "send" : "skip");
     setError("");
     try {
-      await onPermission(b.id, approved, undefined, approved && answers ? { ...inputOf(b), answers } : undefined);
+      const updated = approved && answers ? {
+        ...inputOf(b),
+        ...(qs.every((q) => q.codexId) ? { codexAnswerIds: true } : {}),
+        answers,
+      } : undefined;
+      await onPermission(b.id, approved, undefined, updated);
     } catch (e) {
       setError(e instanceof Error ? e.message : "failed");
     } finally {
