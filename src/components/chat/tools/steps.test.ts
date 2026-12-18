@@ -67,7 +67,21 @@ describe("runningAgents", () => {
   });
 });
 
-describe("Codex file reads", () => {
+describe("File reads", () => {
+  it("shows Codex image views as file reads with the existing preview", () => {
+    const b = tool("i", "view_image", { path: "/tmp/lampclose.jpg" }, 1, 2);
+    expect(stepLabel(b)).toEqual({ title: "Read", summary: "/tmp/lampclose.jpg" });
+    expect(viewForCall(b).Body).toBe(viewFor("Read").Body);
+    expect(stepsSummary([b])).toBe("Read 1 file");
+  });
+
+  it("shows simple Claude Bash reads while keeping mixed commands inspectable", () => {
+    const b = tool("r", "Bash", { command: "tail -c 380 /tmp/turnlog" }, 1);
+    expect(stepLabel(b)).toEqual({ title: "Read", summary: "/tmp/turnlog" });
+    expect(viewForCall(b).Body).toBe(viewFor("Bash").Body);
+    expect(stepLabel(tool("m", "Bash", { command: "tail -c 380 /tmp/turnlog; date -u" }, 1)).title).toBe("Bash");
+  });
+
   it("summarizes a batch of reads from the CLI's untyped parsed_cmd", () => {
     const cmd = "head -28 cmd/server.go; head -72 internal/app.go";
     const b = tool("r", "CodexBash", { command: [cmd], parsed_cmd: [{ cmd }] }, 1);

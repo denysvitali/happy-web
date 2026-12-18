@@ -249,6 +249,7 @@ export const toolViews: Record<string, ToolView> = {
   NotebookRead: read,
   read_file: read,
   view_file: read,
+  view_image: read,
   Edit: edit,
   edit_file: edit,
   replace_file_content: edit,
@@ -352,7 +353,7 @@ export const titleOf = (v: ToolView, b: ToolBlock) => (typeof v.title === "strin
  * inspectable. Permission prompts always show the original shell command. */
 export function viewForCall(b: ToolBlock): ToolView {
   const view = viewFor(b.name);
-  if (view !== codexShell || b.permission?.status === "pending") return view;
+  if ((view !== codexShell && b.name !== "Bash") || b.permission?.status === "pending") return view;
   const paths = shellReadPaths(b.input);
   if (!paths) return view;
   return {

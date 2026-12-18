@@ -297,10 +297,10 @@ export function shellReadPaths(input: unknown): string[] | undefined {
     if (cmd === "sed") {
       if (args.shift() !== "-n" || !/^\d+(?:,\d+)?p$/.test(args.shift() ?? "")) return;
     } else if (cmd === "head" || cmd === "tail") {
-      if (args[0] === "-n") {
+      if (args[0] === "-n" || args[0] === "-c") {
         args.shift();
         if (!/^[+-]?\d+$/.test(args.shift() ?? "")) return;
-      } else if (/^-n?\d+$/.test(args[0] ?? "")) args.shift();
+      } else if (/^-[nc]?\d+$/.test(args[0] ?? "")) args.shift();
     } else if (cmd === "cat") {
       if (args[0] === "-n") args.shift();
     } else return;
