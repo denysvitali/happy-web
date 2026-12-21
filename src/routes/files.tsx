@@ -9,7 +9,7 @@ import { notifications } from "@mantine/notifications";
 import { ChevronLeft, CornerLeftUp, Download, Ellipsis, File, FileImage, Folder, FolderPlus, FolderX, LoaderCircle, Trash2, Upload, X } from "lucide-react";
 import { lazy, Suspense, useEffect, useMemo, useRef, useState, type DragEvent } from "react";
 import { useAccount } from "@/app/auth";
-import { useNow, useSessions } from "@/app/hooks";
+import { useNow, useSession } from "@/app/hooks";
 import chat from "@/components/chat/chat.module.css";
 import { RenameForm } from "@/components/sessions/RenameForm";
 import { sessionTitle } from "@/lib/sync/decode";
@@ -58,9 +58,8 @@ export function FilesScreen() {
   const { path } = useSearch({ from: "/authed/s/$sessionId/files" });
   const navigate = useNavigate();
   const account = useAccount();
-  const sessions = useSessions();
+  const { data: session, isPending } = useSession(sessionId);
   const now = useNow(60_000);
-  const session = sessions.data?.find((s) => s.id === sessionId);
   const root = absPath(session?.meta.path ?? "/", "");
   const dir = browsePath(root, path);
   const inSession = sessionRelative(root, dir) !== undefined;
@@ -303,7 +302,7 @@ export function FilesScreen() {
   );
 
   if (!session || !browsable) {
-    const loading = sessions.isPending;
+    const loading = isPending;
     return (
       <>
         {header}

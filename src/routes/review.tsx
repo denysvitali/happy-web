@@ -4,7 +4,7 @@ import { Link, useParams } from "@tanstack/react-router";
 import { ChevronLeft, ExternalLink, FolderTree, GitCompare, RefreshCw } from "lucide-react";
 import { useState } from "react";
 import { useAccount } from "@/app/auth";
-import { useSessions } from "@/app/hooks";
+import { useSession } from "@/app/hooks";
 import chat from "@/components/chat/chat.module.css";
 import type { SessionItem } from "@/lib/sync/account";
 import { sessionTitle } from "@/lib/sync/decode";
@@ -197,15 +197,14 @@ function CheckoutReview({ session }: { session: SessionItem }) {
 
 export function ReviewScreen() {
   const { sessionId } = useParams({ from: "/authed/s/$sessionId/review" });
-  const sessions = useSessions();
-  const session = sessions.data?.find((s) => s.id === sessionId);
+  const { data: session, isPending } = useSession(sessionId);
   if (session && canBrowseFiles(session)) return <CheckoutReview key={session.id} session={session} />;
   return (
     <>
       <header className={chat.header}>
         <Link to="/s/$sessionId" params={{ sessionId }} className={agent.back} aria-label="Back to the chat"><ChevronLeft size={22} /><span>Chat</span></Link>
       </header>
-      {sessions.isPending ? <ReviewMessage>Loading session…</ReviewMessage>
+      {isPending ? <ReviewMessage>Loading session…</ReviewMessage>
         : <EmptyState icon={<GitCompare />} title="Git review unavailable" message={session ? "Git review requires a running session with a working directory." : "Session not found."} />}
     </>
   );
