@@ -9,6 +9,7 @@ import {
   addMessages,
   addPending,
   addPreview,
+  ChatViewer,
   clearPreviews,
   emptyChat,
   failPending,
@@ -65,6 +66,8 @@ export function userRecord(text: string, opts?: SendOptions, images: readonly Ou
 
 export class ChatStore {
   readonly state = new Store<ChatState>(emptyChat);
+  /** Folds `state` for whoever shows this chat; a chat kept loaded reopens at once. */
+  readonly viewer = new ChatViewer();
   readonly meta = new Store<ChatMeta>({ loading: true, firstSeq: 0 });
   /** Derived from raw records so it does not depend on normalize/chat. */
   readonly context = new Store<ContextSnapshot | null>(null);

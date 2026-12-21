@@ -1,6 +1,8 @@
 // One-line descriptions of a run of steps ("Ran 3 commands, edited 2 files")
-// and of what a run or a sub-agent is doing right now.
-import { isAgent, needsUser, type Block, type StepBlock, type ToolBlock } from "@/lib/sync/chat";
+// and of what a run or a sub-agent is doing right now. The questions asked on
+// every new row (live turn, running agents, jobs, plan) keep their answer per
+// block, so they cost what changed, not the length of the chat.
+import { isAgent, needsUser, perBlock, type Block, type StepBlock, type ToolBlock } from "@/lib/sync/chat";
 import { agentStatus, firstLine, inBackground, patchChanges, toolPath } from "./format";
 import { titleOf, viewForCall } from "./registry";
 
@@ -13,29 +15,60 @@ function mcpTotal(byServer: ReadonlyMap<string, number>): [number, string] {
   return [n, plural(n, `${server} call`)];
 }
 
-export function stepsSummary(items: readonly StepBlock[]): string {
-  const counts = { shell: 0, read: 0, search: 0, web: 0, other: 0 };
-  const edited = new Set<string>();
-  const mcp = new Map<string, number>();
-  let plan = false;
-  let thoughts = 0;
-  for (const b of items) {
-    if (b.type === "thinking") {
-      thoughts++;
-      continue;
-    }
-    const v = viewForCall(b);
-    if (v.kind === "edit") {
-      const changes = patchChanges(b.input);
-      if (changes.length > 0) for (const c of changes) edited.add(c.path);
-      else edited.add(toolPath(b.input) ?? b.id);
-    } else if (v.kind === "mcp") {
-      const server = v.chip?.(b) ?? "MCP";
-      mcp.set(server, (mcp.get(server) ?? 0) + 1);
-    } else if (v.kind === "plan") plan = true;
-    else if (v.kind === "read") counts.read += v.fileCount ?? 1;
-    else counts[v.kind]++;
+/** What some steps did, countable across runs. */
+interface Tally {
+  shell: number;
+  read: number;
+  search: number;
+  web: number;
+  other: number;
+  thoughts: number;
+  failed: number;
+  plan: boolean;
+  /** Paths, so a file edited twice counts once. */
+  edited: Set<string>;
+  /** Calls by MCP server. */
+  mcp: Map<string, number>;
+}
+
+const newTally = (): Tally => ({ shell: 0, read: 0, search: 0, web: 0, other: 0, thoughts: 0, failed: 0, plan: false, edited: new Set(), mcp: new Map() });
+
+type Steps = Extract<Block, { type: "steps" }>;
+
+const tallyOf = perBlock((b: StepBlock | Steps): Tally => {
+  if (b.type === "steps") return tally(b.items);
+  const t = newTally();
+  if (b.type === "thinking") {
+    t.thoughts = 1;
+    return t;
   }
+  if (b.result?.isError) t.failed = 1;
+  const v = viewForCall(b);
+  if (v.kind === "edit") {
+    const changes = patchChanges(b.input);
+    if (changes.length > 0) for (const c of changes) t.edited.add(c.path);
+    else t.edited.add(toolPath(b.input) ?? b.id);
+  } else if (v.kind === "mcp") t.mcp.set(v.chip?.(b) ?? "MCP", 1);
+  else if (v.kind === "plan") t.plan = true;
+  else t[v.kind] = v.kind === "read" ? (v.fileCount ?? 1) : 1;
+  return t;
+});
+
+function tally(items: readonly (StepBlock | Steps)[]): Tally {
+  const t = newTally();
+  for (const b of items) {
+    const u = tallyOf(b);
+    for (const k of ["shell", "read", "search", "web", "other", "thoughts", "failed"] as const) t[k] += u[k];
+    if (u.plan) t.plan = true;
+    for (const p of u.edited) t.edited.add(p);
+    for (const [server, n] of u.mcp) t.mcp.set(server, (t.mcp.get(server) ?? 0) + n);
+  }
+  return t;
+}
+
+export const stepsSummary = (items: readonly StepBlock[]): string => describe(tally(items));
+
+function describe({ edited, mcp, plan, thoughts, ...counts }: Tally): string {
   // Biggest first: the summary is cut to the line, so lead with what dominates.
   const weighted: [number, string][] = [
     [counts.shell, `ran ${plural(counts.shell, "command")}`],
@@ -71,21 +104,19 @@ export function stepLabel(b: ToolBlock): { title: string; summary: string } {
   return { title: titleOf(v, b), summary: v.summary?.(b) ?? "" };
 }
 
-/** The newest call still running in an agent, its running sub-agents included. */
-function runningIn(children: readonly Block[]): ToolBlock | undefined {
-  for (let i = children.length - 1; i >= 0; i--) {
-    const c = children[i]!;
-    if (c.type === "steps") {
-      const r = runningSteps(c.items).at(-1);
-      if (r) return r;
-    } else if (c.type === "tool" && !c.result && c.children.length === 0) {
-      // A Workflow agent has no result even once it ended or while queued.
-      if (!c.task || agentStatus(c) === "running") return c;
-    }
-    else if (c.type === "tool" && c.children.length > 0 && agentStatus(c) === "running") {
-      const r = runningIn(c.children);
-      if (r) return r;
-    }
+/** The newest call still running in a block, a running sub-agent's included. */
+const runningAt = perBlock((c: Block): ToolBlock | undefined => {
+  if (c.type === "steps") return runningSteps(c.items).at(-1);
+  if (c.type !== "tool") return undefined;
+  // A Workflow agent has no result even once it ended or while queued.
+  if (c.children.length === 0) return !c.result && (!c.task || agentStatus(c) === "running") ? c : undefined;
+  return agentStatus(c) === "running" ? runningIn(c.children) : undefined;
+});
+
+function runningIn(blocks: readonly Block[]): ToolBlock | undefined {
+  for (let i = blocks.length - 1; i >= 0; i--) {
+    const r = runningAt(blocks[i]!);
+    if (r) return r;
   }
   return undefined;
 }
@@ -118,31 +149,22 @@ export function latestPlan(blocks: readonly Block[]): ToolBlock | undefined {
     const b = blocks[i]!;
     if (b.type === "tool" && TODO_TOOLS.has(b.name)) return b;
     if (b.type === "steps" || b.type === "work") {
-      const hit = latestPlan(b.items);
+      const hit = planIn(b);
       if (hit) return hit;
     }
   }
   return undefined;
 }
+const planIn = perBlock((b: Extract<Block, { type: "steps" | "work" }>) => latestPlan(b.items));
 
 /** What a folded turn did: its steps (agents counted apart), for the line. */
 export function workSummary(items: readonly Block[]): { summary: string; failed: number } {
-  const steps: StepBlock[] = [];
-  let agents = 0;
-  const walk = (bs: readonly Block[]) => {
-    for (const b of bs) {
-      if (b.type === "steps") steps.push(...b.items);
-      else if (b.type === "thinking") steps.push(b);
-      else if (b.type === "tool") {
-        if (isAgent(b)) agents++;
-        else steps.push(b);
-      }
-    }
-  };
-  walk(items);
-  const parts = [stepsSummary(steps), agents && `${agents} ${agents === 1 ? "agent" : "agents"}`].filter(Boolean) as string[];
+  const isStep = (b: Block): b is StepBlock | Steps => b.type === "steps" || b.type === "thinking" || (b.type === "tool" && !isAgent(b));
+  const steps = tally(items.filter(isStep));
+  const agents = items.filter((b) => b.type === "tool" && isAgent(b)).length;
+  const parts = [describe(steps), agents && `${agents} ${agents === 1 ? "agent" : "agents"}`].filter(Boolean) as string[];
   const s = parts.join(", ");
-  return { summary: s.charAt(0).toLowerCase() + s.slice(1), failed: failedSteps(steps) };
+  return { summary: s.charAt(0).toLowerCase() + s.slice(1), failed: steps.failed };
 }
 
 /** What the live turn is doing now, for the working row. */
@@ -161,41 +183,48 @@ export interface LiveActivity {
   summary: string;
 }
 
+/** What a block adds to the live turn's progress. */
+interface Progress {
+  steps: number;
+  agents: number;
+  lastAt: number | undefined;
+  waiting: boolean;
+}
+
+const latest = (...ts: (number | undefined)[]) => ts.reduce((a, t) => (t !== undefined && (a === undefined || t > a) ? t : a), undefined);
+
+function progress(blocks: readonly Block[]): Progress {
+  const p: Progress = { steps: 0, agents: 0, lastAt: undefined, waiting: false };
+  for (const b of blocks) {
+    const q = progressOf(b);
+    p.steps += q.steps;
+    p.agents += q.agents;
+    p.lastAt = latest(p.lastAt, q.lastAt);
+    p.waiting ||= q.waiting;
+  }
+  return p;
+}
+
+const progressOf = perBlock((b: Block): Progress => {
+  if (b.type === "steps") return progress(b.items);
+  const p: Progress = { steps: b.type === "thinking" ? 1 : 0, agents: 0, lastAt: "at" in b ? b.at : undefined, waiting: needsUser(b) };
+  if (b.type !== "tool") return p;
+  p.lastAt = latest(b.at, b.result?.at, b.task?.at);
+  if (!isAgent(b)) return { ...p, steps: 1 };
+  const own = agentStatus(b) === "running" && !agentGroup(b) ? 1 : 0;
+  const c = progress(b.children);
+  return { steps: c.steps, agents: c.agents + own, lastAt: latest(p.lastAt, c.lastAt), waiting: p.waiting || c.waiting };
+});
+
 /** The live turn (everything after the last user message), read for the
  * working row: a running call, else waiting on the user, else writing or
  * thinking. Pure; call it once per blocks change. */
 export function liveActivity(blocks: readonly Block[]): LiveActivity {
-  const start = blocks.findLastIndex((b) => b.type === "user") + 1;
-  const turn = blocks.slice(start);
-  let steps = 0;
-  let agents = 0;
-  let lastAt: number | undefined;
-  let waiting = false;
-  const seen = (t: number | undefined) => {
-    if (t !== undefined && (lastAt === undefined || t > lastAt)) lastAt = t;
-  };
-  const walk = (bs: readonly Block[]) => {
-    for (const b of bs) {
-      if (needsUser(b)) waiting = true;
-      if (b.type === "steps") walk(b.items);
-      else if (b.type === "tool") {
-        seen(b.at);
-        seen(b.result?.at);
-        seen(b.task?.at);
-        if (isAgent(b)) {
-          if (agentStatus(b) === "running" && !agentGroup(b)) agents++;
-          walk(b.children);
-        } else steps++;
-      } else if (b.type === "thinking") {
-        steps++;
-        seen(b.at);
-      } else if ("at" in b) seen(b.at);
-    }
-  };
-  walk(turn);
-  const base = { lastAt, steps, agents, summary: workSummary(turn).summary };
+  const turn = blocks.slice(blocks.findLastIndex((b) => b.type === "user") + 1);
+  const { waiting, ...counts } = progress(turn);
+  const base = { ...counts, summary: workSummary(turn).summary };
   if (waiting) return { ...base, kind: "waiting", label: "Waiting for you" };
-  const running = runningIn(turn.filter((b) => !needsUser(b)));
+  const running = runningIn(turn);
   if (running) {
     const { title, summary } = stepLabel(running);
     return { ...base, kind: "tool", label: summary ? `${title} · ${summary}` : title, since: running.at };
@@ -207,18 +236,26 @@ export function liveActivity(blocks: readonly Block[]): LiveActivity {
 
 /** Shell jobs still running in the background anywhere in the session
  * (they outlive their turn), oldest first. */
-export function backgroundJobs(blocks: readonly Block[]): ToolBlock[] {
-  const out: ToolBlock[] = [];
-  const walk = (bs: readonly Block[]) => {
-    for (const b of bs) {
-      if (b.type === "steps" || b.type === "work") walk(b.items);
-      else if (b.type === "tool") {
-        if (inBackground(b)) out.push(b);
-        walk(b.children);
-      }
-    }
-  };
-  walk(blocks);
+export const backgroundJobs = (blocks: readonly Block[]): ToolBlock[] => collect(blocks, jobsAt);
+
+/** Plain calls are cheaper to look at than to remember. */
+const jobsAt = (b: Block): readonly ToolBlock[] => (b.type === "tool" && b.children.length === 0 ? (inBackground(b) ? [b] : NONE) : jobsIn(b));
+
+const jobsIn = perBlock((b: Block): readonly ToolBlock[] =>
+  b.type === "steps" || b.type === "work" ? collect(b.items, jobsAt) : b.type === "tool" ? collect(b.children, jobsAt) : NONE,
+);
+
+/** Shared: nearly every block has nothing to report. */
+const NONE: never[] = [];
+
+/** `of` for every block, joined. */
+function collect<T>(blocks: readonly Block[], of: (b: Block) => readonly T[]): T[] {
+  let out: T[] = NONE;
+  for (const b of blocks) {
+    if (b.type !== "tool" && b.type !== "steps" && b.type !== "work") continue;
+    const found = of(b);
+    if (found.length > 0) out = [...out, ...found];
+  }
   return out;
 }
 
@@ -234,18 +271,12 @@ export interface RunningAgent {
 }
 
 /** Sub-agents still running anywhere in the loaded chat, in transcript order. */
-export function runningAgents(blocks: readonly Block[]): RunningAgent[] {
-  const out: RunningAgent[] = [];
-  const walk = (bs: readonly Block[], depth: number) => {
-    for (const b of bs) {
-      if (b.type === "steps" || b.type === "work") walk(b.items, depth);
-      else if (b.type === "tool" && isAgent(b)) {
-        const live = agentStatus(b) === "running";
-        if (live) out.push({ b, depth });
-        walk(b.children, depth + (live ? 1 : 0));
-      }
-    }
-  };
-  walk(blocks, 0);
-  return out;
-}
+export const runningAgents = (blocks: readonly Block[]): RunningAgent[] => collect(blocks, agentsIn);
+
+const agentsIn = perBlock((b: Block): readonly RunningAgent[] => {
+  if (b.type === "work") return collect(b.items, agentsIn);
+  if (b.type !== "tool" || !isAgent(b)) return NONE;
+  const inner = collect(b.children, agentsIn);
+  if (agentStatus(b) !== "running") return inner;
+  return [{ b, depth: 0 }, ...inner.map((a) => ({ ...a, depth: a.depth + 1 }))];
+});

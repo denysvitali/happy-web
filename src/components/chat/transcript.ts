@@ -5,8 +5,9 @@ import { useAccount } from "@/app/auth";
 import { useNow, useStore } from "@/app/hooks";
 import { isHalted } from "@/app/status";
 import type { SessionItem } from "@/lib/sync/account";
-import { buildView, emptyChat, isAgent, type Block, type ChatView } from "@/lib/sync/chat";
+import { emptyChat, isAgent, type Block, type ChatView } from "@/lib/sync/chat";
 import type { ChatStore } from "@/lib/sync/chatStore";
+import type { AgentState } from "@/lib/sync/decode";
 import { Store } from "@/lib/sync/store";
 
 export function useChat(session: SessionItem | undefined): ChatStore | null {
@@ -34,6 +35,7 @@ export function useChat(session: SessionItem | undefined): ChatStore | null {
 }
 
 const EMPTY = new Store(emptyChat);
+const NO_REQUESTS: AgentState = {};
 
 export function useChatView(store: ChatStore | null, session: SessionItem | undefined): ChatView | null {
   const account = useAccount();
@@ -43,7 +45,7 @@ export function useChatView(store: ChatStore | null, session: SessionItem | unde
   const agentState = session?.agentState;
   // Calls left open by a session that is not working anymore never finish.
   const halted = !!session && isHalted(session, presence, now);
-  return useMemo(() => (store && session ? buildView(state, agentState ?? {}, halted) : null), [store, session, state, agentState, halted]);
+  return useMemo(() => (store && session ? store.viewer.view(state, agentState ?? NO_REQUESTS, halted) : null), [store, session, state, agentState, halted]);
 }
 
 const TOOLISH = new Set<Block["type"]>(["tool", "steps", "thinking", "permission", "sign-in", "work"]);

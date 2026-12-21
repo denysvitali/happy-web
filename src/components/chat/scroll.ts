@@ -1,5 +1,5 @@
 // Pure logic behind the transcript's "Jump to latest" pill.
-import type { Block } from "@/lib/sync/chat";
+import { perBlock, type Block } from "@/lib/sync/chat";
 
 /** Agent messages and requests in the transcript, folded or not (folding a
  * finished turn into a work line must not change the number). Your own
@@ -8,10 +8,11 @@ export function messageCount(blocks: readonly Block[]): number {
   let n = 0;
   for (const b of blocks) {
     if (b.type === "text" || b.type === "permission" || b.type === "sign-in") n++;
-    else if (b.type === "steps" || b.type === "work") n += messageCount(b.items);
+    else if (b.type === "work") n += countIn(b);
   }
   return n;
 }
+const countIn = perBlock((b: Extract<Block, { type: "work" }>) => messageCount(b.items));
 
 /** Messages that arrived since the reader last had the bottom in view, when
  * `read` was the count then. */
