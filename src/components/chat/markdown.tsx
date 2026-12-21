@@ -27,7 +27,9 @@ const waiters = new Set<() => void>();
 
 function loadHighlight(): void {
   loading ??= import("rehype-highlight").then((m) => {
-    highlight = [m.default, { detect: false, ignoreMissing: true }] as Plugin;
+    // One highlighter for every parse: the plugin registers all its languages each time it is set up.
+    const transform = m.default({ detect: false });
+    highlight = () => transform;
     for (const w of waiters) w();
   });
 }
