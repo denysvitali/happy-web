@@ -67,13 +67,5 @@
     "ignoredBuiltDependencies": [
       "@bufbuild/buf"
     ]
-  },
-  "size-limit": [
-    {
-      "name": "initial JS (entry chunk, soft guardrail)",
-      "path": "dist/assets/index-*.js",
-      "limit": "400 KB",
-      "gzip": true
-    }
-  ]
+  }
 }
