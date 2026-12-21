@@ -91,6 +91,8 @@ Server wins over Flutter; record every discrepancy in README.md.
   all five): Claude/Codex fold it into the selection (`opus:high`), Prime sends
   `reasoning_effort`. Default never takes one: happy-cli-go rewrites `default:<effort>` to a
   fixed model.
+- `ChatViewer` (`lib/sync/chat.ts`) folds new rows into an open chat incrementally: never mutate a rendered
+  block, or its row goes stale; derived facts are cached per block (`perBlock`).
 - Find in session (Cmd/Ctrl+F or the header button; the list is virtualized, so browser find
   misses most of it): client-side over loaded history (E2E), "Earlier" pages older in. Hits
   open their folds (`useFold` in `chat/reveal.ts`); matches are painted with the CSS Custom
