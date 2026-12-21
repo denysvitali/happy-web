@@ -186,6 +186,11 @@ Server wins over Flutter; record every discrepancy in README.md.
   whose login is missing/rejected posts a row with `claudeLogin` (happy-cli-go `claude_auth_gate.go`);
   it renders as a card (claude.ai/claude.com/anthropic.com links only) whose code goes to the
   session RPC `claude-login-submit` `{code}`. It waits for the user until the agent speaks again.
+- Private input card (`lib/sync/secretInput.ts`, `chat/secret.tsx`): the agent's `run_with_secret`
+  request in `agentState.requests` (happy-cli-go `secret_input.go`). It shows the exact command;
+  values stay in component state and go only to the session RPC `secret-input-respond`, never into
+  a message, draft or storage. If no tool call is waiting, the client messages the agent to collect
+  the result. The `permission` RPC cannot answer it, so never give it an Allow/Deny bar.
 - When a visual helps, use Markdown images with an absolute session path
   (`![Updated charging dashboard](sandbox:/tmp/charging.png)`) or a fenced
   `mermaid` block. The browser reads images from the running session and

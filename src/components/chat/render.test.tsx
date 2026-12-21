@@ -8,7 +8,7 @@ import { normalizeRecord } from "@/lib/sync/normalize";
 import { BlockList } from "./blocks";
 import { WorkingRow } from "./working";
 import { PlanChip } from "./plan";
-import { demoChat, opsAgentState, opsRecords } from "./fixtures";
+import { demoChat, opsAgentState, opsRecords, secretAgentState } from "./fixtures";
 import { agentInfo, agentStatus } from "./tools/format";
 import { viewFor } from "./tools/registry";
 import { latestPlan } from "./tools/steps";
@@ -47,6 +47,21 @@ describe("pending question", () => {
       </MantineProvider>,
     );
     expect(out).toContain("Send answers");
+  });
+});
+
+describe("private input card", () => {
+  it("shows the command and masked fields, without an Allow/Deny bar", () => {
+    const { blocks } = buildView(emptyChat, secretAgentState);
+    const out = renderToString(
+      <MantineProvider>
+        <BlockList blocks={blocks} onPermission={async () => {}} />
+      </MantineProvider>,
+    );
+    expect(out).toContain("wanderlog login --stdin");
+    expect(out).toContain('type="password"');
+    expect(out).toContain("Run command");
+    expect(out).not.toContain("Permission required");
   });
 });
 

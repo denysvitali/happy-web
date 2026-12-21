@@ -1,6 +1,7 @@
 // Pure session-list model: per-session display data, grouping (needs
 // attention / active / recent / archived), filtering and sorting. One pass
 // per change; per-session derivation is cached on the (immutable) SessionItem.
+import { SECRET_TOOL } from "./secretInput";
 import { activityAt, type MachineItem, type SessionItem } from "./account";
 import { MACHINE_PRESENCE_MS, STATUS_LABEL, displayPath, machineName, sessionTitle, type SessionMetadata, type SessionStatus } from "./decode";
 import { needsReply, sessionInbox, type InboxEntryState } from "./inbox";
@@ -161,6 +162,11 @@ function requestSummary(s: SessionItem, pending: number): { statusLine: string; 
     if ((req.tool === "Bash" || req.tool === "bash") && typeof args?.command === "string" && args.command.trim()) {
       const text = compactLine(args.command, 80);
       return { statusLine: `Needs OK: ${text}`, attention: { kind: "approval", text } };
+    }
+    if (req.tool === SECRET_TOOL) {
+      const reason = typeof args?.reason === "string" ? args.reason.trim() : "";
+      const text = compactLine(reason ? `Private input: ${reason}` : "Private input", 80);
+      return { statusLine: `Waiting on you: ${text}`, attention: { kind: "approval", text } };
     }
     const more = pending > 1 ? ` (+${pending - 1} more)` : "";
     const target = typeof args?.file_path === "string" ? ` ${args.file_path}` : "";

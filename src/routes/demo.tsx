@@ -10,7 +10,7 @@ import { AgentsButton } from "@/components/chat/agents";
 import { BlockList } from "@/components/chat/blocks";
 import { runningAgents } from "@/components/chat/tools/steps";
 import { Composer } from "@/components/chat/composer";
-import { demoChat } from "@/components/chat/fixtures";
+import { demoChat, secretAgentState } from "@/components/chat/fixtures";
 import { QrCode } from "@/components/qr";
 import { ConnectionStrip } from "@/components/shell/ConnectionBanner";
 import { openSpawnModal } from "@/components/shell/spawn";
@@ -78,7 +78,7 @@ export function DemoScreen() {
   const { colorScheme, setColorScheme } = useMantineColorScheme();
   const view = useMemo(() => {
     const { state, agentState } = demoChat();
-    return buildView(state, agentState);
+    return buildView(state, { ...agentState, requests: { ...agentState.requests, ...secretAgentState.requests } });
   }, []);
   const [query, setQuery] = useState("");
   const [archivedOpen, setArchivedOpen] = useState(false);
