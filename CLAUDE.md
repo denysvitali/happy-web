@@ -173,6 +173,9 @@ Server wins over Flutter; record every discrepancy in README.md.
   `changedSince` deltas plus an id check (`omit=metadata`) for deletions/new messages; full
   listing only with an empty cache (daily on servers without `omit=metadata`).
   Refresh via `refreshList()` (coalesced, never cancels a listing); prefer socket patches.
+  The cache keeps each row's data key resealed under the master secret (`Cipher.resealed`), so
+  reopening skips X25519. Socket and background edits go through `patchLive` (one list write per
+  200 ms), the user's own through `patchSession`; inside `Account` read the list with `patches.list()`.
 - Unread badges: `src/lib/sync/unread.ts` keeps each session's seen seq and counts
   main-thread agent replies only. Seen marks and Inbox triage are cached in localStorage and
   synced across browsers by `readSync.ts` (KV `read-state`, merge-only; format in README;
