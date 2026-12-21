@@ -16,7 +16,7 @@ import {
   type MessageShape,
 } from "@bufbuild/protobuf";
 import { http } from "@/gen/google/api/annotations_pb";
-import { requestJson } from "./http";
+import { requestJson, type RequestOptions } from "./http";
 
 interface Route {
   verb: "GET" | "POST" | "DELETE";
@@ -70,7 +70,7 @@ export async function callGateway<I extends DescMessage, O extends DescMessage>(
   baseUrl: string,
   method: DescMethodUnary<I, O>,
   init: MessageInitShape<I>,
-  opts: { token?: string | undefined; signal?: AbortSignal | undefined } = {},
+  opts: { token?: RequestOptions["token"]; signal?: AbortSignal | undefined } = {},
 ): Promise<MessageShape<O>> {
   const req = buildRequest(method, create(method.input, init));
   const json = await requestJson(baseUrl, req.path, {

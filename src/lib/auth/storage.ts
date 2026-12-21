@@ -59,3 +59,15 @@ export function forgetDevice(): Promise<void> {
     req.onerror = () => reject(req.error ?? new Error("indexedDB delete failed"));
   });
 }
+
+// A slow refresh must never undo a concurrent forget or replace a new link.
+export async function replaceToken(serverUrl: string, previous: string, token: string): Promise<void> {
+  await tx("credentials", "readwrite", (store) => {
+    const req = store.get(KEY);
+    req.onsuccess = () => {
+      const current = req.result as StoredCredentials | undefined;
+      if (current?.serverUrl === serverUrl && current.token === previous) store.put({ ...current, token }, KEY);
+    };
+    return req;
+  });
+}

@@ -33,7 +33,7 @@ export interface UsageQueryParams {
 export class ApiClient {
   constructor(
     readonly baseUrl: string,
-    private readonly token: string,
+    private readonly token: NonNullable<RequestOptions["token"]>,
   ) {}
 
   private async get<S extends z.ZodMiniType>(schema: S, path: string, opts: RequestOptions = {}): Promise<z.output<S>> {

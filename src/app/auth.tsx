@@ -26,7 +26,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const activate = useCallback(
     async (serverUrl: string, token: string, secret: Uint8Array) => {
       const keys = await deriveAccountKeys(secret);
-      const account = new Account(serverUrl, token, keys, qc);
+      const account = new Account(serverUrl, token, keys, qc, () => {
+        setState((current) => current.status === "linked" && current.account === account
+          ? { status: "unlinked", note: "Your sign-in expired. Link this browser again." }
+          : current);
+      });
       setState({ status: "linked", account });
     },
     [qc],
@@ -57,8 +61,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     // Started here, not in activate: StrictMode's mount/unmount/mount would
     // otherwise stop the socket for good.
     state.account.start();
-    return () => state.account.stop();
-  }, [state]);
+    return () => {
+      state.account.stop();
+      qc.clear();
+    };
+  }, [state, qc]);
 
   const api = useMemo<AuthApi>(
     () => ({

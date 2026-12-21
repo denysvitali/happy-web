@@ -7,6 +7,7 @@ import { ApiClient } from "../api/client";
 import { HttpError } from "../api/http";
 import type { Ephemeral, MachineRow, SessionRow, UpdateBody } from "../api/schemas";
 import { encodeBase64 } from "../crypto/base64";
+import { SessionToken } from "../auth/sessionToken";
 import { sealLinkAnswer, type LinkTarget } from "../auth/approve";
 import { renameMachineMeta } from "./machineRename";
 import { createCipher, type Cipher } from "../crypto/cipher";
@@ -171,10 +172,12 @@ export class Account {
 
   constructor(
     readonly serverUrl: string,
-    token: string,
+    bearer: string,
     private readonly keys: AccountKeys,
     private readonly qc: QueryClient,
+    onExpired: () => void = () => undefined,
   ) {
+    const token = new SessionToken(serverUrl, bearer, onExpired);
     this.api = new ApiClient(serverUrl, token);
     this.listOwner = `${serverUrl}|${encodeBase64(keys.content.publicKey)}`;
     this.reads = new ReadSync(this.api, keys.secret, {

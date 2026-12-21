@@ -1,6 +1,7 @@
 // User-scoped socket.io connection (happy-cli-go internal/server/ws).
 // Events are not trusted to be gapless: every (re)connect triggers an HTTP
 // catch-up from the last seen seq, done by the caller in onConnect.
+import type { SessionToken } from "../auth/sessionToken";
 import { io, type Socket } from "socket.io-client";
 import { ephemeral, metadataAck, rpcAck, updateBody, updateEnvelope, type Ephemeral, type MetadataAck, type UpdateBody } from "../api/schemas";
 import { tracer, type Span } from "../trace/tracer";
@@ -104,7 +105,7 @@ export class Realtime {
 
   constructor(
     private readonly serverUrl: string,
-    private readonly token: string,
+    private readonly token: SessionToken,
     private readonly handlers: RealtimeHandlers,
   ) {}
 
@@ -244,9 +245,18 @@ export class Realtime {
     this.startDialSpan(reason, sg);
 
     const u = new URL(this.serverUrl);
+    let handshakeToken: string | undefined;
     const socket = io(u.origin, {
       path: `${u.pathname.replace(/\/+$/, "")}/v1/updates`,
-      auth: { token: this.token, clientType: "user-scoped" },
+      auth: (send) => {
+        void this.token.get().then((token) => {
+          if (this.socketGen !== sg) return;
+          handshakeToken = token;
+          send({ token, clientType: "user-scoped" });
+        }, () => {
+          // The dial deadline will retry a transient renewal failure.
+        });
+      },
       transports: ["websocket"],
       forceNew: true,
       reconnection: true,
@@ -306,6 +316,11 @@ export class Realtime {
       this.beginReconnectSpan(why);
       this.reconnectSpan?.addEvent("socket.disconnect", { "happy.ws.disconnect_reason": why, "happy.ws.active": socket.active });
       this.retry(sg, why);
+    });
+    // Happy can reject the bearer after Socket.IO has emitted connect.
+    socket.on("error", (error: { message?: string } | null) => {
+      if (this.socketGen !== sg || error?.message !== "invalid authentication token" || !handshakeToken) return;
+      void this.token.get(handshakeToken).catch(() => undefined);
     });
     socket.on("connect_error", (err?: unknown) => {
       if (this.socketGen !== sg) return;

@@ -1,6 +1,7 @@
 // Low-level JSON over fetch with bounded request timeouts and W3C traceparent
 // propagation. Never logs request or response bodies: they can carry tokens or
 // ciphertext.
+import type { SessionToken } from "../auth/sessionToken";
 import { normalizeApiPath, tracer, type SpanContext } from "../trace/tracer";
 
 /** Bounds silence, not total duration: the response headers must arrive, and
@@ -34,7 +35,7 @@ export class TimeoutError extends Error {
 
 export interface RequestOptions {
   method?: "GET" | "POST" | "DELETE";
-  token?: string | undefined;
+  token?: string | SessionToken | undefined;
   body?: unknown;
   query?: Record<string, string | number | boolean | undefined>;
   signal?: AbortSignal | undefined;
@@ -72,6 +73,16 @@ function backoff(ms: number, signal: AbortSignal | undefined): Promise<void> {
 }
 
 export async function requestJson(baseUrl: string, path: string, opts: RequestOptions = {}): Promise<unknown> {
+  if (typeof opts.token === "object") {
+    const source = opts.token;
+    const token = await source.get();
+    try {
+      return await requestJson(baseUrl, path, { ...opts, token });
+    } catch (err) {
+      if (!(err instanceof HttpError && err.status === 401) || opts.signal?.aborted) throw err;
+      return requestJson(baseUrl, path, { ...opts, token: await source.get(token) });
+    }
+  }
   const method = opts.method ?? (opts.body === undefined ? "GET" : "POST");
   let left = opts.retries ?? (method === "GET" ? 1 : 0);
   for (;;) {

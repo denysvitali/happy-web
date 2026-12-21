@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { SessionToken } from "../auth/sessionToken";
 import { tracer } from "../trace/tracer";
 
 type Handler = (...a: unknown[]) => void;
@@ -70,15 +71,32 @@ describe("Realtime reconnects", () => {
   const start = () => {
     const onStatus = vi.fn();
     const onConnect = vi.fn();
-    const rt = new Realtime("https://h.example", "t", { onUpdate: vi.fn(), onEphemeral: vi.fn(), onConnect, onStatus });
+    const token = new SessionToken("https://h.example", "t", vi.fn());
+    const rt = new Realtime("https://h.example", token, { onUpdate: vi.fn(), onEphemeral: vi.fn(), onConnect, onStatus });
     rt.start();
-    return { rt, onStatus, onConnect, s: fake.latest };
+    return { rt, token, onStatus, onConnect, s: fake.latest };
   };
 
   const connect = (s: FakeSocket) => {
     s.connected = true;
     s.fire("connect");
   };
+
+  it("renews a rejected handshake and reads the current bearer on every reconnect", async () => {
+    const { s, token } = start();
+    const get = vi.spyOn(token, "get").mockResolvedValueOnce("old").mockResolvedValue("new");
+    const auth = s.opts.auth as (send: (data: unknown) => void) => void;
+    const send = vi.fn();
+    auth(send);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(send).toHaveBeenCalledWith({ token: "old", clientType: "user-scoped" });
+    connect(s);
+    s.fire("error", { message: "invalid authentication token" });
+    expect(get).toHaveBeenCalledWith("old");
+    auth(send);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(send).toHaveBeenLastCalledWith({ token: "new", clientType: "user-scoped" });
+  });
 
   it("opens fresh sockets with forceNew so no stale Manager state leaks", () => {
     const { s } = start();
