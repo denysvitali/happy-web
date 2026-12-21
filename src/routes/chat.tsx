@@ -15,7 +15,7 @@ import { useSessionSwitch } from "@/components/session/hooks";
 import { SessionToolbar } from "@/components/session/SessionToolbar";
 import { SessionHeader, SessionHeaderEmpty } from "@/components/sessions/SessionHeader";
 import { prefill, ResendContext, sentHistory } from "@/components/chat/draft";
-import { atBottom, jumpLabel, messageCount, unseenCount } from "@/components/chat/scroll";
+import { jumpLabel, keepsFollowing, messageCount, unseenCount } from "@/components/chat/scroll";
 import { WorkingRow } from "@/components/chat/working";
 import { FindBar } from "@/components/chat/find";
 import { isFindChord, RevealProvider, useFindHighlight } from "@/components/chat/reveal";
@@ -116,6 +116,7 @@ const Messages = memo(function Messages({
   const meta = useStore(store.meta);
   const parentRef = useRef<HTMLDivElement>(null);
   const stick = useRef(true);
+  const lastTop = useRef(0);
   const blocks = view.blocks;
   // A new function makes the virtualizer re-measure every row, so only with new rows.
   const getItemKey = useCallback((i: number) => blocks[i]!.key, [blocks]);
@@ -172,6 +173,12 @@ const Messages = memo(function Messages({
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [blocks, v]);
+
+  // Rows also grow without new blocks: stay at the bottom then, too.
+  const total = v.getTotalSize();
+  useLayoutEffect(() => {
+    if (stick.current && latest.current.length > 0) v.scrollToIndex(latest.current.length - 1, { align: "end" });
+  }, [total, v]);
 
   /** Puts row `key` (now at `index`) back where it sat `offset` px below the top edge. */
   function restore(key: string, index: number, offset: number) {
@@ -259,7 +266,8 @@ const Messages = memo(function Messages({
   }, [v]);
 
   const onScroll = (el: HTMLDivElement) => {
-    const at = atBottom(el);
+    const at = keepsFollowing(stick.current, lastTop.current, el);
+    lastTop.current = el.scrollTop;
     stick.current = at;
     topRow.current = at ? null : visibleTop();
     if (at) read.current = messageCount(latest.current);
@@ -323,7 +331,7 @@ const Messages = memo(function Messages({
               <EmptyState icon={<MessageSquare size={22} />} tone="gray" title="No messages yet" message="Say what you want done below; the agent's work shows up here." />
             </div>
           )}
-          <div style={{ height: v.getTotalSize(), position: "relative" }}>
+          <div style={{ height: total, position: "relative" }}>
             {v.getVirtualItems().map((item) => {
               const b = blocks[item.index]!;
               return (

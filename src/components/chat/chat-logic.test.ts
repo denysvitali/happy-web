@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { Block } from "@/lib/sync/chat";
 import { getDraft, onPrefill, prefill, recall, sentHistory, setDraft } from "./draft";
-import { jumpLabel, messageCount, unseenCount } from "./scroll";
+import { jumpLabel, keepsFollowing, messageCount, unseenCount } from "./scroll";
 import { findHits, keepHit, matcher, matchRanges } from "./search";
 import { sameControls } from "./transcript";
 import type { SessionItem } from "@/lib/sync/account";
@@ -121,6 +121,21 @@ describe("find in session", () => {
     expect(keepHit(hits, "w1")).toBe(1);
     expect(keepHit(hits, "gone")).toBe(hits.length - 1);
     expect(keepHit([], undefined)).toBe(-1);
+  });
+});
+
+describe("following the newest content", () => {
+  const el = (scrollTop: number, scrollHeight = 1000) => ({ scrollTop, scrollHeight, clientHeight: 400 });
+
+  it("survives rows growing under it, and stops when the reader scrolls up", () => {
+    expect(keepsFollowing(true, 600, el(600, 1200))).toBe(true); // grew by 200
+    expect(keepsFollowing(true, 600, el(450))).toBe(false);
+    expect(keepsFollowing(true, 600, el(560))).toBe(true); // a nudge, still at the bottom
+  });
+
+  it("resumes only at the bottom", () => {
+    expect(keepsFollowing(false, 100, el(300))).toBe(false);
+    expect(keepsFollowing(false, 300, el(600))).toBe(true);
   });
 });
 

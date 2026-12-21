@@ -29,3 +29,10 @@ export const STICK_PX = 80;
 
 export const atBottom = (el: { scrollHeight: number; scrollTop: number; clientHeight: number }) =>
   el.scrollHeight - el.scrollTop - el.clientHeight < STICK_PX;
+
+/** Whether the transcript goes on following the newest content after a scroll
+ * event, given `top` before it. Rows grow after they are placed (measuring,
+ * late highlighting, images), which also leaves the view short of the bottom:
+ * only scrolling up means the reader left. */
+export const keepsFollowing = (following: boolean, top: number, el: { scrollHeight: number; scrollTop: number; clientHeight: number }) =>
+  atBottom(el) || (following && el.scrollTop >= top);
