@@ -3,7 +3,7 @@ import { useVirtualizer } from "@tanstack/react-virtual";
 import { Button, UnstyledButton, VisuallyHidden } from "@mantine/core";
 import { notifications } from "@mantine/notifications";
 import { Archive, ArrowDown, CircleAlert, History, LoaderCircle, MessageSquare, RotateCcw, SearchX, WifiOff } from "lucide-react";
-import { createContext, memo, use, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { createContext, memo, use, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent } from "react";
 import { useAccount } from "@/app/auth";
 import { useNow, useSession, useStore } from "@/app/hooks";
 import { statusOf } from "@/app/status";
@@ -15,7 +15,7 @@ import { useSessionSwitch } from "@/components/session/hooks";
 import { SessionToolbar } from "@/components/session/SessionToolbar";
 import { SessionHeader, SessionHeaderEmpty } from "@/components/sessions/SessionHeader";
 import { prefill, ResendContext, sentHistory } from "@/components/chat/draft";
-import { jumpLabel, keepsFollowing, messageCount, unseenCount } from "@/components/chat/scroll";
+import { atBottom, jumpLabel, keepsFollowing, messageCount, unseenCount } from "@/components/chat/scroll";
 import { WorkingRow } from "@/components/chat/working";
 import { FindBar } from "@/components/chat/find";
 import { isFindChord, RevealProvider, useFindHighlight } from "@/components/chat/reveal";
@@ -273,6 +273,19 @@ const Messages = memo(function Messages({
     if (at) read.current = messageCount(latest.current);
     setAway(!at);
   };
+  /** Opening a fold grows its row too, but the reader wants to see that spot,
+   * not the end: decide again once it has its new size. */
+  const onToggle = (e: MouseEvent<HTMLDivElement>) => {
+    const el = e.currentTarget;
+    if (!stick.current || !(e.target as HTMLElement).closest("[aria-expanded]")) return;
+    stick.current = false;
+    requestAnimationFrame(() =>
+      requestAnimationFrame(() => {
+        stick.current = atBottom(el);
+        setAway(!stick.current);
+      }),
+    );
+  };
   const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
     const t = e.target as HTMLElement;
     if (t.closest("input, textarea, select, [contenteditable='true']")) return;
@@ -303,6 +316,7 @@ const Messages = memo(function Messages({
         aria-label="Conversation"
         aria-busy={meta.loading || undefined}
         onKeyDown={onKeyDown}
+        onClick={onToggle}
         onScroll={(e) => onScroll(e.currentTarget)}
       >
         <div className={`${classes.column} ${classes.transcript}`}>
