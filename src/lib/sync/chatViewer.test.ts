@@ -6,6 +6,7 @@ import { backgroundJobs, latestPlan, liveActivity, runningAgents } from "@/compo
 import { addMessages, addPending, addPreview, buildView, ChatViewer, clearPreviews, emptyChat, failPending, type Block, type ChatMessage, type ChatState } from "./chat";
 import type { AgentState } from "./decode";
 import type { Placed } from "./normalize";
+import { SECRET_RESPOND_METHOD, SECRET_TOOL } from "./secretInput";
 
 /** Small seeded generator (mulberry32), so a failure names its seed. */
 function random(seed: number) {
@@ -57,7 +58,7 @@ function randomItem({ chance, upTo, pick }: Random): Placed {
  * the private-input card. */
 const REQUESTS: AgentState["requests"] = {
   ...Object.fromEntries([...IDS, "elsewhere"].map((id) => [id, { tool: "Bash", arguments: { command: "ls" }, createdAt: 0 }])),
-  secret: { tool: "run_with_secret", arguments: { command: "login --stdin", method: "secret-input-respond", fields: [{ name: "password" }] }, createdAt: 0 },
+  secret: { tool: SECRET_TOOL, arguments: { command: "login --stdin", method: SECRET_RESPOND_METHOD, fields: [{ name: "password" }] }, createdAt: 0 },
 };
 
 function randomAgentState({ upTo, pick }: Random): AgentState {
@@ -138,7 +139,7 @@ describe("ChatViewer", () => {
     const viewer = new ChatViewer();
     let s = addMessages(emptyChat, [row(1, { kind: "tool-call", id: "a", name: "Bash", input: {} }), row(2, { kind: "tool-result", id: "a", output: "", isError: false })]);
     const card = viewer.view(s, waiting).blocks.at(-1)!;
-    expect(card).toMatchObject({ type: "permission", key: "perm:secret", tool: "run_with_secret" });
+    expect(card).toMatchObject({ type: "permission", key: "perm:secret", tool: SECRET_TOOL });
     s = addMessages(s, [row(3, { kind: "text", role: "agent", text: "Waiting" }), row(4, { kind: "ready" })]);
     s = addPreview(s, { streamId: "s", text: "more", at: 5 });
     const { blocks } = viewer.view(s, waiting);

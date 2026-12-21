@@ -3,6 +3,8 @@ import type { Block } from "@/lib/sync/chat";
 import { getDraft, onPrefill, prefill, recall, sentHistory, setDraft } from "./draft";
 import { jumpLabel, messageCount, unseenCount } from "./scroll";
 import { findHits, keepHit, matcher, matchRanges } from "./search";
+import { sameControls } from "./transcript";
+import type { SessionItem } from "@/lib/sync/account";
 import { imageFilename, lineCount, numberRows, plainText } from "./text";
 
 const t = (key: string, text = key): Block => ({ type: "text", key, text }) as Block;
@@ -106,10 +108,28 @@ describe("find in session", () => {
     expect(hits.at(-1)!.row).toBe(4);
   });
 
+  it("finds the same as a new search once the chat has moved on", () => {
+    const re = matcher("test");
+    findHits(blocks, re);
+    const grown = [t("t0", "older tests"), ...blocks.slice(0, 4), t("t3", "all done"), t("t4", "one more test")];
+    expect(findHits(grown, re)).toEqual(findHits(grown, matcher("test")));
+    expect(findHits(grown, re).map((h) => h.row)).toEqual([0, 1, 2, 2, 2, 6]);
+  });
+
   it("keeps the current hit across updates, else lands on the newest", () => {
     const hits = findHits(blocks, matcher("test"));
     expect(keepHit(hits, "w1")).toBe(1);
     expect(keepHit(hits, "gone")).toBe(hits.length - 1);
     expect(keepHit([], undefined)).toBe(-1);
+  });
+});
+
+describe("chat controls", () => {
+  it("sit out new messages, and nothing else", () => {
+    const s = { id: "s1", active: true, activeAt: 1, archived: false, updatedAt: 1, lastSeq: 1, meta: {}, agentState: {} } as unknown as SessionItem;
+    expect(sameControls(s, { ...s, updatedAt: 2, lastSeq: 2, lastMessage: { seq: 2, at: 2 }, latestText: { seq: 2, at: 2, text: "hi", mine: false } })).toBe(true);
+    const changes: Partial<SessionItem>[] = [{ id: "s2" }, { active: false }, { activeAt: 2 }, { archived: true }, { meta: {} as SessionItem["meta"] }, { agentState: {} }, { agentStateLoaded: true }];
+    for (const change of changes) expect(sameControls(s, { ...s, ...change })).toBe(false);
+    expect(sameControls(s, undefined)).toBe(false);
   });
 });

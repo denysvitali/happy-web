@@ -4,7 +4,7 @@
 import { Link, useParams } from "@tanstack/react-router";
 import { UnstyledButton } from "@mantine/core";
 import { ChevronLeft, ExternalLink, LoaderCircle } from "lucide-react";
-import { useMemo, useState } from "react";
+import { memo, useCallback, useMemo, useState } from "react";
 import { useAccount } from "@/app/auth";
 import { useSessions } from "@/app/hooks";
 import { BlockView, type PermissionHandler } from "@/components/chat/blocks";
@@ -48,6 +48,15 @@ function Prompt({ text }: { text: string }) {
   );
 }
 
+/** Memoized: an agent's page lists every step it took, and only the newest changes. */
+const Row = memo(function Row({ b, gap, onPermission }: { b: Block; gap: ReturnType<typeof gapOf>; onPermission: PermissionHandler }) {
+  return (
+    <div className={chat.row} data-gap={gap}>
+      <BlockView b={b} onPermission={onPermission} />
+    </div>
+  );
+});
+
 export function AgentScreen() {
   const { sessionId, toolId } = useParams({ from: "/authed/s/$sessionId/agent/$toolId" });
   const account = useAccount();
@@ -61,9 +70,12 @@ export function AgentScreen() {
   const running = !!agent && agentStatus(agent) === "running";
   const transcript = useWorkflowTranscript(sessionId, agent?.transcript, running);
 
-  const onPermission: PermissionHandler = async (id, approved, decision, updatedInput) => {
-    await account.answerPermission(sessionId, id, approved, decision, updatedInput);
-  };
+  const onPermission = useCallback<PermissionHandler>(
+    async (id, approved, decision, updatedInput) => {
+      await account.answerPermission(sessionId, id, approved, decision, updatedInput);
+    },
+    [account, sessionId],
+  );
   const back = parent ? (
     <Link to="/s/$sessionId/agent/$toolId" params={{ sessionId, toolId: parent.id }} className={classes.back} aria-label={`Back to ${agentInfo(parent).title}`}>
       <ChevronLeft size={22} strokeWidth={2.4} />
@@ -135,9 +147,7 @@ export function AgentScreen() {
               <AgentSession.Provider value={agent.transcript ? undefined : sessionId}>
                 <div>
                   {blocks.map((b, i) => (
-                    <div key={b.key} className={chat.row} data-gap={gapOf(blocks[i - 1], b)}>
-                      <BlockView b={b} onPermission={onPermission} />
-                    </div>
+                    <Row key={b.key} b={b} gap={gapOf(blocks[i - 1], b)} onPermission={onPermission} />
                   ))}
                 </div>
               </AgentSession.Provider>

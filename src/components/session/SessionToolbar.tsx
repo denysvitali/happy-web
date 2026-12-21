@@ -1,5 +1,4 @@
-import type { ReactNode } from "react";
-import { useId, useMemo, useState } from "react";
+import { memo, useId, useMemo, useState, type ReactNode } from "react";
 import { Ellipsis } from "lucide-react";
 import { effortLabel } from "@/lib/sync/models";
 import { useAccountSettings, useStore } from "@/app/hooks";
@@ -27,8 +26,11 @@ function Context({ session, store, model }: { session: SessionItem; store: ChatS
   return ctx ? <ContextMeter usage={ctx} model={model} hints={hints} /> : null;
 }
 
+const ModelChip = memo(ModelPicker);
+
+/** The context moves with every reply, the model that wrote it rarely. */
 function Model({ sw, store }: { sw: SessionSwitch; store: ChatStore }) {
-  return <ModelPicker sw={sw} running={useStore(store.context)?.model} />;
+  return <ModelChip sw={sw} running={useStore(store.context)?.model} />;
 }
 
 function PendingSelection({ sw }: { sw: SessionSwitch }) {

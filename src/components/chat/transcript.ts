@@ -48,6 +48,28 @@ export function useChatView(store: ChatStore | null, session: SessionItem | unde
   return useMemo(() => (store && session ? store.viewer.view(state, agentState ?? NO_REQUESTS, halted) : null), [store, session, state, agentState, halted]);
 }
 
+/** `value`, but the previous one while `same` says nothing changed: keeps
+ * memoized views from re-rendering for an equal list or row. */
+export function useKept<T>(value: T, same: (a: T, b: T) => boolean): T {
+  const [kept, keep] = useState(value);
+  if (kept === value || same(kept, value)) return kept;
+  keep(value);
+  return value;
+}
+
+export const sameItems = <T>(a: readonly T[], b: readonly T[]): boolean => a.length === b.length && a.every((x, i) => x === b[i]);
+
+/** Session fields that move with every message; the chat's controls show none of them. */
+const MOVING: ReadonlySet<string> = new Set<keyof SessionItem>(["updatedAt", "lastSeq", "lastMessage", "latestText"]);
+
+/** Whether the header and the composer would show the same for both rows. */
+export function sameControls(a: SessionItem | undefined, b: SessionItem | undefined): boolean {
+  if (!a || !b) return a === b;
+  const keys = new Set([...Object.keys(a), ...Object.keys(b)]) as Set<keyof SessionItem>;
+  for (const k of keys) if (!MOVING.has(k) && a[k] !== b[k]) return false;
+  return true;
+}
+
 const TOOLISH = new Set<Block["type"]>(["tool", "steps", "thinking", "permission", "sign-in", "work"]);
 
 const isCard = (b: Block) => b.type === "permission" || b.type === "sign-in" || (b.type === "tool" && (isAgent(b) || b.permission?.status === "pending"));

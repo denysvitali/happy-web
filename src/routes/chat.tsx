@@ -3,13 +3,13 @@ import { useVirtualizer } from "@tanstack/react-virtual";
 import { Button, UnstyledButton, VisuallyHidden } from "@mantine/core";
 import { notifications } from "@mantine/notifications";
 import { Archive, ArrowDown, CircleAlert, History, LoaderCircle, MessageSquare, RotateCcw, SearchX, WifiOff } from "lucide-react";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { createContext, memo, use, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { useAccount } from "@/app/auth";
 import { useNow, useSessions, useStore } from "@/app/hooks";
 import { statusOf } from "@/app/status";
 import { BlockView, type PermissionHandler } from "@/components/chat/blocks";
 import { AgentSession, ImageSession } from "@/components/chat/tools/agent-session";
-import { gapOf, useChat, useChatView } from "@/components/chat/transcript";
+import { gapOf, sameControls, sameItems, useChat, useChatView, useKept } from "@/components/chat/transcript";
 import { Composer } from "@/components/chat/composer";
 import { useSessionSwitch } from "@/components/session/hooks";
 import { SessionToolbar } from "@/components/session/SessionToolbar";
@@ -22,10 +22,10 @@ import { isFindChord, RevealProvider, useFindHighlight } from "@/components/chat
 import { findHits, keepHit, matcher } from "@/components/chat/search";
 import { EmptyState } from "@/ui/EmptyState";
 import classes from "@/components/chat/chat.module.css";
-import type { ChatView, ToolBlock } from "@/lib/sync/chat";
+import type { Block, ChatView, ToolBlock } from "@/lib/sync/chat";
 import type { ChatStore, OutgoingImage } from "@/lib/sync/chatStore";
 import { PlanChip } from "@/components/chat/plan";
-import { backgroundJobs, latestPlan, liveActivity, runningAgents } from "@/components/chat/tools/steps";
+import { backgroundJobs, latestPlan, liveActivity, runningAgents, type RunningAgent } from "@/components/chat/tools/steps";
 import { AgentsButton } from "@/components/chat/agents";
 import { useLink } from "@/components/shell/connection";
 import { sessionTodos } from "@/lib/sync/todos";
@@ -65,7 +65,34 @@ const NO_REVEAL: ReadonlySet<string> = new Set();
 /** A row and its distance from the scroller's top edge. */
 type RowAnchor = { key: string; index: number; offset: number };
 
-function Messages({
+/** One positioned transcript row. Memoized: a new message or a growing reply
+ * moves or changes a row or two, not everything on screen. */
+const Row = memo(function Row({ b, index, start, gap, reveal, measure, onPermission }: {
+  b: Block;
+  index: number;
+  start: number;
+  gap: ReturnType<typeof gapOf>;
+  reveal: ReadonlySet<string>;
+  measure: (el: HTMLElement | null) => void;
+  onPermission: PermissionHandler;
+}) {
+  return (
+    <div
+      data-index={index}
+      data-key={b.key}
+      ref={measure}
+      className={classes.row}
+      data-gap={gap}
+      style={{ position: "absolute", top: 0, left: 0, width: "100%", transform: `translateY(${start}px)` }}
+    >
+      <RevealProvider value={reveal}>
+        <BlockView b={b} onPermission={onPermission} />
+      </RevealProvider>
+    </div>
+  );
+});
+
+const Messages = memo(function Messages({
   store,
   view,
   onPermission,
@@ -86,11 +113,12 @@ function Messages({
   notice: LifecycleNotice | null;
   find: Find | null;
 }) {
-  const state = useStore(store.state);
   const meta = useStore(store.meta);
   const parentRef = useRef<HTMLDivElement>(null);
   const stick = useRef(true);
   const blocks = view.blocks;
+  // A new function makes the virtualizer re-measure every row, so only with new rows.
+  const getItemKey = useCallback((i: number) => blocks[i]!.key, [blocks]);
   const v = useVirtualizer({
     count: blocks.length,
     getScrollElement: () => parentRef.current,
@@ -98,7 +126,7 @@ function Messages({
     overscan: 8,
     paddingEnd: WORKING_ROOM,
     scrollPaddingEnd: WORKING_ROOM,
-    getItemKey: (i) => blocks[i]!.key,
+    getItemKey,
   });
 
   // Reading position: `away` once scrolled off the bottom; `read` is how many
@@ -186,7 +214,8 @@ function Messages({
   const setHitKey = (key: string) => setPicked({ query, key });
   const cur = keepHit(hits, hitKey);
   const hit = hits[cur];
-  const reveal = useMemo(() => (hit ? new Set(hit.path) : NO_REVEAL), [hit]);
+  const path = hit?.path;
+  const reveal = useMemo(() => (path ? new Set(path) : NO_REVEAL), [path]);
   useFindHighlight(parentRef, re, hit?.key);
   useEffect(() => {
     if (!hit) return;
@@ -298,19 +327,16 @@ function Messages({
             {v.getVirtualItems().map((item) => {
               const b = blocks[item.index]!;
               return (
-                <div
+                <Row
                   key={item.key}
-                  data-index={item.index}
-                  data-key={b.key}
-                  ref={v.measureElement}
-                  className={classes.row}
-                  data-gap={gapOf(blocks[item.index - 1], b)}
-                  style={{ position: "absolute", top: 0, left: 0, width: "100%", transform: `translateY(${item.start}px)` }}
-                >
-                  <RevealProvider value={hit?.row === item.index ? reveal : NO_REVEAL}>
-                    <BlockView b={b} onPermission={onPermission} />
-                  </RevealProvider>
-                </div>
+                  b={b}
+                  index={item.index}
+                  start={item.start}
+                  gap={gapOf(blocks[item.index - 1], b)}
+                  reveal={hit?.row === item.index ? reveal : NO_REVEAL}
+                  measure={v.measureElement}
+                  onPermission={onPermission}
+                />
               );
             })}
             {working && blocks.length > 0 && <WorkingRow since={since ?? mountedAt.current} activity={activity} jobs={jobs} />}
@@ -321,7 +347,7 @@ function Messages({
               <UnstyledButton
                 className={classes.pillButton}
                 data-tone="danger"
-                onClick={() => state.pending.filter((p) => p.failed).forEach((p) => void store.retry(p.localId))}
+                onClick={() => store.state.get().pending.filter((p) => p.failed).forEach((p) => void store.retry(p.localId))}
               >
                 <RotateCcw size={13} /> Retry failed messages
               </UnstyledButton>
@@ -373,7 +399,7 @@ function Messages({
       </VisuallyHidden>
     </div>
   );
-}
+});
 
 /** Agents whose input is text only (happy_flutter refuses images for them;
  * Antigravity takes them over ACP since happy-cli-go 17e3bad). */
@@ -381,7 +407,7 @@ const TEXT_ONLY = new Set(["har", "opencode"]);
 
 /** Composer plus the model/permission/context toolbar; the switch rides on
  * the next message. */
-function ComposerArea({
+const ComposerArea = memo(function ComposerArea({
   session,
   store,
   plan,
@@ -440,7 +466,14 @@ function ComposerArea({
       </div>
     </div>
   );
-}
+});
+
+const Header = memo(SessionHeader);
+
+/** Running agents change with every step they take; read through a context
+ * they re-render their button, not the header around it. */
+const Agents = createContext<readonly RunningAgent[]>([]);
+const HeaderAgents = ({ sessionId }: { sessionId: string }) => <AgentsButton sessionId={sessionId} agents={use(Agents)} />;
 
 export function ChatScreen() {
   const { sessionId } = useParams({ from: "/authed/s/$sessionId" });
@@ -448,7 +481,7 @@ export function ChatScreen() {
   const sessions = useSessions();
   const presence = useStore(account.presence);
   const now = useNow();
-  const session = sessions.data?.find((s) => s.id === sessionId);
+  const session = useKept(sessions.data?.find((s) => s.id === sessionId), sameControls);
   const store = useChat(session);
   const view = useChatView(store, session);
   const plan = useMemo(() => (view ? latestPlan(view.blocks) : undefined), [view]);
@@ -458,7 +491,7 @@ export function ChatScreen() {
   const agents = useMemo(() => (view && online ? runningAgents(view.blocks) : []), [view, online]);
   const offline = useLink(account) === "offline";
   const notice = useMemo(() => (session ? lifecycleNotice(session.meta) : null), [session]);
-  const history = useMemo(() => (view ? sentHistory(view.blocks) : []), [view]);
+  const history = useKept(useMemo(() => (view ? sentHistory(view.blocks) : []), [view]), sameItems);
   const starting = useStore(account.spawning).get(sessionId);
   // The list is a cache that refreshes on socket events: ask the server
   // before saying a session it lacks does not exist.
@@ -504,13 +537,22 @@ export function ChatScreen() {
     return () => window.removeEventListener("keydown", onKey);
   }, [setFindQuery]);
 
-  const run = async (fn: () => Promise<unknown>) => {
+  const run = useCallback(async (fn: () => Promise<unknown>) => {
     try {
       await fn();
     } catch (e) {
       notifications.show({ color: "red", title: "Request failed", message: e instanceof Error ? e.message : String(e) });
     }
-  };
+  }, []);
+  const onFind = useCallback(() => setFindQuery((q) => (q === null ? "" : null)), [setFindQuery]);
+  const onPermission = useCallback<PermissionHandler>(
+    async (id, approved, decision, updatedInput) => {
+      await account.answerPermission(sessionId, id, approved, decision, updatedInput);
+    },
+    [account, sessionId],
+  );
+  const actions = useMemo(() => <HeaderAgents sessionId={sessionId} />, [sessionId]);
+  const imageSession = useMemo(() => session && { account, session }, [account, session]);
 
   if (sessions.isPending || !session) {
     return (
@@ -542,22 +584,15 @@ export function ChatScreen() {
       </>
     );
   }
-  const onPermission: PermissionHandler = async (id, approved, decision, updatedInput) => {
-    await account.answerPermission(session.id, id, approved, decision, updatedInput);
-  };
-
   return (
     <>
-      <SessionHeader
-        session={session}
-        status={status}
-        onFind={() => setFindQuery((q) => (q === null ? "" : null))}
-        actions={<AgentsButton sessionId={session.id} agents={agents} />}
-      />
+      <Agents value={agents}>
+        <Header session={session} status={status} onFind={onFind} actions={actions} />
+      </Agents>
       <ResendContext.Provider value={session.archived ? null : resend}>
         {store && view ? (
           <AgentSession.Provider value={session.id}>
-            <ImageSession value={{ account, session }}>
+            <ImageSession value={imageSession}>
               <Messages store={store} view={view} onPermission={onPermission} working={status === "thinking"} online={online} offline={offline} notice={notice} find={find} />
             </ImageSession>
           </AgentSession.Provider>

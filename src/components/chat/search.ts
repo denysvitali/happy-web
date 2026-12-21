@@ -1,7 +1,7 @@
 // Find in a session: pure matching over the loaded transcript. Content is
 // E2E-encrypted, so the server cannot search; this covers what is loaded and
 // the bar pages older history in on demand.
-import type { Block } from "@/lib/sync/chat";
+import { perBlock, type Block } from "@/lib/sync/chat";
 import { titleOf, viewForCall } from "./tools/registry";
 
 /** One matching leaf block. `path` holds the keys of every fold around it
@@ -37,22 +37,36 @@ export function searchText(b: Block): string | null {
   }
 }
 
+type Found = Omit<Hit, "row">;
+
+/** What each block holds for a matcher: while a query stays, only blocks that
+ * changed are searched again. */
+const finders = new WeakMap<RegExp, (b: Block) => readonly Found[]>();
+
+function finder(re: RegExp): (b: Block) => readonly Found[] {
+  const scan = (b: Block): readonly Found[] => {
+    if (b.type === "work" || b.type === "steps") {
+      const inner = (b.items as Block[]).flatMap((c) => (c.type === "steps" ? find(c) : scan(c)));
+      return inner.map((h) => ({ key: h.key, path: [b.key, ...h.path] }));
+    }
+    const text = searchText(b);
+    re.lastIndex = 0;
+    return text && re.test(text) ? [{ key: b.key, path: [b.key] }] : [];
+  };
+  const find = perBlock(scan);
+  return find;
+}
+
 /** Matching leaves in transcript order, descending into folded runs (not into
  * sub-agents: their transcript is its own page). */
 export function findHits(blocks: readonly Block[], re: RegExp | null): Hit[] {
   if (!re) return [];
+  let find = finders.get(re);
+  if (!find) finders.set(re, (find = finder(re)));
   const out: Hit[] = [];
-  const walk = (b: Block, row: number, path: readonly string[]) => {
-    const here = [...path, b.key];
-    if (b.type === "work" || b.type === "steps") {
-      for (const c of b.items) walk(c, row, here);
-      return;
-    }
-    const text = searchText(b);
-    re.lastIndex = 0;
-    if (text && re.test(text)) out.push({ row, key: b.key, path: here });
-  };
-  blocks.forEach((b, i) => walk(b, i, []));
+  blocks.forEach((b, row) => {
+    for (const { key, path } of find(b)) out.push({ row, key, path });
+  });
   return out;
 }
 
