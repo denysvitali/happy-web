@@ -1,5 +1,5 @@
-import { useQuery } from "@tanstack/react-query";
-import { useSyncExternalStore } from "react";
+import { queryOptions, useQuery } from "@tanstack/react-query";
+import { useMemo, useSyncExternalStore } from "react";
 import { accountSettingsKey, machinesKey, sessionsKey, type Account, type MachineItem, type SessionItem } from "@/lib/sync/account";
 import type { AccountSettings } from "@/lib/sync/profiles";
 import type { Store } from "@/lib/sync/store";
@@ -9,14 +9,25 @@ export function useStore<T>(store: Store<T>): T {
   return useSyncExternalStore(store.subscribe, store.get, store.get);
 }
 
+const sessionsQuery = (account: Account) => ({
+  queryKey: sessionsKey,
+  queryFn: ({ signal }: { signal: AbortSignal }) => account.fetchSessions(signal),
+  // The socket keeps it current and reconnects refetch; a refetch is a cheap delta.
+  staleTime: 5 * 60_000,
+});
+
 export function useSessions() {
+  return useQuery<SessionItem[]>(sessionsQuery(useAccount()));
+}
+
+/** One session out of the list; `data` is undefined when it is not listed. */
+export const sessionQuery = (account: Account, id: string) =>
+  queryOptions({ ...sessionsQuery(account), select: (list: SessionItem[]) => list.find((s) => s.id === id) });
+
+/** `useSessions` for a page about one session: other sessions' events do not re-render it. */
+export function useSession(id: string) {
   const account = useAccount();
-  return useQuery<SessionItem[]>({
-    queryKey: sessionsKey,
-    queryFn: ({ signal }) => account.fetchSessions(signal),
-    // The socket keeps it current and reconnects refetch; a refetch is a cheap delta.
-    staleTime: 5 * 60_000,
-  });
+  return useQuery(useMemo(() => sessionQuery(account, id), [account, id]));
 }
 
 export function useMachines() {
