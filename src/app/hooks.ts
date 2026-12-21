@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { useEffect, useState, useSyncExternalStore } from "react";
+import { useSyncExternalStore } from "react";
 import { accountSettingsKey, machinesKey, sessionsKey, type Account, type MachineItem, type SessionItem } from "@/lib/sync/account";
 import type { AccountSettings } from "@/lib/sync/profiles";
 import type { Store } from "@/lib/sync/store";
@@ -43,12 +43,49 @@ export function useAccountSettingsOf(account: Account) {
   });
 }
 
+/** The time, moving in steps of `ms` while anyone subscribes. One timer per
+ * step, so everything on screen ticks together and in one render. */
+class Clock {
+  private listeners = new Set<() => void>();
+  private timer: ReturnType<typeof setInterval> | undefined;
+  private now = Date.now();
+
+  constructor(private readonly ms: number) {}
+
+  get = (): number => {
+    // Stopped: catch up, but hold still within one render.
+    if (this.timer === undefined && Date.now() - this.now > 1000) this.now = Date.now();
+    return this.now;
+  };
+
+  subscribe = (l: () => void): (() => void) => {
+    this.listeners.add(l);
+    this.timer ??= setInterval(() => {
+      this.now = Date.now();
+      for (const x of this.listeners) x();
+    }, this.ms);
+    return () => {
+      this.listeners.delete(l);
+      if (this.listeners.size > 0) return;
+      clearInterval(this.timer);
+      this.timer = undefined;
+    };
+  };
+}
+
+const clocks = new Map<number, Clock>();
+const clockOf = (ms: number): Clock => {
+  let c = clocks.get(ms);
+  if (!c) clocks.set(ms, (c = new Clock(ms)));
+  return c;
+};
+
+const TICK_MS = 15_000;
+/** The clock presence windows and relative times follow. */
+export const clock = clockOf(TICK_MS);
+
 /** Re-renders every `ms` so time-based status (presence windows) updates. */
-export function useNow(ms = 15_000): number {
-  const [now, setNow] = useState(() => Date.now());
-  useEffect(() => {
-    const t = setInterval(() => setNow(Date.now()), ms);
-    return () => clearInterval(t);
-  }, [ms]);
-  return now;
+export function useNow(ms = TICK_MS): number {
+  const c = clockOf(ms);
+  return useSyncExternalStore(c.subscribe, c.get, c.get);
 }

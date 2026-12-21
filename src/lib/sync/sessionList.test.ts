@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { homeRows } from "./home";
 import type { MachineItem, SessionItem } from "./account";
 import { sessionStatus, type SessionMetadata } from "./decode";
-import { folderRows, hasFolders } from "./folderList";
+import { folderRows, hasFolders, sumUnread } from "./folderList";
 import { InboxTriage, type InboxEntryState } from "./inbox";
 import type { FolderDoc } from "./folders";
 import {
@@ -145,14 +145,6 @@ describe("groupViews", () => {
     ]);
   });
 
-  it("reuses view objects while nothing visible changed", () => {
-    const a = views(items);
-    const b = views(items);
-    expect(b[0]).toBe(a[0]);
-    const later = deriveViews(items, status, machines, NOW + 10 * MIN);
-    expect(later[0]).not.toBe(a[0]);
-  });
-
   it("emits archived rows only when expanded", () => {
     const g = groupViews(views(items));
     const closed = flattenSections(statusSections(g), { archivedOpen: false });
@@ -286,7 +278,7 @@ describe("folder list: archive and unread", () => {
     const d: FolderDoc = { folders: { fw: { name: "Work", parent: null, anchor: null }, fs: { name: "Sub", parent: "fw", anchor: null } }, sessions: { a: "fw", b: "fs", c: "fs" } };
     const label = (unread: Record<string, string>) => {
       const v = deriveViews([mk("a", {}), mk("b", {}), mk("c", {})], status, machines, NOW, new Map(Object.entries(unread)));
-      return folderRows(v, d, {}, { collapsed: new Set(), archivedOpen: false }).flatMap((r) => (r.type === "folder" ? [`${r.name}:${r.unread}`] : []));
+      return folderRows(v, d, {}, { collapsed: new Set(), archivedOpen: false }).flatMap((r) => (r.type === "folder" ? [`${r.name}:${sumUnread(r.unread)}`] : []));
     };
     expect(label({})).toEqual(["Work:", "Sub:"]);
     expect(label({ a: "2", b: "3" })).toEqual(["Work:5", "Sub:3"]);

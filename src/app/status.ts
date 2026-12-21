@@ -8,7 +8,7 @@ export const THINKING_TTL_MS = 60_000;
 export function statusOf(s: SessionItem, presence: ReadonlyMap<string, Presence>, now: number): SessionStatus {
   const p = presence.get(s.id);
   const thinking = !!p?.thinking && now - p.activeAt < THINKING_TTL_MS;
-  return sessionStatus({ ...s, thinking }, now);
+  return sessionStatus({ active: s.active, activeAt: s.activeAt, archived: s.archived, thinking }, now);
 }
 
 /** The session is known not to be working: offline, archived, or online with

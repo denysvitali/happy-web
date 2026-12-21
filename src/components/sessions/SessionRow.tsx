@@ -7,6 +7,7 @@ import { SwipeAction } from "@/ui/SwipeAction";
 import { useSessionActions } from "./actions";
 import { DismissAttention } from "./DismissAttention";
 import { sessionHref } from "./destination";
+import { useLiveView } from "./useSessionViews";
 import { SessionMenu } from "./SessionMenu";
 import classes from "./sessions.module.css";
 import type { TouchPress } from "./touchDrag";
@@ -49,8 +50,9 @@ export interface RowSelect {
 
 const noop = () => {};
 
-/** Memoized: re-renders only when its view object (see deriveViews) or flags change. */
-export const SessionRow = memo(function SessionRow({ view: v, depth, inProject, badgeAgent, active, followRequest, cursor, first, last, select, selecting, selected }: Props) {
+/** Follows its own session (see useLiveView), so the list around it need not re-render. */
+export const SessionRow = memo(function SessionRow({ view, depth, inProject, badgeAgent, active, followRequest, cursor, first, last, select, selecting, selected }: Props) {
+  const v = useLiveView(view);
   const [menu, setMenu] = useState(false);
   const actions = useSessionActions();
   const meta = metaLine(v, { inProject });

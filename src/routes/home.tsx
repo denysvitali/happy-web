@@ -3,10 +3,11 @@ import { Link, useNavigate } from "@tanstack/react-router";
 import { Activity, ArrowRight, CircleCheck, CircleHelp, GitCompare, History, Laptop, Mail, MessageCircle, OctagonPause, Plus, RefreshCw, ShieldQuestion, WifiOff } from "lucide-react";
 import { memo, useMemo, useState } from "react";
 import { useAccount } from "@/app/auth";
+import { useNow, useSessions } from "@/app/hooks";
 import { sessionHref } from "@/components/sessions/destination";
 import { DismissAttention } from "@/components/sessions/DismissAttention";
 import { FirstSession } from "@/components/sessions/FirstSession";
-import { useSessionViews } from "@/components/sessions/useSessionViews";
+import { useLiveView, useReadViews, useSessionViews } from "@/components/sessions/useSessionViews";
 import { openSpawnModal } from "@/components/shell/spawn";
 import { PodBadge, SessionAvatar, UnreadBadge } from "@/components/status";
 import { canBrowseFiles } from "@/lib/sync/files";
@@ -38,7 +39,8 @@ const requests = {
   blocked: { icon: OctagonPause, label: "Blocked" },
 };
 
-const SessionCard = memo(function SessionCard({ v, badgeAgent }: { v: SessionView; badgeAgent: boolean }) {
+const SessionCard = memo(function SessionCard({ view, badgeAgent }: { view: SessionView; badgeAgent: boolean }) {
+  const v = useLiveView(view);
   const ask = v.attention;
   const kind = ask && requests[ask.kind];
   const tasks = sessionTodos(v.item.meta.todos);
@@ -86,7 +88,8 @@ const SessionCard = memo(function SessionCard({ v, badgeAgent }: { v: SessionVie
   );
 });
 
-const ActivityRow = memo(function ActivityRow({ v, badgeAgent }: { v: SessionView; badgeAgent: boolean }) {
+const ActivityRow = memo(function ActivityRow({ view, badgeAgent }: { view: SessionView; badgeAgent: boolean }) {
+  const v = useLiveView(view);
   const sub = v.statusLine || metaLine(v);
   return (
     <Link to="/s/$sessionId" params={{ sessionId: v.id }} className={classes.activityRow}>
@@ -103,7 +106,7 @@ const ActivityRow = memo(function ActivityRow({ v, badgeAgent }: { v: SessionVie
 });
 
 /** Keep the overview live even while the pointer is holding the sidebar order. */
-function overview(views: SessionView[]) {
+function overview(views: readonly SessionView[]) {
   const queues: Record<Filter | "recent", SessionView[]> = { attention: [], active: [], offline: [], unread: [], recent: [] };
   for (const v of views) {
     if (v.item.archived) {
@@ -129,14 +132,22 @@ function overview(views: SessionView[]) {
 export function HomeScreen() {
   const account = useAccount();
   const navigate = useNavigate();
-  const { views, sessions, machines, onlineMachines, machinesLoaded, now } = useSessionViews();
+  const sessions = useSessions();
+  const now = useNow();
+  const loaded = useSessionViews((s) => s.loaded);
+  // The arrangement only; each card follows its own session.
+  const views = useSessionViews((s) => s.layout);
+  const machineCount = useSessionViews((s) => s.machines.length);
+  const machinesLoaded = useSessionViews((s) => s.machinesLoaded);
+  const online = useSessionViews((s) => s.onlineMachines.length);
+  const readViews = useReadViews();
   const [filter, setFilter] = useState<Filter | null>(null);
   const [limit, setLimit] = useState(24);
   const queues = useMemo(() => overview(views), [views]);
   const usual = useMemo(() => dominantAgent(views), [views]);
-  const canSpawn = onlineMachines.length > 0;
-  const spawn = () => openSpawnModal(account, onlineMachines, (id) => void navigate({ to: "/s/$sessionId", params: { sessionId: id } }));
-  const empty = sessions.isSuccess && views.length === 0;
+  const canSpawn = online > 0;
+  const spawn = () => openSpawnModal(account, readViews().onlineMachines, (id) => void navigate({ to: "/s/$sessionId", params: { sessionId: id } }));
+  const empty = loaded && !sessions.isError && views.length === 0;
   const select = (key: Filter | null) => {
     setFilter(key === filter ? null : key);
     setLimit(24);
@@ -151,12 +162,12 @@ export function HomeScreen() {
             <h1 className={classes.title}>{greeting(now)}</h1>
           </div>
           <div className={classes.heroAction}>
-            {machinesLoaded && <span className={classes.machines}><Laptop size={15} />{onlineMachines.length} of {machines.length} online</span>}
+            {machinesLoaded && <span className={classes.machines}><Laptop size={15} />{online} of {machineCount} online</span>}
             <Button radius="xl" leftSection={<Plus size={16} strokeWidth={2.25} />} onClick={spawn} disabled={!canSpawn}>New session</Button>
           </div>
         </header>
 
-        {sessions.isPending && (
+        {!loaded && !sessions.isError && (
           <>
             <div className={classes.stats} aria-busy="true">
               {[0, 1, 2, 3].map((i) => <StatSkeleton key={i} />)}
@@ -215,7 +226,7 @@ export function HomeScreen() {
               <div className={rows ? classes.activity : classes.cards}>
                 {shown.map((v) => {
                   const Card = rows ? ActivityRow : SessionCard;
-                  return <Card key={v.id} v={v} badgeAgent={usual !== undefined && v.agent !== usual} />;
+                  return <Card key={v.id} view={v} badgeAgent={usual !== undefined && v.agent !== usual} />;
                 })}
               </div>
               {filter && list.length > limit && (

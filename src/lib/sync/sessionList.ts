@@ -292,7 +292,6 @@ type Static = Pick<SessionView, "title" | "project" | "gitBranch" | "agent" | "r
 
 const NO_UNREAD: ReadonlyMap<string, string> = new Map();
 const staticCache = new WeakMap<SessionItem, Static>();
-const viewCache = new WeakMap<SessionItem, SessionView>();
 // Session items and triage snapshots are immutable. Clock/presence ticks
 // should not have to re-parse every task tree and Inbox entry.
 const summaries = new WeakMap<SessionItem, { states: typeof NO_INBOX; value: ReturnType<typeof deriveSessionSummary> }>();
@@ -339,67 +338,73 @@ export function groupOf(status: SessionStatus, pending: number): SessionGroup {
   return status === "idle" ? "recent" : "active";
 }
 
+type Unreads = ReadonlyMap<string, string>;
+
 /**
- * One view per session. Returns the previous view object when nothing visible
- * changed, so memoized rows skip re-rendering on presence/clock ticks.
+ * One session's row. Returns `prev` (its view so far) when nothing visible
+ * changed, so whatever renders it can skip presence and clock ticks.
  */
+export function deriveView(
+  s: SessionItem,
+  status: SessionStatus,
+  machines: ReadonlyMap<string, MachineItem>,
+  now: number,
+  unread: Unreads = NO_UNREAD,
+  order?: ListOrder,
+  inboxStates: ReadonlyMap<string, InboxEntryState> = NO_INBOX,
+  prev?: SessionView,
+): SessionView {
+  const mi = s.meta.machineId ? machines.get(s.meta.machineId) : undefined;
+  const st = staticOf(s, mi ? machineName(mi.meta, mi.id) : (s.meta.host ?? ""));
+  const badge = unread.get(s.id) ?? "";
+  const activity = activityAt(s);
+  const sum = summaryOf(s, st.pending, inboxStates);
+  const ago = status === "thinking" ? "now" : formatAgo(sum.attention?.createdAt ?? activity, now);
+  const group = sum.attention ? "attention" : groupOf(status, st.pending);
+  const placed = order ? order.place(s.id, activity, group, status === "thinking") : { rank: activity, group };
+  if (
+    prev?.item === s &&
+    prev.status === status &&
+    prev.ago === ago &&
+    prev.machine === st.machine &&
+    prev.unread === badge &&
+    prev.rank === placed.rank &&
+    prev.group === placed.group &&
+    prev.statusLine === sum.statusLine &&
+    prev.gitDirty === sum.gitDirty &&
+    prev.gitAhead === sum.gitAhead &&
+    prev.attention?.messageId === sum.attention?.messageId &&
+    prev.attention?.kind === sum.attention?.kind &&
+    prev.waitingQuestion === sum.waitingQuestion
+  ) {
+    return prev;
+  }
+  return {
+    id: s.id,
+    item: s,
+    ...st,
+    ...sum,
+    search: sum.statusLine ? `${st.search}\n${sum.statusLine.toLowerCase()}` : st.search,
+    status,
+    group: placed.group,
+    lastActivity: activity,
+    rank: placed.rank,
+    ago,
+    unread: badge,
+  };
+}
+
+/** One-off views (a header, a test); the live list is SessionViews. */
 export function deriveViews(
   items: readonly SessionItem[],
   statusOf: (s: SessionItem) => SessionStatus,
   machines: ReadonlyMap<string, MachineItem>,
   now: number,
-  unread: ReadonlyMap<string, string> = NO_UNREAD,
+  unread?: Unreads,
   order?: ListOrder,
-  inboxStates: ReadonlyMap<string, InboxEntryState> = NO_INBOX,
+  inboxStates?: ReadonlyMap<string, InboxEntryState>,
 ): SessionView[] {
-  const out = new Array<SessionView>(items.length);
-  for (let i = 0; i < items.length; i++) {
-    const s = items[i]!;
-    const mi = s.meta.machineId ? machines.get(s.meta.machineId) : undefined;
-    const st = staticOf(s, mi ? machineName(mi.meta, mi.id) : (s.meta.host ?? ""));
-    const status = statusOf(s);
-    const badge = unread.get(s.id) ?? "";
-    const activity = activityAt(s);
-    const sum = summaryOf(s, st.pending, inboxStates);
-    const ago = status === "thinking" ? "now" : formatAgo(sum.attention?.createdAt ?? activity, now);
-    const group = sum.attention ? "attention" : groupOf(status, st.pending);
-    const placed = order ? order.place(s.id, activity, group, status === "thinking") : { rank: activity, group };
-    const prev = viewCache.get(s);
-    if (
-      prev &&
-      prev.status === status &&
-      prev.ago === ago &&
-      prev.machine === st.machine &&
-      prev.unread === badge &&
-      prev.rank === placed.rank &&
-      prev.group === placed.group &&
-      prev.statusLine === sum.statusLine &&
-      prev.gitDirty === sum.gitDirty &&
-      prev.gitAhead === sum.gitAhead &&
-      prev.attention?.messageId === sum.attention?.messageId &&
-      prev.attention?.kind === sum.attention?.kind &&
-      prev.waitingQuestion === sum.waitingQuestion
-    ) {
-      out[i] = prev;
-      continue;
-    }
-    const v: SessionView = {
-      id: s.id,
-      item: s,
-      ...st,
-      ...sum,
-      search: sum.statusLine ? `${st.search}\n${sum.statusLine.toLowerCase()}` : st.search,
-      status,
-      group: placed.group,
-      lastActivity: activity,
-      rank: placed.rank,
-      ago,
-      unread: badge,
-    };
-    viewCache.set(s, v);
-    out[i] = v;
-  }
-  return out;
+  return items.map((s) => deriveView(s, statusOf(s), machines, now, unread, order, inboxStates));
 }
 
 // ---- stable order ---------------------------------------------------------------
@@ -583,7 +588,7 @@ export function projectSections(g: Grouped): Section[] {
 export type ListRow =
   | { type: "header"; key: string; label: string; group?: SessionGroup | undefined; project?: string | undefined; count: number; collapsible: boolean; open: boolean }
   | { type: "folders"; count: number }
-  | { type: "folder"; id: string; name: string; anchor: string | null; depth: number; count: number; attention: number; unread: string; open: boolean }
+  | { type: "folder"; id: string; name: string; anchor: string | null; depth: number; count: number; attention: number; unread: readonly SessionView[]; open: boolean }
   | { type: "session"; view: SessionView; depth: number; inProject: boolean };
 
 /** Headers + rows; empty sections are skipped and collapsible ones only emit rows when open. */

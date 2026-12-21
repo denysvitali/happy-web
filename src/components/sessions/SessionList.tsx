@@ -2,7 +2,7 @@ import { Button, Menu, Tooltip, VisuallyHidden } from "@mantine/core";
 import { useMediaQuery } from "@mantine/hooks";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { Archive, ArchiveRestore, BookOpenText, Check, CircleAlert, CircleCheckBig, Command, Ellipsis, FolderInput, FolderPlus, House, MessagesSquare, SearchX, SlidersHorizontal, Square, SquarePen, Trash2, X } from "lucide-react";
-import { useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState, type ReactNode, type Ref } from "react";
+import { memo, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState, type ReactNode, type Ref } from "react";
 import { useAccount } from "@/app/auth";
 import { useStore } from "@/app/hooks";
 import { useLink } from "@/components/shell/connection";
@@ -11,7 +11,6 @@ import { useCompact } from "@/components/shell/nav";
 import { openNewSession } from "@/components/shell/spawn";
 import { ProjectSwatch } from "@/components/status";
 import { folderRows, hasFolders } from "@/lib/sync/folderList";
-import type { MachineItem } from "@/lib/sync/account";
 import type { Filing } from "@/lib/sync/folders";
 import { agentLabel, byRank, facets, matches, queryTokens, flattenSections, groupViews, isLiveSession, isMachineOnline, projectSections, statusSections, type Grouping, type ListRow, type Runtime, type SessionView } from "@/lib/sync/sessionList";
 import { machinesFor } from "@/lib/sync/spawn";
@@ -31,6 +30,7 @@ import classes from "./sessions.module.css";
 import { useFolderDrop, type FolderDrop } from "./folderDrop";
 import { useTouchDrag, type TouchPress } from "./touchDrag";
 import { useOrderHold } from "./useOrderHold";
+import { useReadViews, useSessionViews } from "./useSessionViews";
 
 const PALETTE_KEY = /Mac|iPhone|iPad/.test(navigator.platform) ? "⌘K" : "Ctrl K";
 const RUNTIME_LABEL: Record<Runtime, string> = { local: "Local", kubernetes: "Kubernetes" };
@@ -111,21 +111,15 @@ type Scope = "home" | "all" | "attention" | "unread";
 
 interface Props {
   ref?: Ref<ListNavigation>;
-  now: number;
-  allMachines: MachineItem[];
-  views: SessionView[];
-  loading: boolean;
   error: Error | null;
   activeId: string | undefined;
   onOpen: (id: string, messageId?: string) => void;
   onPalette: () => void;
   onRetry?: (() => void) | undefined;
-  /** Online machines (the New session modal only offers these). */
-  machines?: MachineItem[] | undefined;
 }
 
 /** Grouped, searchable, virtualized session list with keyboard navigation. */
-export function SessionList({ ref, now, allMachines, views, loading, error, activeId, onOpen, onPalette, onRetry, machines = [] }: Props) {
+export const SessionList = memo(function SessionList({ ref, error, activeId, onOpen, onPalette, onRetry }: Props) {
   const account = useAccount();
   const [preferredScope, setScope] = useState<Scope>(initialScope);
   const link = useLink(account);
@@ -153,6 +147,15 @@ export function SessionList({ ref, now, allMachines, views, loading, error, acti
   const searching = query.trim() !== "";
   // Search reaches the entire library. Clearing it returns to Home.
   const scope = preferredScope === "home" && searching ? "all" : preferredScope;
+  // Home and search read every session's latest text. The other lists only
+  // arrange rows, and each row follows its own session.
+  const readsText = searching || scope === "home";
+  const views = useSessionViews((s) => (readsText ? s.views : s.layout));
+  const now = useSessionViews((s) => (scope === "home" ? s.now : 0));
+  const loading = useSessionViews((s) => !s.loaded) && !error;
+  const allMachines = useSessionViews((s) => s.machines);
+  const machines = useSessionViews((s) => s.onlineMachines);
+  const readViews = useReadViews();
   const options = useMemo(() => facets(views), [views]);
   // Only badge avatars whose agent differs from the usual one.
   const usualAgent = options.agents.length > 1 ? options.agents[0] : undefined;
@@ -391,14 +394,14 @@ export function SessionList({ ref, now, allMachines, views, loading, error, acti
     (project?: string) => {
       void import("./RecapSheet").then((m) =>
         m.openRecap({
-          views,
+          views: readViews().views,
           project,
           onOpen,
           onArchive: (list) => sessionActions.archiveMany(list.map((v) => v.item)),
         }),
       );
     },
-    [views, onOpen, sessionActions],
+    [readViews, onOpen, sessionActions],
   );
   // "New session in this directory…": the New session modal with the project's
   // directory preselected, on its machine when that's still online.
@@ -437,8 +440,9 @@ export function SessionList({ ref, now, allMachines, views, loading, error, acti
   }, [virtualizer, compact, rowH]);
 
   const openResult = useCallback((id: string) => {
-    onOpen(id, scope === "attention" ? byId.get(id)?.attention?.messageId : home?.events.get(id)?.messageId);
-  }, [onOpen, scope, byId, home]);
+    const { views, at } = readViews();
+    onOpen(id, scope === "attention" ? views[at.get(id) ?? -1]?.attention?.messageId : home?.events.get(id)?.messageId);
+  }, [onOpen, scope, readViews, home]);
 
   useImperativeHandle(ref, () => ({
     search() {
@@ -798,7 +802,7 @@ export function SessionList({ ref, now, allMachines, views, loading, error, acti
       <div ref={ghostRef} className={classes.dragGhost} aria-hidden />
     </>
   );
-}
+});
 
 function FolderRoot({ children, dropKey, drop, target }: { children: ReactNode; dropKey: string; drop: FolderDrop; target: boolean }) {
   const props = useFolderDrop(dropKey, drop, target);

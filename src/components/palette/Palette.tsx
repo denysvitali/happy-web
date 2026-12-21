@@ -36,8 +36,8 @@ import {
 } from "react";
 import { useNavigate } from "@tanstack/react-router";
 import { useSessionActions } from "@/components/sessions/actions";
+import { useSessionViews } from "@/components/sessions/useSessionViews";
 import { SessionAvatar } from "@/components/status";
-import type { MachineItem } from "@/lib/sync/account";
 import { canBrowseFiles } from "@/lib/sync/files";
 import { machineName } from "@/lib/sync/decode";
 import {
@@ -52,10 +52,7 @@ import classes from "./palette.module.css";
 export interface PaletteProps {
   opened: boolean;
   onClose: () => void;
-  views: SessionView[];
   activeId: string | undefined;
-  /** Online machines. */
-  machines: MachineItem[];
   onOpenSession: (id: string, messageId?: string) => void;
   onNewSession: (machineId?: string) => void;
   onSettings: () => void;
@@ -193,9 +190,7 @@ export default function Palette(props: PaletteProps) {
 }
 
 function Body({
-  views,
   activeId,
-  machines,
   onOpenSession,
   onNewSession,
   onSettings,
@@ -207,6 +202,9 @@ function Body({
   onForget,
   choose,
 }: PaletteProps & { choose: (run: () => void) => void }) {
+  // Only while open: a closed palette follows nothing.
+  const views = useSessionViews((s) => s.views);
+  const machines = useSessionViews((s) => s.onlineMachines);
   const actions = useSessionActions();
   const navigate = useNavigate();
   const { setColorScheme } = useMantineColorScheme();

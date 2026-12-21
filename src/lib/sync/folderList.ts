@@ -4,7 +4,8 @@
 // folders anchored at that parent; a tree takes the most urgent status in it,
 // so a child waiting for approval pulls its parent into "Needs attention".
 // Archived sessions leave their folders for the Archive section unless
-// `archivedInFolders` is on. A folder sums its trees' unread badges.
+// `archivedInFolders` is on. A folder lists its trees' unread sessions; its
+// badge sums them (sumUnread).
 // Searching falls back to the flat groups (see SessionList).
 import { byFolderName, effectiveParent, folderOf, type FolderDoc } from "./folders";
 import { parseUnreadLabel, unreadLabel } from "./unread";
@@ -35,15 +36,31 @@ interface Stats {
   count: number;
   attention: number;
   urgency: number;
-  unread: number;
-  /** Some badge was a lower bound ("3+"). */
-  more: boolean;
+  /** Sessions wearing an unread badge. */
+  unread: SessionView[];
+}
+
+/** One badge for several sessions, capped at "99+". */
+export function sumUnread(views: readonly SessionView[]): string {
+  let count = 0;
+  let more = false;
+  for (const v of views) {
+    const u = parseUnreadLabel(v.unread);
+    count += u.count;
+    more ||= u.more;
+  }
+  return unreadLabel(count, more);
 }
 
 export function folderRows(views: readonly SessionView[], doc: FolderDoc, f: SessionFilter, opts: FolderListOptions): ListRow[] {
   const filtering = !!f.agent || !!f.runtime;
-  const shown = views.filter((v) => matches(v, [], f));
-  const ids = new Set(shown.map((v) => v.id));
+  const shown = filtering ? views.filter((v) => matches(v, [], f)) : views;
+  // Few sessions have anything below them; the rest skip the tree bookkeeping.
+  const hubs = new Set<string>();
+  for (const v of shown) if (v.parentId) hubs.add(v.parentId);
+  for (const fd of Object.values(doc.folders)) if (fd.anchor !== null) hubs.add(fd.anchor);
+  const ids = new Set<string>();
+  if (hubs.size) for (const v of shown) if (hubs.has(v.id)) ids.add(v.id);
   const visibleParent = (v: SessionView) => (v.parentId && v.parentId !== v.id && ids.has(v.parentId) ? v.parentId : null);
 
   // Where each session goes: a folder, under its parent, or the top level.
@@ -77,8 +94,8 @@ export function folderRows(views: readonly SessionView[], doc: FolderDoc, f: Ses
   const statsOfTree = (v: SessionView) => {
     let s = treeStats.get(v.id);
     if (s) return s;
-    const u = parseUnreadLabel(v.unread);
-    s = { count: 1, attention: v.pending, urgency: URGENCY[v.group], unread: u.count, more: u.more };
+    s = { count: 1, attention: v.pending, urgency: URGENCY[v.group], unread: v.unread ? [v] : [] };
+    if (!hubs.has(v.id)) return s;
     treeStats.set(v.id, s);
     for (const c of underParent.get(v.id) ?? []) add(s, statsOfTree(c));
     for (const fid of anchored.get(v.id) ?? []) add(s, statsOfFolder(fid));
@@ -87,7 +104,7 @@ export function folderRows(views: readonly SessionView[], doc: FolderDoc, f: Ses
   const statsOfFolder = (fid: string) => {
     let s = folderStats.get(fid);
     if (s) return s;
-    s = { count: 0, attention: 0, urgency: -1, unread: 0, more: false };
+    s = { count: 0, attention: 0, urgency: -1, unread: [] };
     folderStats.set(fid, s);
     if (seen.has(fid)) return s;
     seen.add(fid);
@@ -99,6 +116,10 @@ export function folderRows(views: readonly SessionView[], doc: FolderDoc, f: Ses
   const out: ListRow[] = [];
   const placed = new Set<string>();
   const emitSession = (v: SessionView, depth: number, inProject = false) => {
+    if (!hubs.has(v.id)) {
+      out.push({ type: "session", view: v, depth, inProject });
+      return;
+    }
     if (placed.has(v.id)) return;
     placed.add(v.id);
     out.push({ type: "session", view: v, depth, inProject });
@@ -123,7 +144,7 @@ export function folderRows(views: readonly SessionView[], doc: FolderDoc, f: Ses
     if (!showFolder(fid)) return;
     const fd = doc.folders[fid]!;
     const open = !opts.collapsed.has(fid);
-    out.push({ type: "folder", id: fid, name: fd.name, anchor: fd.anchor, depth, count: s.count, attention: s.attention, unread: unreadLabel(s.unread, s.more), open });
+    out.push({ type: "folder", id: fid, name: fd.name, anchor: fd.anchor, depth, count: s.count, attention: s.attention, unread: s.unread, open });
     if (!open) return;
     for (const c of (subfolders.get(fid) ?? []).sort(cmpName)) emitFolder(c, depth + 1);
     for (const v of (inFolder.get(fid) ?? []).sort(inFolderOrder)) emitSession(v, depth + 1);
@@ -137,7 +158,7 @@ export function folderRows(views: readonly SessionView[], doc: FolderDoc, f: Ses
 
   const groups: Record<SessionGroup, SessionView[]> = { attention: [], active: [], recent: [], archived: [] };
   for (const v of roots) {
-    const u = statsOfTree(v).urgency;
+    const u = hubs.has(v.id) ? statsOfTree(v).urgency : undefined;
     groups[GROUP_ORDER.find((g) => URGENCY[g] === u) ?? v.group].push(v);
   }
   // Unfiled trees in the chosen sections; like the plain list, approvals and
@@ -154,12 +175,12 @@ export function folderRows(views: readonly SessionView[], doc: FolderDoc, f: Ses
     sections.push(...GROUP_ORDER.map(status));
   }
   for (const sec of sections) {
-    const list = sec.list.sort(byRank);
+    const { list } = sec;
     if (list.length === 0) continue;
     const collapsible = sec.group === "archived";
     const open = !collapsible || opts.archivedOpen;
     out.push({ type: "header", key: sec.key, label: sec.label, group: sec.group, project: sec.project, count: list.length, collapsible, open });
-    if (open) for (const v of list) emitSession(v, 0, sec.project !== undefined);
+    if (open) for (const v of list.sort(byRank)) emitSession(v, 0, sec.project !== undefined);
   }
   return out;
 }
@@ -173,7 +194,6 @@ function push<K, V>(m: Map<K, V[]>, k: K, v: V): void {
 function add(into: Stats, s: Stats): void {
   into.count += s.count;
   into.attention += s.attention;
-  into.unread += s.unread;
-  into.more ||= s.more;
+  for (const v of s.unread) into.unread.push(v);
   into.urgency = Math.max(into.urgency, s.urgency);
 }
