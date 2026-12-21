@@ -92,3 +92,30 @@ export function decryptWithEphemeralKey(bundle: Uint8Array, recipientSecretKey: 
   if (!out) throw new Error("failed to decrypt bundle");
   return out;
 }
+
+/** PKCS#8 header of a raw X25519 private key (RFC 8410). */
+const X25519_PKCS8 = new Uint8Array([0x30, 0x2e, 0x02, 0x01, 0x00, 0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x6e, 0x04, 0x22, 0x04, 0x20]);
+/** NaCl's box_beforenm: HSalsa20 of the raw shared secret under a zero nonce. */
+const SIGMA = enc.encode("expand 32-byte k");
+const { crypto_core_hsalsa20: hsalsa20 } = (nacl as unknown as { lowlevel: { crypto_core_hsalsa20(out: Uint8Array, nonce: Uint8Array, key: Uint8Array, sigma: Uint8Array): number } }).lowlevel;
+
+/** Non-extractable; null where WebCrypto has no X25519 (Chrome < 133, Safari < 17, Firefox < 130). */
+export async function importBoxSecret(secretKey: Uint8Array): Promise<CryptoKey | null> {
+  try {
+    return await crypto.subtle.importKey("pkcs8", concatBytes(X25519_PKCS8, secretKey) as BufferSource, { name: "X25519" }, false, ["deriveBits"]);
+  } catch {
+    return null;
+  }
+}
+
+/** decryptWithEphemeralKey with the X25519 step done natively, off the main thread. */
+export async function openEphemeralBox(bundle: Uint8Array, secret: CryptoKey): Promise<Uint8Array> {
+  if (bundle.length < 32 + 24) throw new Error("invalid bundle length");
+  const eph = await crypto.subtle.importKey("raw", bundle.subarray(0, 32) as BufferSource, { name: "X25519" }, false, []);
+  const shared = new Uint8Array(await crypto.subtle.deriveBits({ name: "X25519", public: eph }, secret, 256));
+  const key = new Uint8Array(32);
+  hsalsa20(key, new Uint8Array(16), shared, SIGMA);
+  const out = nacl.box.open.after(bundle.subarray(56), bundle.subarray(32, 56), key);
+  if (!out) throw new Error("failed to decrypt bundle");
+  return out;
+}

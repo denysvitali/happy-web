@@ -1,7 +1,12 @@
 // Standard and URL-safe base64 helpers (matching Go's StdEncoding and
 // unpadded URLEncoding in internal/api/cryptoutil).
 
+// Native codecs (2025 browsers) are several times faster; not in TypeScript's lib yet.
+const fromNative = (Uint8Array as unknown as { fromBase64?: (s: string) => Uint8Array }).fromBase64?.bind(Uint8Array);
+const hasNativeEncode = "toBase64" in Uint8Array.prototype;
+
 export function encodeBase64(bytes: Uint8Array): string {
+  if (hasNativeEncode) return (bytes as unknown as { toBase64(): string }).toBase64();
   let bin = "";
   for (let i = 0; i < bytes.length; i += 0x8000) {
     bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
@@ -10,6 +15,7 @@ export function encodeBase64(bytes: Uint8Array): string {
 }
 
 export function decodeBase64(s: string): Uint8Array {
+  if (fromNative) return fromNative(s);
   const bin = atob(s);
   const out = new Uint8Array(bin.length);
   for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);

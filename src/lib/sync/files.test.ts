@@ -28,6 +28,9 @@ function daemon(file: Uint8Array, opts: { truncate?: boolean } = {}) {
   return { rpc, calls };
 }
 
+/** toEqual walks a multi-MB array element by element, for seconds. */
+const same = (a: Uint8Array | ArrayBuffer | undefined, b: Uint8Array) => a !== undefined && Buffer.compare(new Uint8Array(a), b) === 0;
+
 const bytes = (n: number) => Uint8Array.from({ length: n }, (_, i) => (i * 31) & 255);
 
 describe("paths", () => {
@@ -90,7 +93,7 @@ describe("fetchFile", () => {
     const d = daemon(f);
     const progress: number[] = [];
     const blob = await fetchFile(d.rpc, "/r/app.apk", f.length, (n) => progress.push(n));
-    expect(new Uint8Array(await blob.arrayBuffer())).toEqual(f);
+    expect(same(await blob.arrayBuffer(), f)).toBe(true);
     expect(d.calls).toHaveLength(6);
     expect(d.calls.every((c) => c.endsWith("/r/app.apk"))).toBe(true);
     expect(progress.at(-1)).toBe(f.length);
@@ -176,7 +179,7 @@ describe("uploadFile", () => {
     const data = bytes(UPLOAD_CHUNK * 3 + 77);
     const progress: number[] = [];
     await uploadFile(f.rpc, new Blob([data]), "/r/dist/app.apk", { onProgress: (n) => progress.push(n) });
-    expect(f.files.get("/r/dist/app.apk")).toEqual(data);
+    expect(same(f.files.get("/r/dist/app.apk"), data)).toBe(true);
     expect([...f.files.keys()]).toEqual(["/r/dist/app.apk"]);
     expect(progress.at(-1)).toBe(data.length);
   }, 20_000); // megabytes through base64 in a fake shell: slow on a busy machine

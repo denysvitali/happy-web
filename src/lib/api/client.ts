@@ -59,13 +59,14 @@ export class ApiClient {
 
   /** Every session's cheap columns (id, seq, versions, flags, lastSeq), no
    * ciphertext: GET /v2/sessions?omit=metadata,…. Null when the server does
-   * not know omit=metadata (it answers 400). */
+   * not know omit=metadata (it answers 400). One request on servers that page
+   * these bare rows by thousands; others clamp the limit to 200. */
   async listSessionIds(signal?: AbortSignal, traceParent?: SpanContext): Promise<SessionRow[] | null> {
     const out: SessionRow[] = [];
     let cursor: string | undefined;
     try {
       for (let page = 0; page < 40; page++) {
-        const query = { limit: 200, cursor, omit: "metadata,agentState,lastMessage" };
+        const query = { limit: 5000, cursor, omit: "metadata,agentState,lastMessage" };
         const res = await this.get(sessionsV2Response, "/v2/sessions", { query, signal, traceParent });
         out.push(...res.sessions);
         if (!res.hasNext || !res.nextCursor) return out;

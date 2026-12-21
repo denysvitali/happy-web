@@ -32,7 +32,10 @@ import { fileType, type FileEntry } from "./files";
 import { decodeAccountSettings, EMPTY_SETTINGS, type AccountSettings, type ProviderSpawn } from "./profiles";
 import { buildProviderSwitchRequest, buildSpawnRequest, newSessionId, parseRepoBranchesReply, type RepoBranches, type SpawnOptions } from "./spawn";
 import { InboxTriage, localTriageStorage } from "./inbox";
-import { changedSinceFor, checkRows, emptyList, FULL_SYNC_MS, ID_CHECK_MS, loadListCache, MAX_REFETCH, mergeRows, saveListCache, type ListState } from "./listCache";
+import { changedSinceFor, checkRows, emptyList, FULL_SYNC_MS, ID_CHECK_MS, ListCache, MAX_REFETCH, mergeRows, type ListState } from "./listCache";
+import { mapSliced } from "../slices";
+import { Throttle } from "../throttle";
+import { SessionPatches, type SessionPatch } from "./sessionPatches";
 import { Store } from "./store";
 import { newerEntry, READ_KV_KEY, ReadSync, TRIAGE_SYNC_MS } from "./readSync";
 import { isReply, localSeenStorage, parseSeen, rowText, Unread } from "./unread";
@@ -78,6 +81,21 @@ const newerText = (cur: LatestText | undefined, seq: number, at: number, n: Norm
   return t ? { seq, at, ...t } : cur;
 };
 
+/** `x` with `m` as its newest message, unless it already knows a newer one. */
+const stamped = (x: SessionItem, m: { seq: number; createdAt: number }): SessionItem =>
+  x.lastMessage && x.lastMessage.seq >= m.seq ? x : { ...x, lastMessage: { seq: m.seq, at: m.createdAt } };
+
+/** A freshly listed row over what the list shows: the socket may be ahead of
+ * the listing (new messages do not move updatedAt). */
+function mergeListed(it: SessionItem, cur: SessionItem): SessionItem {
+  const next = { ...it, latestText: cur.latestText };
+  if ((cur.lastSeq ?? 0) > (it.lastSeq ?? 0)) next.lastSeq = cur.lastSeq;
+  if (cur.lastMessage && cur.lastMessage.seq > (it.lastMessage?.seq ?? 0)) next.lastMessage = cur.lastMessage;
+  if (cur.metadataVersion > it.metadataVersion) Object.assign(next, { meta: cur.meta, metadataVersion: cur.metadataVersion, lifecycle: cur.lifecycle });
+  if (it.agentStateLoaded && cur.agentStateVersion > it.agentStateVersion) Object.assign(next, { agentState: cur.agentState, agentStateVersion: cur.agentStateVersion });
+  return next;
+}
+
 /** When the session last did something visible: its newest message, falling
  * back to the row's updatedAt until that is known. */
 export const activityAt = (s: SessionItem): number => s.lastMessage?.at ?? s.updatedAt;
@@ -122,6 +140,11 @@ const WARM_CHATS = 3;
 const HYDRATE_TIMEOUT_MS = 2_500;
 /** Only probe on window focus if the socket has been quiet longer than this. */
 const FOCUS_QUIET_MS = 5_000;
+/** Socket events reach the session list and presence at most this often: each
+ * change re-derives the whole sidebar, and a fleet sends dozens a second. */
+const LIVE_MS = 200;
+/** Seen marks are one ~90 KB localStorage value; an open chat moves them on every reply. */
+const SEEN_SAVE_MS = 1_000;
 /** Rows read from a running session's tail to find its latest text. */
 const TAIL_ROWS = 10;
 
@@ -149,7 +172,9 @@ export class Account {
   private readonly inboxKey: string;
   /** Carries `unread` marks and `inbox` triage to the user's other browsers. */
   private readonly reads: ReadSync;
-  private ciphers = new Map<string, Promise<Cipher>>();
+  private ciphers = new Map<string, { dek: string; cipher: Promise<Cipher> }>();
+  /** Resealed data keys from the list cache, for its rows' first decode. */
+  private cachedKeys: ReadonlyMap<string, Uint8Array> = new Map();
   /** Data-key machines: the session folders' key is wrapped for each. */
   private machineCiphers = new Map<string, Cipher>();
   readonly folders: FolderSync;
@@ -168,7 +193,11 @@ export class Account {
   private listRefresh: Promise<void> | undefined;
   /** The id check's last run (per page load) and whether the server has it. */
   private idCheck = { at: 0, supported: true };
-  private readonly listOwner: string;
+  private readonly listCache: ListCache;
+  private readonly patches: SessionPatches;
+  private pendingPresence = new Map<string, Presence>();
+  private readonly live = new Throttle(LIVE_MS, () => this.applyLive());
+  private readonly seenSave: Throttle;
 
   constructor(
     readonly serverUrl: string,
@@ -179,7 +208,8 @@ export class Account {
   ) {
     const token = new SessionToken(serverUrl, bearer, onExpired);
     this.api = new ApiClient(serverUrl, token);
-    this.listOwner = `${serverUrl}|${encodeBase64(keys.content.publicKey)}`;
+    this.listCache = new ListCache(`${serverUrl}|${encodeBase64(keys.content.publicKey)}`);
+    this.patches = new SessionPatches(qc, sessionsKey);
     this.reads = new ReadSync(this.api, keys.secret, {
       local: () => ({ seen: { ...this.unread.snapshot() }, inbox: Object.fromEntries(this.inbox.states.get()) }),
       apply: (d) => {
@@ -187,7 +217,7 @@ export class Account {
         this.inbox.merge(d.inbox, newerEntry);
       },
       keep: () => {
-        const list = this.qc.getQueryData<SessionItem[]>(sessionsKey);
+        const list = this.patches.list();
         if (!list) return null;
         const ids = new Set(list.map((x) => x.id));
         return (id) => ids.has(id);
@@ -195,7 +225,8 @@ export class Account {
     });
     const seen = localSeenStorage(serverUrl);
     this.seenKey = seen.key;
-    this.unread = new Unread({ load: seen.load, save: (v) => (seen.save(v), this.reads.schedule()) });
+    this.seenSave = new Throttle(SEEN_SAVE_MS, () => seen.save({ ...this.unread.snapshot() }));
+    this.unread = new Unread({ load: seen.load, save: () => (this.seenSave.soon(), this.reads.schedule()) });
     const triage = localTriageStorage(serverUrl);
     this.inboxKey = triage.key;
     this.inbox = new InboxTriage({ load: triage.load, save: (v) => (triage.save(v), this.reads.schedule(TRIAGE_SYNC_MS)) });
@@ -234,39 +265,49 @@ export class Account {
     window.removeEventListener("focus", this.onFocus);
     networkConnection()?.removeEventListener?.("change", this.onNetworkChange);
     this.reads.stop();
+    this.live.flush();
+    this.seenSave.flush();
   }
 
   // ---- ciphers --------------------------------------------------------------
 
-  private cipherFor(id: string, dek: string | null | undefined): Promise<Cipher> {
-    const key = `${id}:${dek ?? ""}`;
-    let c = this.ciphers.get(key);
-    if (!c) {
-      c = createCipher(this.keys, dek);
-      this.ciphers.set(key, c);
+  private cipherFor(id: string, wrapped: string | null | undefined): Promise<Cipher> {
+    const dek = wrapped ?? "";
+    let c = this.ciphers.get(id);
+    if (c?.dek !== dek) {
+      c = { dek, cipher: createCipher(this.keys, dek, this.cachedKeys.get(dek)) };
       this.ciphers.set(id, c);
     }
-    return c;
+    return c.cipher;
   }
 
   /** Cipher of an already-listed row (sessions and machines share ids space-wise distinct). */
   private knownCipher(id: string): Promise<Cipher> | undefined {
-    return this.ciphers.get(id);
+    return this.ciphers.get(id)?.cipher;
   }
 
   // ---- lists ----------------------------------------------------------------
 
-  private async decodeSession(r: SessionRow): Promise<SessionItem> {
+  /** `cur`: the row as listed now. Its decrypted halves are reused unless
+   * `r` brings a newer version, which also keeps a listing that raced a
+   * socket update from putting the older one back. */
+  private async decodeSession(r: SessionRow, cur?: SessionItem): Promise<SessionItem> {
     const cipher = await this.cipherFor(r.id, r.dataEncryptionKey);
     let meta: SessionMetadata = {};
     let agentState: AgentState = {};
     let undecryptable = false;
-    try {
-      meta = sessionMetadata.parse(await cipher.decrypt(r.metadata));
-    } catch {
-      undecryptable = true;
+    const keepMeta = cur && !cur.undecryptable && cur.metadataVersion >= r.metadataVersion;
+    const keepState = cur?.agentStateLoaded && r.agentState && cur.agentStateVersion >= r.agentStateVersion;
+    if (keepMeta) meta = cur.meta;
+    else {
+      try {
+        meta = sessionMetadata.parse(await cipher.decrypt(r.metadata));
+      } catch {
+        undecryptable = true;
+      }
     }
-    if (r.agentState) {
+    if (keepState) agentState = cur.agentState;
+    else if (r.agentState) {
       try {
         agentState = agentStateSchema.parse(await cipher.decrypt(r.agentState));
       } catch {
@@ -283,9 +324,9 @@ export class Account {
       lastSeq: r.lastSeq,
       lifecycle: r.lifecycleStateCleartext || meta.lifecycleState || "",
       meta,
-      metadataVersion: r.metadataVersion,
+      metadataVersion: keepMeta ? cur.metadataVersion : r.metadataVersion,
       agentState,
-      agentStateVersion: r.agentStateVersion,
+      agentStateVersion: keepState ? cur.agentStateVersion : r.agentStateVersion,
       agentStateLoaded: !!r.agentState,
       lastMessage: r.lastMessage ? { seq: r.lastMessage.seq, at: r.lastMessage.createdAt } : undefined,
       undecryptable,
@@ -299,7 +340,7 @@ export class Account {
     let timer: ReturnType<typeof setTimeout> | undefined;
     try {
       const cached = await Promise.race([
-        loadListCache(this.listOwner).catch(() => null),
+        this.listCache.load().catch(() => null),
         new Promise<null>((resolve) => {
           timer = setTimeout(() => {
             span.setAttribute("happy.cache.timed_out", true);
@@ -311,19 +352,21 @@ export class Account {
         span.setOk({ "happy.cache.hit": false });
         return;
       }
-      this.list = cached;
+      this.list = { rows: cached.rows, fullAt: cached.fullAt };
+      this.cachedKeys = cached.keys;
       span.setAttribute("happy.cache.hit", true);
       span.setAttribute("happy.sessions.count", cached.rows.size);
       if (this.qc.getQueryData(sessionsKey)) {
         span.setOk();
         return;
       }
-      const items = await Promise.all([...cached.rows.values()].map((r) => this.decodeSession(r)));
+      const items = await mapSliced([...cached.rows.values()], (r) => this.decodeSession(r));
       if (!this.qc.getQueryData(sessionsKey)) this.qc.setQueryData(sessionsKey, byActivity(items));
       span.setOk();
     } catch (err) {
       span.recordError(err);
     } finally {
+      this.cachedKeys = new Map();
       clearTimeout(timer);
       span.end();
     }
@@ -372,22 +415,24 @@ export class Account {
       }
       this.list = { rows, fullAt: full || ids ? startedAt : this.list.fullAt };
       if (full) for (const id of rows.keys()) touched.add(id);
-      const current = new Map((this.qc.getQueryData<SessionItem[]>(sessionsKey) ?? []).map((s) => [s.id, s]));
-      const items = await Promise.all(
-        [...this.list.rows.values()].map(async (r) => {
-          const cur = current.get(r.id);
-          if (cur && !touched.has(r.id)) return cur;
-          const it = await this.decodeSession(r);
-          // The socket may be ahead of the listing (new messages do not move updatedAt).
-          if (cur && (cur.lastSeq ?? 0) > (it.lastSeq ?? 0)) it.lastSeq = cur.lastSeq;
-          if (cur?.lastMessage && cur.lastMessage.seq > (it.lastMessage?.seq ?? 0)) it.lastMessage = cur.lastMessage;
-          it.latestText = cur?.latestText;
-          return it;
-        }),
+      const byId = () => new Map((this.patches.list() ?? []).map((s) => [s.id, s]));
+      const before = byId();
+      const decoded = new Map<string, SessionItem>();
+      await mapSliced(
+        [...this.list.rows.values()].filter((r) => touched.has(r.id) || !before.has(r.id)),
+        async (r) => decoded.set(r.id, await this.decodeSession(r, before.get(r.id))),
       );
+      // Read again: the socket kept patching the list while rows were decoding.
+      const current = byId();
+      const items: SessionItem[] = [];
+      for (const id of this.list.rows.keys()) {
+        const cur = current.get(id);
+        const it = decoded.get(id);
+        const item = it && cur ? mergeListed(it, cur) : (it ?? cur);
+        if (item) items.push(item);
+      }
       span.setAttributes({ "happy.sessions.count": items.length, "happy.sessions.touched": touched.size });
-      void this.stampLastMessages(items);
-      void this.countUnread(items);
+      void this.readNewMessages(items);
       this.settleSpawns(items.map((s) => s.id));
       this.saveList(items);
       return byActivity(items);
@@ -415,22 +460,23 @@ export class Account {
   }
 
   /** Persists the rows with the message stamps the socket has moved since. */
-  private saveList(items: readonly SessionItem[] | undefined = this.qc.getQueryData<SessionItem[]>(sessionsKey)): void {
+  private saveList(items: readonly SessionItem[] | undefined = this.patches.list()): void {
     if (!this.list.fullAt) return;
-    const byId = new Map((items ?? []).map((s) => [s.id, s]));
-    const rows = [...this.list.rows.values()].map((r) => {
-      const it = byId.get(r.id);
-      if (!it?.lastSeq || it.lastSeq <= (r.lastSeq ?? 0)) return r;
+    const { rows } = this.list;
+    for (const it of items ?? []) {
+      const r = rows.get(it.id);
+      if (!r || !it.lastSeq || it.lastSeq <= (r.lastSeq ?? 0)) continue;
       const m = it.lastMessage;
-      return { ...r, lastSeq: it.lastSeq, lastMessage: m && m.seq > (r.lastMessage?.seq ?? 0) ? { seq: m.seq, createdAt: m.at } : r.lastMessage };
-    });
-    void saveListCache(this.listOwner, this.list.fullAt, rows).catch(() => undefined);
+      rows.set(it.id, { ...r, lastSeq: it.lastSeq, lastMessage: m && m.seq > (r.lastMessage?.seq ?? 0) ? { seq: m.seq, createdAt: m.at } : r.lastMessage });
+    }
+    void this.listCache.save(this.list.fullAt, rows, async (r) => (await this.cipherFor(r.id, r.dataEncryptionKey)).resealed).catch(() => undefined);
   }
 
   /** Drops a deleted session (deltas never report deletions). */
   private forgetRow(id: string): void {
     this.fresh.delete(id);
     this.qc.setQueryData<SessionItem[]>(sessionsKey, (l) => l?.filter((s) => s.id !== id));
+    this.ciphers.delete(id);
     if (this.list.rows.delete(id)) this.saveList();
   }
 
@@ -472,6 +518,17 @@ export class Account {
     this.patchSession(id, (s) => (r.agentStateVersion >= s.agentStateVersion ? { ...s, agentState: state, agentStateVersion: r.agentStateVersion, agentStateLoaded: true } : s));
   }
 
+  /** What a listing leaves out: unread counts, newest message times, latest
+   * texts. The unread pass reads most of the tails the stamps need, so only
+   * the rest is fetched again. */
+  private async readNewMessages(items: readonly SessionItem[]): Promise<void> {
+    await this.reads.ready;
+    const unread = this.unread.reconcile(items, this.viewing);
+    const counting = new Set(unread.map((t) => t.id));
+    await Promise.all([this.countUnread(unread), this.stampLastMessages(items.filter((s) => !counting.has(s.id)))]);
+    if (counting.size) await this.stampLastMessages((this.patches.list() ?? []).filter((s) => counting.has(s.id)));
+  }
+
   /** Reads each live session's newest message time (one row per session,
    * small concurrency) and patches it into the list. A running session whose
    * `lastTurn` may be stale gets a short tail read for its latest text. */
@@ -487,7 +544,7 @@ export class Account {
         try {
           const { messages } = await this.api.getMessages(s.id, seq - tail, tail);
           const row = messages.find((m) => m.seq === seq) ?? messages.at(-1);
-          if (row) this.patchSession(s.id, (x) => (x.lastMessage && x.lastMessage.seq >= row.seq ? x : { ...x, lastMessage: { seq: row.seq, at: row.createdAt } }));
+          if (row) this.patchLive(s.id, (x) => stamped(x, row));
           if (tail === 1) continue;
           this.tailed.set(s.id, seq);
           const since = s.meta.lastTurn?.updatedAt ?? 0;
@@ -495,7 +552,7 @@ export class Account {
             if (m.createdAt <= since) break;
             const n = await this.decodeRow(s.id, m.content);
             if (!n || !rowText(n)) continue;
-            this.patchSession(s.id, (x) => ({ ...x, latestText: newerText(x.latestText, m.seq, m.createdAt, n) }));
+            this.patchLive(s.id, (x) => ({ ...x, latestText: newerText(x.latestText, m.seq, m.createdAt, n) }));
             break;
           }
         } catch {
@@ -556,13 +613,14 @@ export class Account {
   private onVisible = (): void => {
     if (document.visibilityState !== "visible") {
       this.recordLifecycle("hidden");
+      this.seenSave.flush();
       this.saveList();
       return void this.reads.flush();
     }
     this.recordLifecycle("visible");
     this.realtime.nudge({ reason: "visible" });
     if (this.qc.getQueryState(sessionsKey)?.status === "error") void this.refreshList(0);
-    const list = this.qc.getQueryData<SessionItem[]>(sessionsKey) ?? [];
+    const list = this.patches.list() ?? [];
     for (const s of list) if (this.viewing(s.id)) this.unread.markSeen(s.id, s.lastSeq);
   };
 
@@ -589,9 +647,7 @@ export class Account {
 
   /** Reads the records after each session's seen mark (one page each, small
    * concurrency) and counts the agent replies among them. */
-  private async countUnread(items: readonly SessionItem[]): Promise<void> {
-    await this.reads.ready;
-    const todo = this.unread.reconcile(items, this.viewing);
+  private async countUnread(todo: readonly { id: string; after: number }[]): Promise<void> {
     let next = 0;
     const worker = async () => {
       for (let t = todo[next++]; t; t = todo[next++]) {
@@ -601,7 +657,9 @@ export class Account {
           const replies = messages.filter((_, i) => rows[i] && isReply(rows[i])).map((m) => m.seq);
           const last = rows.findLastIndex((n) => n && rowText(n));
           const m = messages[last];
-          if (m) this.patchSession(t.id, (x) => ({ ...x, latestText: newerText(x.latestText, m.seq, m.createdAt, rows[last]!) }));
+          if (m) this.patchLive(t.id, (x) => ({ ...x, latestText: newerText(x.latestText, m.seq, m.createdAt, rows[last]!) }));
+          const end = messages.at(-1);
+          if (end && !hasMore) this.patchLive(t.id, (x) => stamped(x, end));
           this.unread.addFetched(t.id, replies, messages.at(-1)?.seq ?? t.after, hasMore);
         } catch {
           // Best effort: the badge catches up on the next list refresh.
@@ -677,8 +735,24 @@ export class Account {
     return { id: r.id, active: r.active, activeAt: r.activeAt, meta, metadataVersion: r.metadataVersion };
   }
 
-  private patchSession(id: string, fn: (s: SessionItem) => SessionItem): void {
-    this.qc.setQueryData<SessionItem[]>(sessionsKey, (list) => list?.map((s) => (s.id === id ? fn(s) : s)));
+  /** The user's own edits: shown at once. */
+  private patchSession(id: string, fn: SessionPatch): void {
+    this.patches.add(id, fn);
+    this.patches.apply();
+  }
+
+  /** Socket and background updates: shown within LIVE_MS. */
+  private patchLive(id: string, fn: SessionPatch): void {
+    this.patches.add(id, fn);
+    this.live.soon();
+  }
+
+  private applyLive(): void {
+    if (this.pendingPresence.size) {
+      this.presence.set(new Map([...this.presence.get(), ...this.pendingPresence]));
+      this.pendingPresence.clear();
+    }
+    this.patches.apply();
   }
 
   /** Provider profiles and per-agent choices from the account settings
@@ -747,7 +821,7 @@ export class Account {
         const row = await this.decodeRow(b.sid, b.message.content);
         if (this.viewing(b.sid)) this.unread.markSeen(b.sid, b.message.seq);
         else if (row && isReply(row)) this.unread.addLive(b.sid, b.message.seq);
-        this.patchSession(b.sid, (s) => ({
+        this.patchLive(b.sid, (s) => ({
           ...s,
           latestText: newerText(s.latestText, b.message.seq, b.message.createdAt, row),
           updatedAt: b.message.createdAt,
@@ -757,7 +831,7 @@ export class Account {
         return;
       }
       case "archive-session":
-        this.patchSession(b.sid, (s) => ({ ...s, archived: b.archived, active: b.archived ? false : s.active }));
+        this.patchLive(b.sid, (s) => ({ ...s, archived: b.archived, active: b.archived ? false : s.active }));
         return;
       case "delete-session":
         this.forgetRow(b.sid);
@@ -773,7 +847,7 @@ export class Account {
         const as = b.agentState;
         const meta = md?.value ? sessionMetadata.parse(await c.decrypt(md.value).catch(() => ({}))) : undefined;
         const state = as ? (as.value ? agentStateSchema.parse(await c.decrypt(as.value).catch(() => ({}))) : {}) : undefined;
-        this.patchSession(b.id, (s) => {
+        this.patchLive(b.id, (s) => {
           const next = { ...s };
           if (md && meta && md.version >= s.metadataVersion) {
             next.meta = meta;
@@ -819,21 +893,11 @@ export class Account {
   private onEphemeral(e: Ephemeral): void {
     switch (e.type) {
       case "activity":
-        this.setPresence([{ id: e.id, activeAt: e.activeAt, thinking: e.active && e.thinking === true }]);
-        this.patchSession(e.id, (s) => ({ ...s, active: e.active, activeAt: e.activeAt }));
+        this.onAlive(e.id, e.active, e.activeAt, e.thinking);
         return;
-      case "alive-batch": {
-        this.setPresence(e.sessions.map((s) => ({ id: s.id, activeAt: s.activeAt, thinking: s.thinking === true })));
-        // A reconnect can report the entire fleet. Update the cache once per batch.
-        const times = new Map(e.sessions.map((s) => [s.id, s.activeAt]));
-        if (times.size) this.qc.setQueryData<SessionItem[]>(sessionsKey, (list) =>
-          list?.map((s) => {
-            const activeAt = times.get(s.id);
-            return activeAt === undefined || (s.active && s.activeAt === activeAt) ? s : { ...s, active: true, activeAt };
-          }),
-        );
+      case "alive-batch":
+        for (const a of e.sessions) this.onAlive(a.id, true, a.activeAt, a.thinking);
         return;
-      }
       case "machine-activity":
         this.qc.setQueryData<MachineItem[]>(machinesKey, (l) =>
           l?.map((m) => (m.id === e.id ? { ...m, active: e.active, activeAt: e.activeAt } : m)),
@@ -845,12 +909,9 @@ export class Account {
     }
   }
 
-  private setPresence(updates: { id: string; activeAt: number; thinking: boolean }[]): void {
-    this.presence.update((prev) => {
-      const next = new Map(prev);
-      for (const u of updates) next.set(u.id, { activeAt: u.activeAt, thinking: u.thinking });
-      return next;
-    });
+  private onAlive(id: string, active: boolean, activeAt: number, thinking: boolean | undefined): void {
+    this.pendingPresence.set(id, { activeAt, thinking: active && thinking === true });
+    this.patchLive(id, (s) => (s.active === active && s.activeAt === activeAt ? s : { ...s, active, activeAt }));
   }
 
   // ---- chats ----------------------------------------------------------------

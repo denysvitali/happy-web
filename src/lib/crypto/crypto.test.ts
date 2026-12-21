@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import nacl from "tweetnacl";
 import flutter from "./__fixtures__/flutter-vectors.json";
 import vectors from "./__fixtures__/go-vectors.json";
@@ -42,8 +42,14 @@ describe("go vectors", () => {
 
   it("opens a Go-wrapped data encryption key", async () => {
     const keys = await deriveAccountKeys(secret);
-    const dek = openDataEncryptionKey(decodeBase64(vectors.wrappedDataKeyB64), keys);
-    expect(encodeHex(dek)).toBe(vectors.dataKeyHex);
+    expect(keys.nativeSecret).not.toBeNull();
+    const wrapped = decodeBase64(vectors.wrappedDataKeyB64);
+    expect(encodeHex(await openDataEncryptionKey(wrapped, keys))).toBe(vectors.dataKeyHex);
+    // Browsers without WebCrypto X25519 take the tweetnacl path.
+    expect(encodeHex(await openDataEncryptionKey(wrapped, { ...keys, nativeSecret: null }))).toBe(vectors.dataKeyHex);
+    const tampered = wrapped.slice();
+    tampered[tampered.length - 1]! ^= 1;
+    await expect(openDataEncryptionKey(tampered, keys)).rejects.toThrow("failed to decrypt bundle");
   });
 
   it("matches Go unpadded base64url", () => {
@@ -101,6 +107,35 @@ describe("error cases (mirroring cryptoutil_test.go)", () => {
 });
 
 describe("createCipher", () => {
+  it("never runs tweetnacl's X25519 on the main thread when WebCrypto has it", async () => {
+    const { createCipher } = await import("./cipher");
+    const keys = await deriveAccountKeys(decodeHex(vectors.masterSecretHex));
+    const slow = vi.spyOn(nacl.box, "open");
+    try {
+      expect((await createCipher(keys, vectors.wrappedDataKeyB64)).variant).toBe("dataKey");
+      expect(slow).not.toHaveBeenCalled();
+    } finally {
+      slow.mockRestore();
+    }
+  });
+
+  it("reopens a resealed data key without X25519, and ignores one it cannot read", async () => {
+    const { createCipher } = await import("./cipher");
+    const keys = await deriveAccountKeys(decodeHex(vectors.masterSecretHex));
+    const first = await createCipher(keys, vectors.wrappedDataKeyB64);
+    const derive = vi.spyOn(crypto.subtle, "deriveBits");
+    try {
+      const again = await createCipher(keys, vectors.wrappedDataKeyB64, first.resealed);
+      expect(derive).not.toHaveBeenCalled();
+      expect(await again.decrypt(vectors.dataKeyCiphertextB64)).toEqual(vectors.payload);
+      const bad = await createCipher(keys, vectors.wrappedDataKeyB64, new Uint8Array(72));
+      expect(derive).toHaveBeenCalledTimes(1);
+      expect(await bad.decrypt(vectors.dataKeyCiphertextB64)).toEqual(vectors.payload);
+    } finally {
+      derive.mockRestore();
+    }
+  });
+
   it("uses the data key when the row carries one, legacy otherwise", async () => {
     const { createCipher } = await import("./cipher");
     const keys = await deriveAccountKeys(decodeHex(vectors.masterSecretHex));

@@ -12,6 +12,7 @@
 import { z } from "zod/mini";
 import { sessionRow, type SessionRow } from "../api/schemas";
 import { tx } from "../auth/storage";
+import { mapSliced } from "../slices";
 
 /** Without the id check (older servers), a full listing at most this often so
  * rows deleted while this browser was away drop out. It is the expensive call
@@ -128,17 +129,67 @@ export function checkRows(rows: ReadonlyMap<string, SessionRow>, ids: readonly S
 
 // ---- persistence ------------------------------------------------------------------
 
-const KEY = "session-list";
-const stored = z.object({ v: z.literal(1), owner: z.string(), fullAt: z.number(), rows: z.array(sessionRow) });
+/** One record per row (key `["session-row", id]`), so a refresh writes the few
+ * rows that changed, not the whole list; HEAD says whose they are. */
+const HEAD = "session-list";
+const ROW = "session-row";
+const allRows = () => IDBKeyRange.bound([ROW], [ROW, []]);
+const head = z.object({ v: z.literal(2), owner: z.string(), fullAt: z.number() });
+const storedRow = z.object({ row: sessionRow, key: z.optional(z.instanceof(Uint8Array)) });
 
-/** `owner` ties the cache to one server + account; anything else reads as empty. */
-export async function loadListCache(owner: string): Promise<ListState | null> {
-  const raw: unknown = await tx("cache", "readonly", (s) => s.get(KEY));
-  const p = stored.safeParse(raw);
-  if (!p.success || p.data.owner !== owner) return null;
-  return { rows: new Map(p.data.rows.map((r) => [r.id, r])), fullAt: p.data.fullAt };
+export interface CachedList extends ListState {
+  /** Resealed data keys (Cipher.resealed) by the wrapped key they came from. */
+  keys: Map<string, Uint8Array>;
 }
 
-export async function saveListCache(owner: string, fullAt: number, rows: readonly SessionRow[]): Promise<void> {
-  await tx("cache", "readwrite", (s) => s.put({ v: 1, owner, fullAt, rows }, KEY));
+/** `owner` ties the cache to one server + account; anything else reads as empty. */
+export class ListCache {
+  /** Rows as last read or written, compared by identity; null: unknown, so the next save rewrites everything. */
+  private stored: ReadonlyMap<string, SessionRow> | null = null;
+  private chain: Promise<void> = Promise.resolve();
+
+  constructor(private readonly owner: string) {}
+
+  async load(): Promise<CachedList | null> {
+    let h: IDBRequest<unknown> | undefined;
+    const raw = await tx("cache", "readonly", (s) => {
+      h = s.get(HEAD) as IDBRequest<unknown>;
+      return s.getAll(allRows()) as IDBRequest<unknown[]>;
+    });
+    const p = head.safeParse(h?.result);
+    if (!p.success || p.data.owner !== this.owner) return null;
+    const parsed = await mapSliced(raw, (r) => storedRow.safeParse(r));
+    const rows = new Map<string, SessionRow>();
+    const keys = new Map<string, Uint8Array>();
+    for (const r of parsed) {
+      if (!r.success) return null; // a partial list would hide rows until the next id check
+      const { row, key } = r.data;
+      rows.set(row.id, row);
+      if (key && row.dataEncryptionKey) keys.set(row.dataEncryptionKey, key);
+    }
+    this.stored = new Map(rows);
+    return { rows, fullAt: p.data.fullAt, keys };
+  }
+
+  /** Writes what changed since the last load or save. */
+  save(fullAt: number, rows: ReadonlyMap<string, SessionRow>, keyOf: (row: SessionRow) => Promise<Uint8Array | undefined>): Promise<void> {
+    const next = new Map(rows);
+    const run = this.chain.then(() => this.write(fullAt, next, keyOf));
+    this.chain = run.catch(() => undefined);
+    return run;
+  }
+
+  private async write(fullAt: number, rows: ReadonlyMap<string, SessionRow>, keyOf: (row: SessionRow) => Promise<Uint8Array | undefined>): Promise<void> {
+    const stored = this.stored;
+    const changed = [...rows.values()].filter((r) => stored?.get(r.id) !== r);
+    const records = await Promise.all(changed.map(async (row) => ({ row, key: await keyOf(row) })));
+    this.stored = null;
+    await tx("cache", "readwrite", (s) => {
+      if (!stored) s.delete(allRows());
+      else for (const id of stored.keys()) if (!rows.has(id)) s.delete([ROW, id]);
+      for (const r of records) s.put(r, [ROW, r.row.id]);
+      return s.put({ v: 2, owner: this.owner, fullAt }, HEAD);
+    });
+    this.stored = rows;
+  }
 }

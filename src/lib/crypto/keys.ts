@@ -5,7 +5,7 @@
 // happy-cli-go's flutter_compat_test.go helper swaps the root HMAC arguments.
 import nacl from "tweetnacl";
 import { concatBytes } from "./base64";
-import { decryptWithEphemeralKey } from "./primitives";
+import { decryptWithEphemeralKey, importBoxSecret, openEphemeralBox } from "./primitives";
 
 const enc = new TextEncoder();
 
@@ -37,18 +37,24 @@ export interface AccountKeys {
   readonly secret: Uint8Array;
   /** X25519 keypair that per-session/machine data keys are sealed to. */
   readonly content: nacl.BoxKeyPair;
+  /** `content.secretKey` as a WebCrypto key; null in browsers without X25519. */
+  readonly nativeSecret: CryptoKey | null;
 }
 
 export async function deriveAccountKeys(secret: Uint8Array): Promise<AccountKeys> {
   if (secret.length !== 32) throw new Error("master secret must be 32 bytes");
   const seed = await deriveKey(secret, "Happy EnCoder", ["content"]);
-  return { secret, content: boxKeyPairFromSeed(seed) };
+  const content = boxKeyPairFromSeed(seed);
+  return { secret, content, nativeSecret: await importBoxSecret(content.secretKey) };
 }
 
 /**
  * Opens a wrapped data encryption key: 0x00 || ephemeralPub || nonce || box(key).
+ * Every listed row needs one, so it runs on native X25519 where there is any:
+ * tweetnacl's takes ~1 ms of main thread per key.
  */
-export function openDataEncryptionKey(wrapped: Uint8Array, keys: AccountKeys): Uint8Array {
+export async function openDataEncryptionKey(wrapped: Uint8Array, keys: AccountKeys): Promise<Uint8Array> {
   if (wrapped.length < 1 || wrapped[0] !== 0) throw new Error("unsupported data encryption key version");
-  return decryptWithEphemeralKey(wrapped.subarray(1), keys.content.secretKey);
+  const bundle = wrapped.subarray(1);
+  return keys.nativeSecret ? openEphemeralBox(bundle, keys.nativeSecret) : decryptWithEphemeralKey(bundle, keys.content.secretKey);
 }

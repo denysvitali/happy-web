@@ -174,7 +174,7 @@ export class FolderSync {
     let fk: Uint8Array | null = null;
     if (env.keys?.account) {
       try {
-        fk = openDataEncryptionKey(decodeBase64(env.keys.account), this.keys);
+        fk = await openDataEncryptionKey(decodeBase64(env.keys.account), this.keys);
       } catch {
         /* fall back to the legacy wrap */
       }

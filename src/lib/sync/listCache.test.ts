@@ -1,6 +1,7 @@
-import { describe, expect, it } from "vitest";
+import "fake-indexeddb/auto";
+import { describe, expect, it, vi } from "vitest";
 import type { SessionRow } from "../api/schemas";
-import { changedSinceFor, checkRows, DELTA_OVERLAP_MS, FULL_SYNC_MS, mergeRows } from "./listCache";
+import { changedSinceFor, checkRows, DELTA_OVERLAP_MS, FULL_SYNC_MS, ListCache, mergeRows } from "./listCache";
 
 const row = (id: string, o: Partial<SessionRow> = {}): SessionRow => ({
   id,
@@ -89,5 +90,49 @@ describe("checkRows", () => {
     expect([...c.changed]).toEqual(["a"]);
     expect(c.rows.get("a")).toMatchObject({ lastSeq: 7, active: false, metadata: "m-a", agentState: "" });
     expect(c.rows.get("b")).toBe(rows.get("b"));
+  });
+});
+
+describe("ListCache", () => {
+  const noKey = async () => undefined;
+
+  it("reads back rows and resealed keys, for their owner only", async () => {
+    const rows = map(row("a", { dataEncryptionKey: "wrap-a" }), row("b"));
+    const key = new Uint8Array([1, 2, 3]);
+    await new ListCache("me").save(7, rows, async (r) => (r.dataEncryptionKey ? key : undefined));
+    const got = await new ListCache("me").load();
+    expect(got?.fullAt).toBe(7);
+    expect(got?.rows).toEqual(rows);
+    expect([...got!.keys.keys()]).toEqual(["wrap-a"]);
+    expect(Array.from(got!.keys.get("wrap-a")!)).toEqual([1, 2, 3]);
+    expect(await new ListCache("other").load()).toBeNull();
+  });
+
+  it("a new owner's first save leaves nothing of the old list", async () => {
+    await new ListCache("me").save(1, map(row("a"), row("b")), noKey);
+    const other = new ListCache("other");
+    await other.load();
+    await other.save(1, map(row("c")), noKey);
+    expect([...(await new ListCache("other").load())!.rows.keys()]).toEqual(["c"]);
+  });
+
+  it("a refresh writes the rows that changed, not the list", async () => {
+    const rows = map(...Array.from({ length: 1000 }, (_, i) => row(`s${i}`)));
+    await new ListCache("me").save(1, rows, noKey);
+    const cache = new ListCache("me");
+    const loaded = (await cache.load())!;
+    const next = mergeRows(loaded.rows, [row("s5", { metadata: "new", metadataVersion: 2 })], null, false);
+    next.delete("s9");
+    const put = vi.spyOn(IDBObjectStore.prototype, "put");
+    try {
+      await cache.save(2, next, noKey);
+      expect(put).toHaveBeenCalledTimes(2); // the row and the head
+    } finally {
+      put.mockRestore();
+    }
+    const got = (await new ListCache("me").load())!;
+    expect(got.rows.size).toBe(999);
+    expect(got.rows.get("s5")?.metadata).toBe("new");
+    expect(got.fullAt).toBe(2);
   });
 });
