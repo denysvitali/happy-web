@@ -6,13 +6,13 @@ import { UnstyledButton } from "@mantine/core";
 import { ChevronLeft, ExternalLink, LoaderCircle } from "lucide-react";
 import { memo, useCallback, useMemo, useState } from "react";
 import { useAccount } from "@/app/auth";
-import { useSessions } from "@/app/hooks";
+import { useSession } from "@/app/hooks";
 import { BlockView, type PermissionHandler } from "@/components/chat/blocks";
 import { Markdown } from "@/components/chat/markdown";
 import { AgentGlyph, AgentStatusLabel, AgentTime } from "@/components/chat/tools/agent";
 import { AgentSession, ImageSession } from "@/components/chat/tools/agent-session";
 import { agentInfo, agentMeta, agentStatus } from "@/components/chat/tools/format";
-import { gapOf, useChat, useChatView } from "@/components/chat/transcript";
+import { gapOf, sameControls, useChat, useChatView, useKept } from "@/components/chat/transcript";
 import { useWorkflowTranscript } from "@/components/chat/workflowTranscript";
 import chat from "@/components/chat/chat.module.css";
 import { findTool, type Block, type ToolBlock } from "@/lib/sync/chat";
@@ -60,8 +60,8 @@ const Row = memo(function Row({ b, gap, onPermission }: { b: Block; gap: ReturnT
 export function AgentScreen() {
   const { sessionId, toolId } = useParams({ from: "/authed/s/$sessionId/agent/$toolId" });
   const account = useAccount();
-  const sessions = useSessions();
-  const session = sessions.data?.find((s) => s.id === sessionId);
+  const { data: listed, isPending } = useSession(sessionId);
+  const session = useKept(listed, sameControls);
   const store = useChat(session);
   const view = useChatView(store, session);
   const agent = useMemo(() => (view ? findTool(view.blocks, toolId) : undefined), [view, toolId]);
@@ -89,7 +89,7 @@ export function AgentScreen() {
   );
 
   if (!agent) {
-    const loading = sessions.isPending || !view;
+    const loading = isPending || !view;
     return (
       <>
         <header className={chat.header}>{back}</header>

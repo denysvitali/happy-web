@@ -5,11 +5,11 @@ import { notifications } from "@mantine/notifications";
 import { Archive, ArrowDown, CircleAlert, History, LoaderCircle, MessageSquare, RotateCcw, SearchX, WifiOff } from "lucide-react";
 import { createContext, memo, use, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { useAccount } from "@/app/auth";
-import { useNow, useSessions, useStore } from "@/app/hooks";
+import { useNow, useSession, useStore } from "@/app/hooks";
 import { statusOf } from "@/app/status";
 import { BlockView, type PermissionHandler } from "@/components/chat/blocks";
 import { AgentSession, ImageSession } from "@/components/chat/tools/agent-session";
-import { gapOf, sameControls, sameItems, useChat, useChatView, useKept } from "@/components/chat/transcript";
+import { gapOf, sameControls, sameItems, useChat, useChatView, useKept, usePresenceOf } from "@/components/chat/transcript";
 import { Composer } from "@/components/chat/composer";
 import { useSessionSwitch } from "@/components/session/hooks";
 import { SessionToolbar } from "@/components/session/SessionToolbar";
@@ -478,10 +478,10 @@ const HeaderAgents = ({ sessionId }: { sessionId: string }) => <AgentsButton ses
 export function ChatScreen() {
   const { sessionId } = useParams({ from: "/authed/s/$sessionId" });
   const account = useAccount();
-  const sessions = useSessions();
-  const presence = useStore(account.presence);
+  const { data: listed, isPending } = useSession(sessionId);
+  const presence = usePresenceOf(sessionId);
   const now = useNow();
-  const session = useKept(sessions.data?.find((s) => s.id === sessionId), sameControls);
+  const session = useKept(listed, sameControls);
   const store = useChat(session);
   const view = useChatView(store, session);
   const plan = useMemo(() => (view ? latestPlan(view.blocks) : undefined), [view]);
@@ -496,7 +496,7 @@ export function ChatScreen() {
   // The list is a cache that refreshes on socket events: ask the server
   // before saying a session it lacks does not exist.
   const [lookup, setLookup] = useState<{ id: string; missing: boolean } | null>(null);
-  const looking = !sessions.isPending && !session && !starting && lookup?.id !== sessionId;
+  const looking = !isPending && !session && !starting && lookup?.id !== sessionId;
   useEffect(() => {
     if (!looking) return;
     let live = true;
@@ -554,12 +554,12 @@ export function ChatScreen() {
   const actions = useMemo(() => <HeaderAgents sessionId={sessionId} />, [sessionId]);
   const imageSession = useMemo(() => session && { account, session }, [account, session]);
 
-  if (sessions.isPending || !session) {
+  if (isPending || !session) {
     return (
       <>
         <SessionHeaderEmpty />
         <div className={classes.empty}>
-          {sessions.isPending || looking ? (
+          {isPending || looking ? (
             <LoaderCircle size={18} className={classes.spinner} aria-label="Loading" />
           ) : starting ? (
             <EmptyState

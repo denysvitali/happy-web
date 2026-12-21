@@ -1,10 +1,10 @@
 // An open session's chat as a render tree, shared by the chat screen and
 // the sub-agent page, plus the spacing between transcript rows.
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { useAccount } from "@/app/auth";
 import { useNow, useStore } from "@/app/hooks";
 import { isHalted } from "@/app/status";
-import type { SessionItem } from "@/lib/sync/account";
+import type { Presence, SessionItem } from "@/lib/sync/account";
 import { emptyChat, isAgent, type Block, type ChatView } from "@/lib/sync/chat";
 import type { ChatStore } from "@/lib/sync/chatStore";
 import type { AgentState } from "@/lib/sync/decode";
@@ -34,13 +34,20 @@ export function useChat(session: SessionItem | undefined): ChatStore | null {
   return store;
 }
 
+/** One session's presence, as the map statusOf() reads: other sessions'
+ * heartbeats do not re-render the chat. */
+export function usePresenceOf(id: string | undefined): ReadonlyMap<string, Presence> {
+  const { presence } = useAccount();
+  const own = useSyncExternalStore(presence.subscribe, () => (id === undefined ? undefined : presence.get().get(id)));
+  return useMemo(() => new Map(id !== undefined && own ? [[id, own]] : []), [id, own]);
+}
+
 const EMPTY = new Store(emptyChat);
 const NO_REQUESTS: AgentState = {};
 
 export function useChatView(store: ChatStore | null, session: SessionItem | undefined): ChatView | null {
-  const account = useAccount();
   const state = useStore(store?.state ?? EMPTY);
-  const presence = useStore(account.presence);
+  const presence = usePresenceOf(session?.id);
   const now = useNow();
   const agentState = session?.agentState;
   // Calls left open by a session that is not working anymore never finish.
