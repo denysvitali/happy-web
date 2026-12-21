@@ -1,5 +1,6 @@
 import { Outlet, useRouterState } from "@tanstack/react-router";
-import { useCallback, useRef, useState, type CSSProperties } from "react";
+import { useCallback, useEffect, useRef, useState, type CSSProperties } from "react";
+import { useSessionViews } from "@/components/sessions/useSessionViews";
 import { ConnectionBanner } from "./ConnectionBanner";
 import { OpenPalette, useCompact } from "./nav";
 import { Sidebar } from "./Sidebar";
@@ -7,6 +8,24 @@ import { SidebarResizer } from "./SidebarResizer";
 import { useSidebarLayout } from "./sidebarLayout";
 import { UpdatePrompt } from "./UpdatePrompt";
 import classes from "./shell.module.css";
+
+/** Fetches the chat's code once the list is up and the browser is idle, so the
+ * first session opened does not wait for it. */
+function usePreloadChat() {
+  const listed = useSessionViews((s) => s.loaded);
+  useEffect(() => {
+    const { connection } = navigator as Navigator & { connection?: { saveData?: boolean } };
+    if (!listed || connection?.saveData) return;
+    // A failed load is retried by opening a chat.
+    const load = () => void import("@/routes/chat").catch(() => undefined);
+    if (!("requestIdleCallback" in window)) {
+      const t = setTimeout(load, 1000);
+      return () => clearTimeout(t);
+    }
+    const id = requestIdleCallback(load, { timeout: 5000 });
+    return () => cancelIdleCallback(id);
+  }, [listed]);
+}
 
 /**
  * Split view on wide screens: the sidebar is resizable and folds to an icon
@@ -25,6 +44,7 @@ export function Shell() {
   const layout = useSidebarLayout();
   const rail = layout.collapsed && !compact;
   const rootRef = useRef<HTMLDivElement>(null);
+  usePreloadChat();
   const pane = inSession ? "detail" : "list";
   // A CSSOM custom property, not a style attribute, so CSP allows it.
   const style = { "--happy-sidebar-width": `${layout.width}px` } as CSSProperties;

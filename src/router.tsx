@@ -1,21 +1,30 @@
 import { createHashHistory, createRootRoute, createRoute, createRouter, lazyRouteComponent, Outlet } from "@tanstack/react-router";
+import { lazy, Suspense } from "react";
 import { useAuth } from "@/app/auth";
 import { BrandMark } from "@/components/brand";
 import { Shell } from "@/components/shell/Shell";
 import shell from "@/components/shell/shell.module.css";
 import { HomeScreen } from "@/routes/home";
-import { LinkScreen } from "@/routes/link";
 import { NotFoundScreen } from "@/routes/not-found";
+
+// Seen once per browser; its QR encoder should not weigh on every start.
+const LinkScreen = lazy(() => import("@/routes/link").then((m) => ({ default: m.LinkScreen })));
+
+const splash = (
+  <div className={shell.splash} aria-busy="true" aria-label="Loading">
+    <BrandMark size={44} />
+  </div>
+);
 
 function Gate() {
   const { state } = useAuth();
-  if (state.status === "loading")
+  if (state.status === "loading") return splash;
+  if (state.status === "unlinked")
     return (
-      <div className={shell.splash} aria-busy="true" aria-label="Loading">
-        <BrandMark size={44} />
-      </div>
+      <Suspense fallback={splash}>
+        <LinkScreen note={state.note} />
+      </Suspense>
     );
-  if (state.status === "unlinked") return <LinkScreen note={state.note} />;
   return <Shell />;
 }
 

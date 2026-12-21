@@ -295,3 +295,13 @@ test.describe("touch devices", () => {
     expect(box!.x + box!.width).toBeLessThanOrEqual(list.layout);
   });
 });
+
+test("the chat's code is fetched before the first session is opened", async ({ page }) => {
+  const mock = createMock();
+  await mock.install(page);
+  // Named after the biggest module only the chat (and Inbox) needs.
+  const chunk = page.waitForResponse((r) => /\/assets\/markdown-[^/]+\.js$/.test(r.url()) && r.ok());
+  await linkAndOpen(page, mock);
+  await chunk;
+  await expect(page).not.toHaveURL(/#\/s\//);
+});

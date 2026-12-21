@@ -1,4 +1,4 @@
-import { ActionIcon, Alert, Autocomplete, Badge, Button, Checkbox, CloseButton, Code, Collapse, Combobox, createTheme, Input, InputWrapper, Kbd, Loader, Menu, Modal, MultiSelect, Notification, Paper, Pill, Popover, SegmentedControl, Select, Slider, Switch, TagsInput, Tooltip } from "@mantine/core";
+import { ActionIcon, Button, CloseButton, Collapse, Combobox, createTheme, Input, InputWrapper, Loader, Menu, Modal, Notification, Paper, Popover, Tooltip, type AlertFactory, type AutocompleteFactory, type BadgeFactory, type CheckboxFactory, type CodeFactory, type ExtendComponent, type FactoryPayload, type KbdFactory, type MultiSelectFactory, type PillFactory, type SegmentedControlFactory, type SelectFactory, type SliderFactory, type SwitchFactory, type TagsInputFactory } from "@mantine/core";
 import actionIcon from "@/ui/mantine/ActionIcon.module.css";
 import alert from "@/ui/mantine/Alert.module.css";
 import badge from "@/ui/mantine/Badge.module.css";
@@ -28,6 +28,10 @@ const EASE = "cubic-bezier(0.32, 0.72, 0, 1)"; // --happy-ease (JS needs the lit
 // Every combobox-backed input shares one dropdown look.
 const comboboxProps = { shadow: "lg", offset: 6, transitionProps: { transition: "pop", duration: 110, exitDuration: 0 } } as const;
 
+/** What `Component.extend` does, minus the component: importing it here would
+ * put it in the initial bundle. Use it for anything the shell doesn't render. */
+const skin = <F extends FactoryPayload>(props: ExtendComponent<F>) => props;
+
 export const theme = createTheme({
   primaryColor: "blue",
   defaultRadius: "md",
@@ -37,18 +41,18 @@ export const theme = createTheme({
     Button: Button.extend({ classNames: button }),
     Input: Input.extend({ classNames: input }),
     InputWrapper: InputWrapper.extend({ classNames: input, defaultProps: { inputWrapperOrder: ["label", "input", "description", "error"] } }),
-    Select: Select.extend({ classNames: combobox, defaultProps: { comboboxProps } }),
-    Autocomplete: Autocomplete.extend({ classNames: combobox, defaultProps: { comboboxProps } }),
-    MultiSelect: MultiSelect.extend({ classNames: combobox, defaultProps: { comboboxProps } }),
-    TagsInput: TagsInput.extend({ classNames: combobox, defaultProps: { comboboxProps } }),
+    Select: skin<SelectFactory>({ classNames: combobox, defaultProps: { comboboxProps } }),
+    Autocomplete: skin<AutocompleteFactory>({ classNames: combobox, defaultProps: { comboboxProps } }),
+    MultiSelect: skin<MultiSelectFactory>({ classNames: combobox, defaultProps: { comboboxProps } }),
+    TagsInput: skin<TagsInputFactory>({ classNames: combobox, defaultProps: { comboboxProps } }),
     Combobox: Combobox.extend({ classNames: combobox, defaultProps: comboboxProps }),
-    Pill: Pill.extend({ classNames: pill }),
+    Pill: skin<PillFactory>({ classNames: pill }),
     Popover: Popover.extend({ classNames: popover, defaultProps: { shadow: "lg", offset: 8, transitionProps: { transition: "pop", duration: 160 } } }),
-    Checkbox: Checkbox.extend({ classNames: checkbox }),
+    Checkbox: skin<CheckboxFactory>({ classNames: checkbox }),
     // Size vars go through `vars`: Mantine writes them inline, over any class.
-    Slider: Slider.extend({ classNames: slider, vars: () => ({ root: { "--slider-size": "4px", "--slider-thumb-size": "22px" } }) }),
-    Switch: Switch.extend({ classNames: switchClasses, defaultProps: { size: "md", withThumbIndicator: false } }),
-    Kbd: Kbd.extend({ classNames: kbd }),
+    Slider: skin<SliderFactory>({ classNames: slider, vars: () => ({ root: { "--slider-size": "4px", "--slider-thumb-size": "22px" } }) }),
+    Switch: skin<SwitchFactory>({ classNames: switchClasses, defaultProps: { size: "md", withThumbIndicator: false } }),
+    Kbd: skin<KbdFactory>({ classNames: kbd }),
     CloseButton: CloseButton.extend({ classNames: closeButton }),
     ActionIcon: ActionIcon.extend({ classNames: actionIcon }),
     Menu: Menu.extend({ classNames: menu, defaultProps: { shadow: "lg", offset: 6, transitionProps: { transition: "pop", duration: 140 } } }),
@@ -74,11 +78,11 @@ export const theme = createTheme({
     }),
     Drawer: { defaultProps: { lockScroll: false } },
     Notification: Notification.extend({ classNames: notification }),
-    SegmentedControl: SegmentedControl.extend({ classNames: segmented, defaultProps: { radius: 9, transitionDuration: 220, transitionTimingFunction: EASE } }),
-    Alert: Alert.extend({ classNames: alert }),
-    Badge: Badge.extend({ classNames: badge }),
+    SegmentedControl: skin<SegmentedControlFactory>({ classNames: segmented, defaultProps: { radius: 9, transitionDuration: 220, transitionTimingFunction: EASE } }),
+    Alert: skin<AlertFactory>({ classNames: alert }),
+    Badge: skin<BadgeFactory>({ classNames: badge }),
     Paper: Paper.extend({ classNames: paper }),
-    Code: Code.extend({ classNames: code }),
+    Code: skin<CodeFactory>({ classNames: code }),
     Loader: Loader.extend({ defaultProps: { color: "var(--happy-label-2)", size: "sm", type: "oval" } }),
     Collapse: Collapse.extend({ defaultProps: { transitionDuration: 220, transitionTimingFunction: EASE } }),
   },

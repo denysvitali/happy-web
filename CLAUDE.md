@@ -99,6 +99,9 @@ Server wins over Flutter; record every discrepancy in README.md.
   daemon passes as `--append-system-prompt`. Not re-sent on provider switch restores.
 - Composer task chip (`plan.tsx`): Happy session ToDos (encrypted `metadata.todos`,
   `src/lib/sync/todos.ts`) count when present, else the unfinished TodoWrite plan.
+- Live list state is `SessionViews` (`lib/sync/sessionViews.ts`), read through `useSessionViews(select)`: arrange
+  rows from `layout`, take text from `useLiveView` (`views` re-renders on every event). The Sidebar mounts its queries.
+- `theme.ts` runs at startup: skin components the shell doesn't render with `skin<XFactory>()`, never by importing them.
 - Session list: grouped by project by default (approvals pinned on top, archive collapsed;
   "Group by" in the filter menu). Order is sticky (`ListOrder`): rows rank by when their
   current burst of activity began, so busy sessions don't leapfrog; one moves up only after
