@@ -473,11 +473,20 @@ export type DiffRow = { op: " " | "+" | "-"; text: string } | { op: "…"; count
 
 const MAX_DIFF_CELLS = 250_000;
 
-/** Line diff (LCS) with `context` unchanged lines around each change. Large
- * inputs fall back to "all removed, all added". */
+/** Line diff (LCS) with `context` unchanged lines around each change. Only
+ * what lies between the first and the last difference is compared (ACP edits
+ * carry whole files); a large rewrite falls back to "all removed, all added". */
 export function lineDiff(before: string, after: string, context = 2): DiffRow[] {
-  const a = before === "" ? [] : before.split("\n");
-  const b = after === "" ? [] : after.split("\n");
+  let a = before === "" ? [] : before.split("\n");
+  let b = after === "" ? [] : after.split("\n");
+  let head = 0;
+  while (head < a.length && head < b.length && a[head] === b[head]) head++;
+  let tail = 0;
+  while (tail < a.length - head && tail < b.length - head && a[a.length - 1 - tail] === b[b.length - 1 - tail]) tail++;
+  const same = (text: string) => ({ op: " " as const, text });
+  const [first, last] = [a.slice(0, head).map(same), a.slice(a.length - tail).map(same)];
+  a = a.slice(head, a.length - tail);
+  b = b.slice(head, b.length - tail);
   let rows: Array<{ op: " " | "+" | "-"; text: string }> = [];
   if (a.length * b.length > MAX_DIFF_CELLS) {
     rows = [...a.map((text) => ({ op: "-" as const, text })), ...b.map((text) => ({ op: "+" as const, text }))];
@@ -498,6 +507,7 @@ export function lineDiff(before: string, after: string, context = 2): DiffRow[] 
       else rows.push({ op: "+", text: b[j++]! });
     }
   }
+  rows = [...first, ...rows, ...last];
   // Collapse long unchanged stretches.
   const keep = rows.map(() => false);
   rows.forEach((r, k) => {

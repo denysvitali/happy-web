@@ -98,6 +98,19 @@ describe("lineDiff", () => {
     expect(lineDiff("", "x\ny")).toEqual([{ op: "+", text: "x" }, { op: "+", text: "y" }]);
     expect(lineDiff("same", "same")).toEqual([]);
   });
+  it("shows a small change in a long file as one", () => {
+    const file = Array.from({ length: 3000 }, (_, i) => `line ${i}`);
+    const after = file.toSpliced(1500, 1, "new", "lines");
+    expect(lineDiff(file.join("\n"), after.join("\n"), 1)).toEqual([
+      { op: "…", count: 1499 },
+      { op: " ", text: "line 1499" },
+      { op: "-", text: "line 1500" },
+      { op: "+", text: "new" },
+      { op: "+", text: "lines" },
+      { op: " ", text: "line 1501" },
+      { op: "…", count: 1498 },
+    ]);
+  });
 });
 
 describe("duration", () => {
