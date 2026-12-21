@@ -868,6 +868,22 @@
 .signInRow { display: flex; gap: 8px; width: 100%; max-width: 420px; }
 .signInRow > :first-child { flex: 1; min-width: 0; }
 .signInNote { font-size: var(--happy-text-footnote); color: var(--happy-label-2); }
+/* Private-input card (secret.tsx). */
+.secretBody { composes: signInBody; align-items: stretch; }
+.secretCommand {
+  max-height: 220px;
+  margin: 0;
+  padding: 8px 10px;
+  overflow: auto;
+  border-radius: var(--happy-radius-sm);
+  background: var(--happy-fill-3);
+  font-family: var(--happy-font-mono);
+  font-size: var(--happy-text-footnote);
+  color: var(--happy-label);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.secretField { width: 100%; max-width: 420px; }
 .tool > .stepHead > .stepTitle { color: var(--happy-label); }
 
 /* Tinted glyph square: hue by tool kind. */

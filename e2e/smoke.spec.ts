@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { secretAgentState } from "../src/components/chat/fixtures";
 import { createMock, linkAndOpen, watchCsp } from "./mock";
 
 test("components demo renders without CSP violations", async ({ page }) => {
@@ -176,4 +177,33 @@ test("Codex questions send selected and typed answers by ID", async ({ page }) =
     id: "q1", approved: true,
     updatedInput: { codexAnswerIds: true, answers: { install: "Stage only", when: "Tomorrow, after lunch" } },
   });
+});
+
+test("private input goes to the session RPC and nowhere else", async ({ page }) => {
+  const violations = watchCsp(page);
+  const mock = createMock();
+  const session = mock.sessions.find((s) => s.id === "s2")!;
+  session.agentState = mock.enc(secretAgentState);
+  session.agentStateVersion = 1;
+  await mock.install(page);
+  await linkAndOpen(page, mock);
+  await page.getByText("Build the web client").first().click();
+  await expect(page.getByLabel("Command to run")).toHaveText("wanderlog login --stdin");
+  const run = page.getByRole("button", { name: "Run command" });
+  await page.getByLabel("Wanderlog email").fill("me@example.com");
+  await expect(run).toBeDisabled();
+  const password = page.getByRole("textbox", { name: "Wanderlog password" });
+  await expect(password).toHaveAttribute("type", "password");
+  await password.fill("hunter2-secret");
+  await run.click();
+  await expect.poll(() => mock.rpcCalls.find((c) => c.method === "s2:secret-input-respond")?.params).toEqual({
+    id: "secret-demo", approved: true, secrets: { email: "me@example.com", password: "hunter2-secret" },
+  });
+  // Nobody was waiting on the call, so the agent is told, without the values.
+  await expect.poll(() => mock.sent.length).toBe(1);
+  expect(JSON.stringify(mock.sent)).toContain("secret-demo");
+  expect(JSON.stringify(mock.sent)).not.toContain("hunter2");
+  expect(await page.evaluate(() => JSON.stringify({ ...localStorage, ...sessionStorage }))).not.toContain("hunter2");
+  await expect(password).toHaveValue("");
+  expect(violations).toEqual([]);
 });

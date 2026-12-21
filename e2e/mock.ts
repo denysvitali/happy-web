@@ -379,6 +379,7 @@ export function createMock() {
     },
     abort: () => ({ success: true, message: "aborted" }),
     permission: () => ({ success: true }),
+    "secret-input-respond": () => ({ success: true, waiting: false }),
     "stop-session": () => ({ message: "stopped" }),
     "session-startup-resume-set": (p) => {
       const { enabled, message } = p as { enabled: boolean; message: string };

@@ -10,6 +10,7 @@ import { encodeBase64 } from "../crypto/base64";
 import { SessionToken } from "../auth/sessionToken";
 import { sealLinkAnswer, type LinkTarget } from "../auth/approve";
 import { renameMachineMeta } from "./machineRename";
+import { parseSecretResponse, SECRET_RESPOND_METHOD, secretNudge } from "./secretInput";
 import { createCipher, type Cipher } from "../crypto/cipher";
 import type { AccountKeys } from "../crypto/keys";
 import { Realtime, RpcError, type RealtimeStatus } from "../realtime/socket";
@@ -937,7 +938,7 @@ export class Account {
 
   /** Sends one plain user message without opening the chat (Inbox replies);
    * an open chat picks the row up from the socket. */
-  async sendText(session: SessionItem, text: string): Promise<void> {
+  async sendText(session: Pick<SessionItem, "id">, text: string): Promise<void> {
     // Listed sessions always have their cipher; never guess one (a wrong
     // key would write a row the agent cannot read).
     const known = this.knownCipher(session.id);
@@ -1085,6 +1086,18 @@ export class Account {
   async submitSignIn(sessionId: string, method: string, code: string): Promise<void> {
     const res = await this.rpcJson(sessionId, method, { code }, 30_000);
     if (res && typeof res === "object" && "error" in res && typeof res.error === "string" && res.error) throw new RpcError(res.error);
+  }
+
+  /** Answers a private-input card (secretInput.ts); null declines. An agent
+   * whose turn ended while it waited is messaged; `nudged` is false when that
+   * failed, though the command runs regardless. */
+  async answerSecretRequest(sessionId: string, id: string, secrets: Record<string, string> | null): Promise<{ nudged: boolean }> {
+    const res = await this.rpcJson(sessionId, SECRET_RESPOND_METHOD, secrets ? { id, approved: true, secrets } : { id, approved: false }, 30_000);
+    if (parseSecretResponse(res).waiting || !secrets) return { nudged: true };
+    return this.sendText({ id: sessionId }, secretNudge(id)).then(
+      () => ({ nudged: true }),
+      () => ({ nudged: false }),
+    );
   }
 
   abort(sessionId: string) {

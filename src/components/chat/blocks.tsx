@@ -9,9 +9,11 @@ import { ChevronDown, CircleAlert, ShieldQuestion } from "lucide-react";
 import { memo, useCallback, useLayoutEffect, useRef, type ReactNode } from "react";
 import { isAgent, sameBlock, type Block } from "@/lib/sync/chat";
 import { modelLabel } from "@/lib/sync/models";
+import { SECRET_TOOL } from "@/lib/sync/secretInput";
 import { ImageStrip } from "./images";
 import { Markdown } from "./markdown";
 import { PermissionBar, type PermissionHandler } from "./permission";
+import { SecretCard } from "./secret";
 import { SignInCard } from "./signin";
 import { MessageActions } from "./actions";
 import { AgentCard } from "./tools/agent";
@@ -151,6 +153,7 @@ function BlockSwitch({ b, onPermission }: ViewProps) {
       }
       return <ToolCard b={b} onPermission={onPermission} />;
     case "permission": {
+      if (b.tool === SECRET_TOOL) return <SecretCard b={b} />;
       const fake = { type: "tool" as const, key: b.key, id: b.id, name: b.tool, input: b.input, children: [] };
       const view = viewFor(b.tool);
       // A request whose call isn't in the transcript yet still needs answering.

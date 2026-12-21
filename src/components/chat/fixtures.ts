@@ -206,6 +206,24 @@ export const demoRecords: unknown[] = [
   }, { model: "happy" }),
 ];
 
+/** A private-input request; kept apart so shared demo chats stay as tall as they were. */
+export const secretAgentState: AgentState = {
+  requests: {
+    "secret-demo": {
+      tool: "run_with_secret",
+      arguments: {
+        command: "wanderlog login --stdin",
+        cwd: "/workspace/app",
+        tty: false,
+        reason: "Log in to Wanderlog so I can read your trip",
+        method: "secret-input-respond",
+        fields: [{ name: "email", label: "Wanderlog email", visible: true }, { name: "password", label: "Wanderlog password" }],
+      },
+      createdAt: 0,
+    },
+  },
+};
+
 export const demoAgentState: AgentState = {
   requests: {
     t3: { tool: "Edit", arguments: {}, createdAt: 0 },

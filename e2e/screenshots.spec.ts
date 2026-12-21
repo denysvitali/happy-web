@@ -2,7 +2,7 @@
 // Output: screenshots/<viewport>-<name>.png, gallery built by
 // scripts/screenshot-gallery.mjs. Run: pnpm screenshots
 import { expect, test, type Page } from "@playwright/test";
-import { DEMO_IMAGE, demoRecords, opsRecords } from "../src/components/chat/fixtures";
+import { DEMO_IMAGE, demoRecords, opsRecords, secretAgentState } from "../src/components/chat/fixtures";
 import { createMock, createMockWithReply, linkAndOpen, MOCK_SERVER, swipeLeft, watchCsp, type RpcHandler } from "./mock";
 
 const VIEWPORTS = [
@@ -260,6 +260,24 @@ for (const vp of VIEWPORTS) {
     });
 
     // A long, realistic transcript: the main visual check for chat changes.
+    test("private input card", async ({ page }) => {
+      await page.setViewportSize({ width: vp.width, height: vp.height });
+      const mock = createMock();
+      const session = mock.sessions.find((s) => s.id === "s2")!;
+      session.agentState = mock.enc(secretAgentState);
+      session.agentStateVersion = 1;
+      await mock.install(page);
+      await linkAndOpen(page, mock);
+      await page.goto("/#/s/s2");
+      await page.getByLabel("Wanderlog email").fill("me@example.com");
+      await page.getByRole("textbox", { name: "Wanderlog password" }).fill("not-shown");
+      await page.waitForTimeout(200);
+      await shot(page, "18-private-input");
+      await page.emulateMedia({ colorScheme: "dark" });
+      await page.waitForTimeout(200);
+      await shot(page, "18b-private-input-dark");
+    });
+
     test("ops conversation", async ({ page }) => {
       const violations = watchCsp(page);
       const mock = createMock();
