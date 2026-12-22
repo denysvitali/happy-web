@@ -4,15 +4,17 @@
 // Parsing is the expensive part, so rendered trees are cached by text (LRU):
 // a block that scrolls back into the virtualized list, or a list re-render,
 // never re-parses unchanged text. A streaming preview is split at stable
-// block boundaries; only its growing tail is parsed on each update. The
-// highlighter is loaded lazily on first fenced block.
-import { createContext, memo, use, useEffect, useState, type ComponentProps, type ReactElement } from "react";
+// block boundaries; only the open part of its growing tail is parsed on each
+// update (markdown-growing.tsx). The highlighter is loaded lazily on first
+// fenced block.
+import { createContext, memo, use, useEffect, useMemo, useState, type ComponentProps, type ReactElement } from "react";
 import renderMarkdown, { defaultUrlTransform, type Components, type ExtraProps, type Options } from "react-markdown";
 import { Check, ChevronDown, Info, Lightbulb, MessageSquareWarning, OctagonAlert, TriangleAlert, WrapText, type LucideIcon } from "lucide-react";
 import { imageType } from "@/lib/sync/files";
 import { IconButton } from "@/ui/IconButton";
 import remarkGfm from "remark-gfm";
 import { remarkAlerts, type AlertKind } from "./markdown-alerts";
+import { CodeRest, growingRenderers, GrowingTail, type Transforms } from "./markdown-growing";
 import { splitStable } from "./markdown-split";
 import { Mermaid } from "./mermaid";
 import { SessionFileLink, SessionImage } from "./tools/sessionImage";
@@ -72,7 +74,7 @@ function CodeBlock({ node, children, growing, ...rest }: ComponentProps<"pre"> &
     .map(String)
     .find((c) => c.startsWith("language-"))
     ?.slice(9);
-  const text = h ? hText(h).replace(/\n$/, "") : "";
+  const text = ((h ? hText(h) : "") + use(CodeRest)).replace(/\n$/, "");
   const n = lineCount(text);
   const long = n > CODE_LINES;
   const source = (
@@ -185,7 +187,7 @@ const components: Components = {
   ),
 };
 // Leave the open streaming fence as source until the chunk stabilizes.
-const growingComponents: Components = { ...components, pre: (p) => <CodeBlock {...p} growing /> };
+const growingComponents: Components = { ...components, ...growingRenderers, pre: (p) => <CodeBlock {...p} growing /> };
 const remarkPlugins = [remarkGfm, remarkAlerts];
 const noRehype: Plugin[] = [];
 
@@ -194,8 +196,16 @@ const noRehype: Plugin[] = [];
 const MAX_CACHED = 400;
 const caches = [new Map<string, ReactElement>(), new Map<string, ReactElement>()] as const;
 
-function parse(text: string, hl: Plugin | null, renderers = components): ReactElement {
-  return renderMarkdown({ children: text, remarkPlugins, rehypePlugins: hl ? [hl] : noRehype, skipHtml: true, urlTransform, components: renderers });
+function parse(text: string, hl: Plugin | null, renderers = components, { remark, rehype }: Transforms = {}): ReactElement {
+  const rehypePlugins = hl ? [hl] : noRehype;
+  return renderMarkdown({
+    children: text,
+    remarkPlugins: remark ? [...remarkPlugins, () => remark] : remarkPlugins,
+    rehypePlugins: rehype ? [...rehypePlugins, () => rehype] : rehypePlugins,
+    skipHtml: true,
+    urlTransform,
+    components: renderers,
+  });
 }
 
 function cached(text: string, hl: Plugin | null): ReactElement {
@@ -215,24 +225,28 @@ const hasFence = (t: string) => t.includes("```") || t.includes("~~~");
 
 export const Markdown = memo(function Markdown({ text, streaming, replyKey }: { text: string; streaming?: boolean; replyKey?: string }) {
   const hl = useHighlight(hasFence(text));
-  if (!streaming) {
-    return (
-      <div className={classes.prose}>
-        <ReplyKey value={replyKey}>{cached(text, hl)}</ReplyKey>
-      </div>
-    );
-  }
-  const { stable, tail } = splitStable(text);
   return (
     <div className={classes.prose}>
+      {streaming ? <Growing text={text} hl={hl} /> : <ReplyKey value={replyKey}>{cached(text, hl)}</ReplyKey>}
+    </div>
+  );
+});
+
+export const growingTail = (hl: Plugin | null): GrowingTail => new GrowingTail((text, transforms) => parse(text, hl, growingComponents, transforms));
+
+function Growing({ text, hl }: { text: string; hl: Plugin | null }) {
+  const growing = useMemo(() => growingTail(hl), [hl]);
+  const { stable, tail } = splitStable(text);
+  return (
+    <>
       {stable.map((chunk, i) => (
         <div key={i} className={classes.chunk}>
           {cached(chunk, hl)}
         </div>
       ))}
       <div className={classes.chunk} data-tail>
-        {parse(tail, hl, growingComponents)}
+        {growing.render(tail)}
       </div>
-    </div>
+    </>
   );
-});
+}
