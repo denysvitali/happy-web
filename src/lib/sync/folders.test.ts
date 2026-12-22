@@ -1,4 +1,6 @@
-import { describe, expect, it } from "vitest";
+import "fake-indexeddb/auto";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { forgetDevice, tx } from "../auth/storage";
 import vectors from "../crypto/__fixtures__/go-folder-vectors.json";
 import { concatBytes, decodeBase64, decodeHex, encodeBase64 } from "../crypto/base64";
 import { createCipher } from "../crypto/cipher";
@@ -86,6 +88,7 @@ describe("folder model", () => {
 
 /** The server's KV semantics, including soft deletes (GET 404, version kept). */
 class FakeKv {
+  readonly baseUrl: string = "https://happy.test";
   value: string | null = null;
   version = -1;
   conflicts = 0;
@@ -105,6 +108,7 @@ class FakeKv {
 const b64 = (s: string) => encodeBase64(new TextEncoder().encode(s));
 
 describe("folder sync", async () => {
+  beforeEach(() => forgetDevice());
   const keys = await deriveAccountKeys(decodeHex(vectors.masterSecretHex));
   const machineKey = decodeHex(vectors.machineKeyHex);
   const machineCipher = await createCipher(keys, encodeBase64(concatBytes(new Uint8Array([0]), encryptForPublicKey(machineKey, keys.content.publicKey))));
@@ -177,5 +181,97 @@ describe("folder sync", async () => {
     const sync = new FolderSync(kv as unknown as ApiClient, keys, () => new Map());
     await sync.load();
     expect(sync.state.get().status).toBe("readonly");
+  });
+
+  describe("cache", () => {
+    const stored = () => tx("cache", "readonly", (s) => s.get("folders")) as Promise<{ value: string; version: number } | undefined>;
+    const names = (sync: FolderSync) => Object.values(sync.state.get().doc.folders).map((f) => f.name).sort();
+    const open = (kv: FakeKv, k = keys) => new FolderSync(kv as unknown as ApiClient, k, () => new Map());
+    const offline = () => Object.assign(new FakeKv(), { getKv: () => Promise.reject(new Error("offline")), putKv: vi.fn(() => Promise.reject(new Error("offline"))) });
+    /** A server with one folder that this browser has loaded and cached. */
+    async function cached() {
+      const kv = new FakeKv();
+      const sync = open(kv);
+      await sync.load();
+      await sync.update((d) => void createFolder(d, "Work", null));
+      await vi.waitFor(async () => expect((await stored())?.version).toBe(0));
+      return kv;
+    }
+
+    it("shows the cached folders until the server answers, keeping only ciphertext", async () => {
+      const kv = await cached();
+      const raw = (await stored())!.value;
+      expect(new TextDecoder().decode(decodeBase64(raw))).not.toContain("Work");
+      let answer = () => {};
+      const get = kv.getKv;
+      kv.getKv = async () => (await new Promise<void>((r) => (answer = r)), get());
+      const sync = open(kv);
+      const loading = sync.load();
+      await vi.waitFor(() => expect(names(sync)).toEqual(["Work"]));
+      expect(sync.state.get().status).toBe("loading");
+      answer();
+      await loading;
+      expect(sync.state.get().status).toBe("ready");
+    });
+
+    it("still shows them when the server is unreachable, and writes nothing from them", async () => {
+      await cached();
+      const kv = offline();
+      const sync = open(kv);
+      await sync.load();
+      expect(sync.state.get().status).toBe("error");
+      expect(names(sync)).toEqual(["Work"]);
+      await expect(sync.update((d) => void createFolder(d, "New", null))).rejects.toThrow("offline");
+      expect(kv.putKv).not.toHaveBeenCalled();
+      expect(names(sync)).toEqual(["Work"]);
+    });
+
+    it("bases an edit made before the answer on the server's document, not the cached one", async () => {
+      const kv = await cached();
+      const other = open(kv);
+      await other.load();
+      other.stopCaching(); // another browser: this one keeps the older copy
+      await other.update((d) => void createFolder(d, "Elsewhere", null));
+      expect((await stored())?.version).toBe(0);
+      const sync = open(kv);
+      const load = sync.load();
+      await sync.update((d) => void createFolder(d, "Mine", null));
+      await load;
+      const check = open(kv);
+      await check.load();
+      expect(names(check)).toEqual(["Elsewhere", "Mine", "Work"]);
+    });
+
+    it("ignores another account's or server's copy", async () => {
+      await cached();
+      const stranger = open(offline(), await deriveAccountKeys(new Uint8Array(32).fill(9)));
+      await stranger.load();
+      expect(names(stranger)).toEqual([]);
+      const elsewhere = open(Object.assign(offline(), { baseUrl: "https://other.test" }));
+      await elsewhere.load();
+      expect(names(elsewhere)).toEqual([]);
+    });
+
+    it("drops the copy when the server's document is gone or unreadable", async () => {
+      for (const value of [null, b64(JSON.stringify({ v: 2, keys: {}, data: "" }))]) {
+        const kv = await cached();
+        kv.value = value;
+        const sync = open(kv);
+        await sync.load();
+        expect(names(sync)).toEqual([]);
+        await vi.waitFor(async () => expect(await stored()).toBeUndefined());
+      }
+    });
+
+    it("writes nothing after the device is forgotten", async () => {
+      const kv = await cached();
+      const sync = open(kv);
+      await sync.load();
+      sync.stopCaching();
+      await forgetDevice();
+      await sync.update((d) => void createFolder(d, "Late", null));
+      await new Promise((r) => setTimeout(r, 20));
+      expect(await stored()).toBeUndefined();
+    });
   });
 });

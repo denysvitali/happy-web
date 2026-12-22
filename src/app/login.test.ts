@@ -3,7 +3,7 @@ import { QueryClient } from "@tanstack/react-query";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { forgetDevice, saveCredentials } from "@/lib/auth/storage";
 import { sessionsKey } from "@/lib/sync/account";
-import { hasListed, Login } from "./login";
+import { LISTED_KEY, Login } from "./login";
 
 const mock = vi.hoisted(() => ({ accounts: [] as { token: string; running: number; starts: number; expire: () => void }[] }));
 vi.mock("@/lib/config", () => ({ getServerUrl: () => "https://happy.test" }));
@@ -16,6 +16,7 @@ vi.mock("@/lib/sync/account", () => ({
     constructor(_url: string, readonly token: string, _keys: unknown, _qc: unknown, readonly expire: () => void) {
       mock.accounts.push(this);
     }
+    folders = { stopCaching: () => undefined };
     start = () => void (this.running++, this.starts++);
     stop = () => void (this.running = 0);
     fetchSessions = () => Promise.resolve([{ id: this.token }]);
@@ -46,7 +47,7 @@ it("starts the stored account once and lists its sessions before anything render
   expect(login.state.get().status).toBe("linked");
   expect(mock.accounts).toMatchObject([{ token: "a", running: 1, starts: 1 }]);
   expect(qc.getQueryData(sessionsKey)).toEqual([{ id: "a" }]);
-  expect(hasListed()).toBe(true);
+  expect(localStorage.getItem(LISTED_KEY)).toBe("https://happy.test");
 });
 
 it("starts nothing without credentials, or with another server's", async () => {
@@ -69,7 +70,7 @@ it("returns to linking when the server denies a renewal", async () => {
   expect(login.state.get()).toMatchObject({ status: "unlinked", note: expect.stringContaining("expired") as string });
   expect(mock.accounts[0]!.running).toBe(0);
   expect(qc.getQueryData(sessionsKey)).toBeUndefined();
-  expect(hasListed()).toBe(false);
+  expect(localStorage.getItem(LISTED_KEY)).toBeNull();
 });
 
 it("never leaves two accounts running, and a replaced one cannot sign the new one out", async () => {

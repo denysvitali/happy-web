@@ -16,7 +16,7 @@ export type AuthState =
   | { status: "linked"; account: Account };
 
 /** The server whose session list this browser has shown, unset when signed out.
- * Tells the next start (here and in src/boot/boot.ts) to expect a cached list. */
+ * src/boot/boot.ts outlines the app for it instead of showing the splash. */
 export const LISTED_KEY = "happy.listed";
 
 /** Whether this browser has shown a session list before, so it is probably cached. */
@@ -65,6 +65,8 @@ export class Login {
 
   forget = async (): Promise<void> => {
     this.turn++;
+    const s = this.state.get();
+    if (s.status === "linked") s.account.folders.stopCaching();
     this.stop();
     await forgetDevice();
     this.leave();
