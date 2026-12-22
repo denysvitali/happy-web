@@ -4,12 +4,16 @@ import { defineConfig, type Plugin } from "vitest/config";
 
 // The static CSP allows only https/wss connections; at startup the app adds a
 // second, narrower policy for the configured server origin (src/lib/csp.ts).
+// The dev server styles pages with inline <style> elements; this nonce, which no
+// build carries, lets those through and still blocks any the app itself adds.
+const DEV_NONCE = "vite-dev";
+
 function csp(dev: boolean): Plugin {
   const connect = dev ? "'self' ws: wss: http: https:" : "'self' https: wss:";
   const policy = [
     "default-src 'self'",
     "script-src 'self'",
-    "style-src 'self'",
+    dev ? `style-src 'self' 'nonce-${DEV_NONCE}'` : "style-src 'self'",
     "img-src 'self' data: blob:",
     "font-src 'self'",
     `connect-src ${connect}`,
@@ -86,6 +90,7 @@ function terminalConnect(): Plugin {
 export default defineConfig(({ command }) => ({
   base: process.env.HAPPY_WEB_BASE ?? "/",
   plugins: [react(), csp(command === "serve"), version(), boot(), terminalConnect()],
+  html: command === "serve" ? { cspNonce: DEV_NONCE } : {},
   define: { __HAPPY_BUILD__: JSON.stringify(BUILD_ID) },
   resolve: { alias: { "@": fileURLToPath(new URL("./src", import.meta.url)) } },
   build: {
