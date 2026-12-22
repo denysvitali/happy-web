@@ -17,7 +17,6 @@ import { machinesFor } from "@/lib/sync/spawn";
 import { Callout } from "@/ui/Callout";
 import { EmptyState } from "@/ui/EmptyState";
 import { IconButton } from "@/ui/IconButton";
-import { ListSkeleton } from "@/ui/List";
 import { OnDemandMenu } from "@/ui/OnDemandMenu";
 import { SearchField } from "@/ui/SearchField";
 import { SectionHeader } from "@/ui/SectionHeader";
@@ -559,9 +558,9 @@ export const SessionList = memo(function SessionList({ ref, error, activeId, onO
             onKeyDown={onSearchKey}
           />
         </div>
-        {preferredScope !== "home" && canEditFolders && (
+        {preferredScope !== "home" && (canEditFolders || folders.status === "loading") && (
           <Tooltip label="New folder" openDelay={400}>
-            <IconButton className={classes.filterButton} label="New folder" icon={<FolderPlus size={15} strokeWidth={2} />} onClick={() => void folderActions.create(null)} />
+            <IconButton className={classes.filterButton} disabled={!canEditFolders} label="New folder" icon={<FolderPlus size={15} strokeWidth={2} />} onClick={() => void folderActions.create(null)} />
           </Tooltip>
         )}
         <Tooltip label="Catch me up" openDelay={400}>
@@ -632,7 +631,7 @@ export const SessionList = memo(function SessionList({ ref, error, activeId, onO
           </OnDemandMenu>
         )}
       </div>
-      {(views.length > 0 || scope !== "all") && (
+      {(loading || views.length > 0 || scope !== "all") && (
         <div className={classes.scopes} role="group" aria-label="Session views">
           {(["home", "all", "attention", "unread"] as const).map((key) => (
             <button
@@ -644,7 +643,7 @@ export const SessionList = memo(function SessionList({ ref, error, activeId, onO
             >
               {key === "home" && <House className={classes.homeIcon} size={14} aria-hidden />}
               {key === "home" ? "Home" : key === "all" ? "All" : key === "attention" ? "Needs you" : "Unread"}
-              {key !== "all" && key !== "home" && <span>{queues[key].length > 99 ? "99+" : queues[key].length}</span>}
+              {key !== "all" && key !== "home" && <span>{loading ? "\u00a0" : queues[key].length > 99 ? "99+" : queues[key].length}</span>}
             </button>
           ))}
         </div>
@@ -668,7 +667,7 @@ export const SessionList = memo(function SessionList({ ref, error, activeId, onO
       )}
 
       <div ref={scrollRef} className={classes.list} onKeyDown={onListKey} {...orderHold} role="navigation" aria-label="Sessions">
-        {loading && <ListSkeleton rows={6} />}
+        {loading && <Placeholder />}
         {error && (
           <div className={classes.errorBox}>
             <Callout
@@ -819,6 +818,15 @@ export const SessionList = memo(function SessionList({ ref, error, activeId, onO
     </>
   );
 });
+
+/** The rows of the static shell (src/boot/boot.css), so that nothing moves when this takes over from it. */
+function Placeholder() {
+  return (
+    <div className={classes.placeholder} role="status" aria-busy="true" aria-label="Loading">
+      {Array.from({ length: 8 }, (_, i) => <div key={i} className="boot-row" />)}
+    </div>
+  );
+}
 
 function FolderRoot({ children, dropKey, drop, target }: { children: ReactNode; dropKey: string; drop: FolderDrop; target: boolean }) {
   const props = useFolderDrop(dropKey, drop, target);

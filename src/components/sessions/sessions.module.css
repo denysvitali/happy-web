@@ -101,6 +101,8 @@
   outline: none;
 }
 .errorBox { padding: 8px; }
+/* Its rows are placed from the sidebar's edge, like the static shell's. */
+.placeholder { margin: 0 -8px; }
 /* Virtual row slot: reorders slide instead of teleporting (rows keep their key). */
 .slot { transition: transform var(--happy-dur) var(--happy-ease-out); }
 
@@ -337,6 +339,7 @@
   .filterButton { --ib-size: 38px; --ib-color: var(--happy-accent); }
   .chips { padding: 0 16px 12px; }
   .list { padding: 0 0 calc(24px + env(safe-area-inset-bottom)); }
+  .placeholder { margin: 0; }
   .groupHeader { padding-bottom: 4px; }
   .groupHeader > div { padding: 0 16px; }
 

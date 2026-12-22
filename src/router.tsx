@@ -1,6 +1,8 @@
 import { createHashHistory, createRootRoute, createRoute, createRouter, lazyRouteComponent, Outlet } from "@tanstack/react-router";
-import { lazy, Suspense } from "react";
+import { lazy, Suspense, useState } from "react";
 import { useAuth } from "@/app/auth";
+import { useSessions } from "@/app/hooks";
+import { hasListed } from "@/app/login";
 import { BrandMark } from "@/components/brand";
 import { COMPACT_QUERY } from "@/components/shell/nav";
 import { Shell } from "@/components/shell/Shell";
@@ -19,12 +21,18 @@ export function preloadOverview(): void {
   if (router.latestLocation.pathname === "/" && !window.matchMedia(COMPACT_QUERY).matches) loadOverview().catch(() => undefined);
 }
 
-/** Loaded on its own, so the session list next to it paints without waiting for it. */
-const Home = () => (
-  <Suspense fallback={null}>
-    <Overview />
-  </Suspense>
-);
+/** Loaded on its own, and after a list that is probably cached: the sidebar's
+ * rows come first, and the overview would only show its skeleton until then. */
+function Home() {
+  const { data, isError } = useSessions();
+  const [cached] = useState(hasListed);
+  if (cached && !data && !isError) return null;
+  return (
+    <Suspense fallback={null}>
+      <Overview />
+    </Suspense>
+  );
+}
 
 const splash = (
   <div className={shell.splash} aria-busy="true" aria-label="Loading">

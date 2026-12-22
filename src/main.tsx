@@ -27,21 +27,24 @@ if (/\/terminal\/connect\/?$/.test(location.pathname) && location.hash.startsWit
   history.replaceState(null, "", `${import.meta.env.BASE_URL}#/terminal/connect?${location.hash.slice(1)}`);
 }
 
-/** Longest the page keeps the static shell (index.html) up for a cached session
- * list. Past it the app renders without one, e.g. when a wedged IndexedDB
- * holds the credentials or the cache back. */
-const FIRST_LIST_MS = 1500;
+/** Longest to wait for the stored credentials (a wedged IndexedDB) before showing the splash. */
+const SIGN_IN_MS = 1500;
+/** Longest to wait for a cached session list once signed in: a short list makes
+ * it into the first render, which is cheaper than two, and nobody notices the
+ * wait. A long one takes seconds, and the toolbar works without it. */
+const LIST_MS = 100;
 
-/** The account comes up first and alongside: rendering an empty sidebar only
- * to fill it moments later costs more than reading the cached list. */
+const atMost = (ms: number, p: Promise<unknown>) => Promise.race([p, new Promise((r) => setTimeout(r, ms))]);
+
+/** What the first render needs: the account, open, and the page's route. Until
+ * then the static shell in index.html stays up. */
 async function start(): Promise<void> {
-  const expected = hasListed();
-  const account = login.restore().then(() => {
+  const account = login.restore().then(async () => {
     if (login.state.get().status !== "linked") return;
     preloadOverview();
-    if (expected) return listed(queryClient);
+    if (hasListed()) await atMost(LIST_MS, listed(queryClient));
   });
-  await Promise.race([Promise.all([account, router.load().catch(() => undefined)]), new Promise((r) => setTimeout(r, FIRST_LIST_MS))]);
+  await Promise.all([atMost(SIGN_IN_MS, account), router.load().catch(() => undefined)]);
 }
 
 void start().finally(() =>

@@ -47,8 +47,9 @@ Server wins over Flutter; record every discrepancy in README.md.
 - Startup: `index.html` holds a static shell that `src/boot/` styles before the first paint (a
   classic script plus the stylesheet with the tokens; `vite.config.ts` places both and moves the
   app's CSS below the shell). `login` (`src/app/login.ts`) lives outside React: `main.tsx` signs in,
-  reads the cached list and dials the socket first, then renders once, so nothing the list needs may
-  start in an effect. `happy.listed` in localStorage says a list is probably cached. Initial code
+  dials the socket and starts reading the cached list, then renders once the list is there or 100 ms have
+  passed (thousands of sessions take seconds; the toolbar must not wait). The list's placeholder reuses the
+  shell's `.boot-row`, so nothing moves. `happy.listed` in localStorage picks the outline. Initial code
   builds into `react`, `vendor` and `app`; anything the first list view doesn't show is a dynamic
   import (the desktop overview too).
 - HTTP and Socket.IO share one `SessionToken` per account. Renew via POST /v1/auth/refresh
@@ -128,7 +129,7 @@ Server wins over Flutter; record every discrepancy in README.md.
   (happy-cli-go `docs/operations/session-folders.md`). `src/lib/sync/folders.ts`
   holds the pure model, `folderSync.ts` the optimistic, version-checked sync,
   `folderList.ts` the foldered list (search stays flat). Never write a doc you
-  can't read. Multi-select: Cmd/Ctrl/Shift-click, the row menu's "Select", or a touch long
+  can't read, nor the ciphertext cached in IndexedDB: it only fills the list until the server answers. Multi-select: Cmd/Ctrl/Shift-click, the row menu's "Select", or a touch long
   press (selects the row; dragging on carries the whole selection, `touchDrag.ts`). The bar
   offers Move to…, Archive (Undo toast) and Select all/Stop/Unarchive/Delete (confirmed);
   mice/pens drag onto folder rows with HTML5 drag-and-drop. `pnpm vectors` also regenerates the Go folder envelopes.

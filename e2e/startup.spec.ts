@@ -1,6 +1,6 @@
 // The first moments of a page load: the static shell, what the first render
 // already shows, and what a signed-out visit does not pay for.
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
 import { createMock, linkAndOpen, MOCK_SERVER, watchCsp } from "./mock";
 
 /** Holds the app's own code back, so only the static shell can paint. */
@@ -58,22 +58,60 @@ test("a chat link on a phone never flashes the session list", async ({ page }) =
   await expect(page.getByText("Can you find why the login test is flaky")).toBeVisible();
 });
 
-test("a reload shows the cached list in its first render, with the server silent", async ({ page }) => {
+/** Where the toolbar's parts and the first row sit. */
+const layout = async (page: Page, row: string) => {
+  const box = async (l: Locator) => {
+    const b = (await l.boundingBox())!;
+    return [b.x, b.y, b.width, b.height].map(Math.round);
+  };
+  return {
+    search: await box(page.getByRole("searchbox", { name: "Search sessions" })),
+    views: await box(page.getByRole("group", { name: "Session views" })),
+    newFolder: await box(page.getByRole("button", { name: "New folder" })),
+    top: (await box(page.locator(row).first()))[1],
+  };
+};
+
+for (const vp of [{ width: 1280, height: 800 }, { width: 390, height: 844 }]) {
+  test(`the toolbar works before the list, and the list moves nothing (${vp.width}px)`, async ({ page }) => {
+    await page.setViewportSize(vp);
+    const mock = createMock();
+    await mock.install(page);
+    await linkAndOpen(page, mock);
+    await expect(page.getByText("Fix flaky login test").first()).toBeVisible();
+    await expect(page.getByRole("button", { name: "New folder" })).toBeEnabled();
+    const loaded = await layout(page, "[data-index]");
+    // A cache that takes forever to read, and a silent server.
+    await page.route(`${MOCK_SERVER}/**`, () => new Promise(() => {}));
+    await page.addInitScript(() => {
+      IDBObjectStore.prototype.getAll = function () {
+        return this.get("never-there"); // no rows: the list waits for the server
+      };
+    });
+    await page.reload();
+    const placeholder = page.getByRole("status", { name: "Loading" });
+    await expect(placeholder).toBeVisible();
+    expect(await layout(page, ".boot-row")).toEqual(loaded);
+    await page.getByRole("searchbox", { name: "Search sessions" }).fill("flaky");
+    await expect(page.getByRole("searchbox", { name: "Search sessions" })).toHaveValue("flaky");
+    await page.getByRole("link", { name: /^Inbox/ }).click();
+    await expect(page).toHaveURL(/#\/inbox$/);
+  });
+}
+
+test("a reload lists the cached sessions in their folders, with the server silent", async ({ page }) => {
   const mock = createMock();
   await mock.install(page);
   await linkAndOpen(page, mock);
-  await expect(page.getByText("Fix flaky login test").first()).toBeVisible();
-  await page.waitForTimeout(500); // the list is written to the cache behind it
+  const folder = page.getByRole("button", { name: /^Web client,/ });
+  await expect(folder).toBeVisible();
+  await page.waitForTimeout(500); // the caches are written behind it
   await page.route(`${MOCK_SERVER}/**`, () => new Promise(() => {}));
-  // Any skeleton the sidebar's list ever renders leaves a mark.
-  await page.addInitScript(() => {
-    new MutationObserver(() => {
-      if (document.querySelector('[aria-label="Sessions"] [aria-busy="true"]')) document.documentElement.dataset.skeleton = "seen";
-    }).observe(document, { childList: true, subtree: true });
-  });
   await page.reload();
   await expect(page.getByText("Fix flaky login test").first()).toBeVisible();
-  await expect(page.locator("html")).not.toHaveAttribute("data-skeleton");
+  await expect(folder).toBeVisible();
+  // Shown from the cache, so not editable yet.
+  await expect(page.getByRole("button", { name: "New folder" })).toBeDisabled();
 });
 
 test("a signed-out visit shows the splash and loads nothing for the list", async ({ page }) => {
