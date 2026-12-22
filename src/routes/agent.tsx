@@ -4,7 +4,7 @@
 import { Link, useParams } from "@tanstack/react-router";
 import { UnstyledButton } from "@mantine/core";
 import { ChevronLeft, ExternalLink, LoaderCircle } from "lucide-react";
-import { memo, useCallback, useMemo, useState } from "react";
+import { memo, startTransition, useCallback, useEffect, useMemo, useState } from "react";
 import { useAccount } from "@/app/auth";
 import { useSession } from "@/app/hooks";
 import { BlockView, type PermissionHandler } from "@/components/chat/blocks";
@@ -12,7 +12,7 @@ import { Markdown } from "@/components/chat/markdown";
 import { AgentGlyph, AgentStatusLabel, AgentTime } from "@/components/chat/tools/agent";
 import { AgentSession, ImageSession } from "@/components/chat/tools/agent-session";
 import { agentInfo, agentMeta, agentStatus } from "@/components/chat/tools/format";
-import { gapOf, sameControls, useChat, useChatView, useKept } from "@/components/chat/transcript";
+import { columns, gapOf, rowHeight, sameControls, useChat, useChatView, useKept } from "@/components/chat/transcript";
 import { useWorkflowTranscript } from "@/components/chat/workflowTranscript";
 import chat from "@/components/chat/chat.module.css";
 import { findTool, type Block, type ToolBlock } from "@/lib/sync/chat";
@@ -57,6 +57,31 @@ const Row = memo(function Row({ b, gap, onPermission }: { b: Block; gap: ReturnT
   );
 });
 
+/** Rows mounted at once, then at a time. */
+const FIRST_ROWS = 16;
+const MORE_ROWS = 24;
+
+/** Everything the agent did. The first rows show at once and the others follow
+ * in short steps: all of them end up on the page, so the browser's own find works. */
+const Activity = memo(function Activity({ blocks, onPermission }: { blocks: readonly Block[]; onPermission: PermissionHandler }) {
+  const [shown, setShown] = useState(FIRST_ROWS);
+  const missing = blocks.length > shown;
+  useEffect(() => {
+    if (!missing) return;
+    const t = setTimeout(() => startTransition(() => setShown((n) => n + MORE_ROWS)), 30);
+    return () => clearTimeout(t);
+  }, [missing, shown]);
+  const room = missing ? blocks.slice(shown).reduce((sum, b) => sum + rowHeight(b, columns()), 0) : 0;
+  return (
+    <div>
+      {blocks.slice(0, shown).map((b, i) => (
+        <Row key={b.key} b={b} gap={gapOf(blocks[i - 1], b)} onPermission={onPermission} />
+      ))}
+      {missing && <div style={{ height: room }} />}
+    </div>
+  );
+});
+
 export function AgentScreen() {
   const { sessionId, toolId } = useParams({ from: "/authed/s/$sessionId/agent/$toolId" });
   const account = useAccount();
@@ -76,6 +101,7 @@ export function AgentScreen() {
     },
     [account, sessionId],
   );
+  const imageSession = useMemo(() => session && { account, session }, [account, session]);
   const back = parent ? (
     <Link to="/s/$sessionId/agent/$toolId" params={{ sessionId, toolId: parent.id }} className={classes.back} aria-label={`Back to ${agentInfo(parent).title}`}>
       <ChevronLeft size={22} strokeWidth={2.4} />
@@ -110,7 +136,7 @@ export function AgentScreen() {
     : agent.children.flatMap<Block>((b) => b.type === "steps" ? b.items : [b]);
   const meta = agentMeta(info, blocks);
   return (
-    <ImageSession value={session && { account, session }}>
+    <ImageSession value={imageSession}>
       <header className={chat.header}>
         {back}
         <AgentGlyph info={info} kind={status === "failed" ? "error" : "agent"} size={15} />
@@ -145,11 +171,7 @@ export function AgentScreen() {
             <section className={classes.section}>
               <h2 className={classes.label}>Activity</h2>
               <AgentSession.Provider value={agent.transcript ? undefined : sessionId}>
-                <div>
-                  {blocks.map((b, i) => (
-                    <Row key={b.key} b={b} gap={gapOf(blocks[i - 1], b)} onPermission={onPermission} />
-                  ))}
-                </div>
+                <Activity key={agent.id} blocks={blocks} onPermission={onPermission} />
               </AgentSession.Provider>
             </section>
           )}

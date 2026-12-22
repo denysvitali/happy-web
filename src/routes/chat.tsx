@@ -1,15 +1,15 @@
 import { Link, useParams } from "@tanstack/react-router";
-import { useVirtualizer } from "@tanstack/react-virtual";
+import { useVirtualizer, type Range, type Virtualizer } from "@tanstack/react-virtual";
 import { Button, UnstyledButton, VisuallyHidden } from "@mantine/core";
 import { notifications } from "@mantine/notifications";
 import { Archive, ArrowDown, CircleAlert, History, LoaderCircle, MessageSquare, RotateCcw, SearchX, WifiOff } from "lucide-react";
-import { createContext, memo, use, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent } from "react";
+import { createContext, memo, startTransition, use, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent } from "react";
 import { useAccount } from "@/app/auth";
 import { useNow, useSession, useStore } from "@/app/hooks";
 import { statusOf } from "@/app/status";
 import { BlockView, type PermissionHandler } from "@/components/chat/blocks";
 import { AgentSession, ImageSession } from "@/components/chat/tools/agent-session";
-import { gapOf, sameControls, sameItems, useChat, useChatView, useKept, usePresenceOf } from "@/components/chat/transcript";
+import { columns, gapOf, rowHeight, sameControls, sameItems, useChat, useChatView, useKept, usePresenceOf } from "@/components/chat/transcript";
 import { Composer } from "@/components/chat/composer";
 import { useSessionSwitch } from "@/components/session/hooks";
 import { SessionToolbar } from "@/components/session/SessionToolbar";
@@ -38,6 +38,10 @@ const reducedMotion = () => window.matchMedia("(prefers-reduced-motion: reduce)"
 /** Room reserved under the last block for the working row. */
 const WORKING_ROOM = 32;
 
+/** Rows are mounted this far (px) past the edges of the view, and at most this many. */
+const OVERSCAN_PX = 700;
+const OVERSCAN_ROWS = 12;
+
 function Skeleton() {
   return (
     <div className={classes.skel} role="status" aria-busy>
@@ -60,10 +64,21 @@ interface Find {
   close: () => void;
 }
 
+/** The rows in view, and those within `px` of them. */
+function mountedRows({ startIndex, endIndex, count }: Range, px: number, v: Virtualizer<HTMLDivElement, HTMLElement>): number[] {
+  const at = v.measurementsCache;
+  let from = startIndex;
+  let to = endIndex;
+  while (from > 0 && startIndex - from < OVERSCAN_ROWS && at[startIndex]!.start - at[from]!.start < px) from--;
+  while (to < count - 1 && to - endIndex < OVERSCAN_ROWS && at[to]!.end - at[endIndex]!.end < px) to++;
+  return Array.from({ length: to - from + 1 }, (_, i) => from + i);
+}
+
 const NO_REVEAL: ReadonlySet<string> = new Set();
 
-/** A row and its distance from the scroller's top edge. */
-type RowAnchor = { key: string; index: number; offset: number };
+/** A row and how far its bottom is below the scroller's top edge. Its top
+ * would not do: the space above a row depends on the row before it. */
+type RowAnchor = { key: string; index: number; bottom: number };
 
 /** One positioned transcript row. Memoized: a new message or a growing reply
  * moves or changes a row or two, not everything on screen. */
@@ -115,20 +130,41 @@ const Messages = memo(function Messages({
 }) {
   const meta = useStore(store.meta);
   const parentRef = useRef<HTMLDivElement>(null);
+  const rowsRef = useRef<HTMLDivElement>(null);
   const stick = useRef(true);
   const lastTop = useRef(0);
   const blocks = view.blocks;
   // A new function makes the virtualizer re-measure every row, so only with new rows.
   const getItemKey = useCallback((i: number) => blocks[i]!.key, [blocks]);
-  const v = useVirtualizer({
+  // The first paint is for the rows in view and the next one; the others follow.
+  const filled = blocks.length > 0;
+  const [wide, setWide] = useState(false);
+  useEffect(() => {
+    if (!filled) return;
+    const t = setTimeout(() => startTransition(() => setWide(true)), 60);
+    return () => clearTimeout(t);
+  }, [filled]);
+  const list = useRef<Virtualizer<HTMLDivElement, HTMLElement> | null>(null);
+  const rangeExtractor = useCallback((r: Range) => mountedRows(r, wide ? OVERSCAN_PX : 100, list.current!), [wide]);
+  const estimateSize = (i: number) => rowHeight(blocks[i]!, columns());
+  const v = useVirtualizer<HTMLDivElement, HTMLElement>({
+    // Off until there are rows, so that the first ones mount at the end.
+    enabled: filled,
     count: blocks.length,
     getScrollElement: () => parentRef.current,
-    estimateSize: () => 80,
-    overscan: 8,
+    estimateSize,
+    rangeExtractor,
+    initialRect: { width: 0, height: window.innerHeight },
+    initialOffset: () => blocks.reduce((sum, _, i) => sum + estimateSize(i), WORKING_ROOM - window.innerHeight),
+    // Older rows put above the view move it along with them in the same
+    // render. Following the end is up to `stick`, not the library.
+    anchorTo: "end",
+    scrollEndThreshold: -Infinity,
     paddingEnd: WORKING_ROOM,
     scrollPaddingEnd: WORKING_ROOM,
     getItemKey,
   });
+  list.current = v;
 
   // Reading position: `away` once scrolled off the bottom; `read` is how many
   // messages the reader had seen there.
@@ -159,7 +195,7 @@ const Messages = memo(function Messages({
     if (a) {
       const at = blocks.findIndex((b) => b.key === a.key);
       if (at > a.index) {
-        restore(a.key, at, a.offset);
+        restore(a.key, at, a.bottom);
         read.current += count - prev; // older history is not "new"
       }
       if (!explicit) {
@@ -180,25 +216,29 @@ const Messages = memo(function Messages({
     if (stick.current && latest.current.length > 0) v.scrollToIndex(latest.current.length - 1, { align: "end" });
   }, [total, v]);
 
-  /** Puts row `key` (now at `index`) back where it sat `offset` px below the top edge. */
-  function restore(key: string, index: number, offset: number) {
+  /** Puts row `key` (now at `index`) back where it was: at once, and again
+   * after rows around it got their real height. */
+  function restore(key: string, index: number, bottom: number) {
     const el = parentRef.current;
     if (!el) return;
-    v.scrollToIndex(index, { align: "start" });
     const fix = (left: number) => {
       const row = el.querySelector(`[data-key="${CSS.escape(key)}"]`);
-      if (row) el.scrollTop += row.getBoundingClientRect().top - el.getBoundingClientRect().top - offset;
-      if (left > 0) requestAnimationFrame(() => fix(left - 1));
+      const now = row ? row.getBoundingClientRect().bottom - el.getBoundingClientRect().top : rowsRef.current!.offsetTop + v.measurementsCache[index]!.end - el.scrollTop;
+      el.scrollTop += now - bottom;
+      if (left > 0) requestAnimationFrame(() => el.isConnected && fix(left - 1));
     };
-    requestAnimationFrame(() => fix(2));
+    fix(2);
   }
 
-  /** The first row whose bottom is below the scroller's top edge. */
+  /** The first row whose bottom is below the scroller's top edge. A day line
+   * does not count: it moves up once older rows of that day arrive. */
   function visibleTop(): RowAnchor | null {
     const el = parentRef.current;
-    const top = el?.getBoundingClientRect().top ?? 0;
-    const row = el && [...el.querySelectorAll<HTMLElement>("[data-key]")].find((r) => r.getBoundingClientRect().bottom > top + 1);
-    return row ? { key: row.dataset.key!, index: Number(row.dataset.index), offset: row.getBoundingClientRect().top - top } : null;
+    if (!el || !rowsRef.current) return null;
+    const top = el.scrollTop - rowsRef.current.offsetTop;
+    const at = v.getVirtualItemForOffset(Math.max(0, top + 1));
+    const item = at && (blocks[at.index]?.type === "day" ? v.measurementsCache[at.index + 1] : at);
+    return item ? { key: String(item.key), index: item.index, bottom: item.end - top } : null;
   }
 
   const loadOlder = (): Promise<void> => {
@@ -345,7 +385,7 @@ const Messages = memo(function Messages({
               <EmptyState icon={<MessageSquare size={22} />} tone="gray" title="No messages yet" message="Say what you want done below; the agent's work shows up here." />
             </div>
           )}
-          <div style={{ height: total, position: "relative" }}>
+          <div ref={rowsRef} style={{ height: total, position: "relative" }}>
             {v.getVirtualItems().map((item) => {
               const b = blocks[item.index]!;
               return (

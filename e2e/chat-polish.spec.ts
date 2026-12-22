@@ -102,6 +102,12 @@ for (const vp of VIEWPORTS) {
       const bar = page.getByRole("toolbar", { name: "Actions" }).first();
       await expect(bar).toBeVisible();
       await both(page, "actions");
+      if (vp.name === "desktop") {
+        await bar.getByRole("button", { name: "Edit & resend" }).hover();
+        await expect(page.getByRole("tooltip")).toHaveText("Edit & resend");
+        await msg.hover();
+        await expect(page.getByRole("tooltip")).toHaveCount(0);
+      }
       await bar.getByRole("button", { name: "Copy", exact: true }).click();
       await expect(page.getByText("Text copied")).toBeVisible();
       expect(await page.evaluate(() => navigator.clipboard.readText())).toBe("Run the auth suite and show me the retry helper.");
@@ -236,6 +242,59 @@ for (const vp of VIEWPORTS) {
     });
   });
 }
+
+/** Puts `records` in session s2. */
+async function openLong(page: Page, records: object[]) {
+  const mock = createMock();
+  mock.messages.s2 = records.map((r, i) => ({ id: `l${i}`, seq: i + 1, localId: null, createdAt: Date.now() - (records.length - i) * 30_000, content: mock.enc(r) }));
+  mock.sessions.find((s) => s.id === "s2")!.lastSeq = records.length;
+  await mock.install(page);
+  await linkAndOpen(page, mock);
+}
+
+test("a long chat opens at its end, and older messages leave the reader's place alone", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const rows = Array.from({ length: 250 }, (_, i) => [
+    { role: "user", content: { type: "text", text: `Question ${i}` } },
+    say([text(`Answer ${i}\n\n${"Some words that wrap on a phone. ".repeat(1 + (i % 9))}\n\n- one\n- two`)]),
+  ]).flat();
+  await openLong(page, rows);
+  await page.goto("/#/s/s2");
+  const scr = page.getByRole("region", { name: "Conversation" });
+  const newest = scr.getByText("Answer 249", { exact: true });
+  await expect(newest).toBeInViewport();
+  const older = page.getByRole("button", { name: "Load earlier messages" });
+  await expect(scr).not.toHaveAttribute("aria-busy");
+  await expect.poll(() => scr.evaluate((el) => el.scrollHeight - el.scrollTop - el.clientHeight)).toBeLessThan(2);
+  for (const oldest of [150, 50]) {
+    await scr.evaluate((el) => (el.scrollTop = 0));
+    const row = scr.getByText(`Question ${oldest}`, { exact: true });
+    await expect(row).toBeInViewport();
+    await page.waitForTimeout(300);
+    const y = (await row.boundingBox())!.y;
+    await older.click();
+    await expect.poll(() => scr.evaluate((el) => el.scrollTop)).toBeGreaterThan(2000);
+    await page.waitForTimeout(300);
+    expect(Math.abs((await row.boundingBox())!.y - y)).toBeLessThan(3);
+    // Real heights replace guessed ones above the view without moving it.
+    await page.mouse.move(195, 400);
+    await page.mouse.wheel(0, -300);
+    await expect.poll(async () => Math.abs((await row.boundingBox())!.y - y - 300)).toBeLessThan(3);
+  }
+  // And back at the end after leaving.
+  await page.goto("/#/");
+  await expect(scr).toHaveCount(0);
+  await page.goto("/#/s/s2");
+  await expect(newest).toBeInViewport();
+});
+
+test("a sub-agent's page shows every step it took", async ({ page }) => {
+  const steps = Array.from({ length: 120 }, (_, i) => claude({ type: "assistant", parent_tool_use_id: "t", message: { content: [text(`Step ${i}`)] } }));
+  await openLong(page, [say([{ type: "tool_use", id: "t", name: "Task", input: { description: "Audit", prompt: "Look." } }]), ...steps]);
+  await page.goto("/#/s/s2/agent/t");
+  await expect(page.getByText("Step 0", { exact: true })).toBeVisible();
+  await expect(page.getByText(/^Step \d+$/)).toHaveCount(120);
+});
 
 test("workflow agent loads paged commands and follows new messages", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });

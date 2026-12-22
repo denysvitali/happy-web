@@ -1,11 +1,11 @@
 // An open session's chat as a render tree, shared by the chat screen and
-// the sub-agent page, plus the spacing between transcript rows.
+// the sub-agent page, plus the spacing and likely heights of transcript rows.
 import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { useAccount } from "@/app/auth";
 import { useNow, useStore } from "@/app/hooks";
 import { isHalted } from "@/app/status";
 import type { Presence, SessionItem } from "@/lib/sync/account";
-import { emptyChat, isAgent, type Block, type ChatView } from "@/lib/sync/chat";
+import { emptyChat, isAgent, perBlock, type Block, type ChatView } from "@/lib/sync/chat";
 import type { ChatStore } from "@/lib/sync/chatStore";
 import type { AgentState } from "@/lib/sync/decode";
 import { Store } from "@/lib/sync/store";
@@ -90,4 +90,25 @@ export function gapOf(prev: Block | undefined, b: Block): "tight" | "near" | "bl
   // Cards (sub-agents, attention) need air between them; one-line steps do not.
   if (TOOLISH.has(b.type) && TOOLISH.has(prev.type)) return isCard(b) || isCard(prev) ? "near" : "tight";
   return "block";
+}
+
+/** Width of the transcript in characters, near enough to guess heights by. */
+export const columns = () => (Math.min(window.innerWidth, 780) - 48) / 7.4;
+
+const newlines = perBlock((b: Extract<Block, { type: "text" | "user" }>) => b.text.split("\n").length - 1);
+
+/** Roughly how tall a row is before it is on screen, `cols` characters wide:
+ * close enough that few rows are mounted only to turn out off screen. */
+export function rowHeight(b: Block, cols: number): number {
+  switch (b.type) {
+    case "text":
+      return 10 + 24 * Math.max(1, Math.round(b.text.length / cols + newlines(b) * 0.6));
+    case "user":
+      // Long prompts are clamped to about 12 lines.
+      return 42 + 24 * Math.min(12, Math.max(1, Math.round(b.text.length / (cols * 0.8) + newlines(b) * 0.8)));
+    case "day":
+      return 44;
+    default:
+      return isCard(b) ? 120 : 32;
+  }
 }
