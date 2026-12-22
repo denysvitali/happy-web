@@ -38,6 +38,13 @@ describe("requestJson", () => {
     expect(JSON.stringify(httpSpan!.attributes)).not.toContain("tok");
   });
 
+  it("leaves the cache mode alone: any other bypasses the browser's preflight cache", async () => {
+    const fetchMock = vi.fn(async (_url: URL, _init?: RequestInit) => new Response("{}"));
+    vi.stubGlobal("fetch", fetchMock);
+    await requestJson("https://h.example", "/v1/machines");
+    expect(fetchMock.mock.calls[0]![1]!.cache).toBe("default");
+  });
+
   it("aborts hung requests after timeoutMs instead of hanging forever", async () => {
     vi.stubGlobal(
       "fetch",

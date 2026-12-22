@@ -146,7 +146,10 @@ async function attempt(baseUrl: string, path: string, method: string, opts: Requ
       body: opts.body === undefined ? null : JSON.stringify(opts.body),
       signal: ctrl.signal,
       credentials: "omit",
-      cache: "no-store",
+      // The server answers `Cache-Control: no-store`. Never ask for it here:
+      // any other cache mode makes Chromium skip its CORS preflight cache too,
+      // which costs an extra round trip on every request.
+      cache: "default",
       referrerPolicy: "no-referrer",
     });
     span.setAttribute("http.response.status_code", res.status);

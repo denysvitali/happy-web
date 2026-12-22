@@ -140,3 +140,43 @@ describe("session list", () => {
     }
   });
 });
+
+describe("message reads behind the list", () => {
+  type Query = { sessionId: string; afterSeq: number; limit: number };
+
+  async function reading() {
+    const s = await setup(2);
+    const seen = JSON.stringify({ s0: 10, s1: 10 });
+    vi.stubGlobal("localStorage", { getItem: (k: string) => (k.startsWith("happy.seen:") ? seen : null), setItem: () => undefined });
+    for (const r of s.rows) r.lastSeq = 10;
+    const a = s.open();
+    const api = a.account.api as unknown as Record<string, unknown>;
+    api.getKv = async () => null;
+    const reads: Query[] = [];
+    api.readPages = async (queries: Query[]) => void reads.push(...queries);
+    await (a.account as unknown as { reads: { load(): Promise<void> } }).reads.load();
+    // The message pass runs behind the list; both reads are recorded within a tick.
+    const refresh = async () => {
+      await a.refresh();
+      await new Promise((r) => setTimeout(r, 0));
+    };
+    const live = async (sid: string, seq: number, rec: unknown) => a.priv.onUpdate({ t: "new-message", sid, message: { id: `${sid}-${seq}`, seq, createdAt: 9000 + seq, content: await s.seal(sid, rec) } });
+    return { ...a, reads, refresh, live };
+  }
+
+  afterEach(() => void vi.unstubAllGlobals());
+
+  it("does not fetch live messages again, but does after a gap", async () => {
+    const a = await reading();
+    await a.refresh();
+    a.reads.length = 0;
+    const tool = { role: "agent", content: { type: "output", data: { type: "assistant", message: { role: "assistant", content: [{ type: "tool_use", id: "t", name: "Bash", input: {} }] } } } };
+    await a.live("s0", 11, tool);
+    await a.live("s0", 12, reply("done"));
+    await a.live("s1", 12, reply("11 never arrived"));
+    await a.refresh();
+    expect(a.account.unread.labels.get().get("s0")).toBe("1");
+    expect(a.reads.filter((q) => q.limit === 200)).toEqual([{ sessionId: "s1", afterSeq: 10, limit: 200 }]);
+    expect(a.reads.some((q) => q.sessionId === "s0")).toBe(false);
+  });
+});

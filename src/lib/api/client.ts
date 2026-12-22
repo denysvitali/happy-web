@@ -6,6 +6,7 @@ import {
   activeSessionsResponse,
   kvEntryResponse,
   machinesResponse,
+  messagesQueryResponse,
   messagesV3Response,
   sendMessagesV3Response,
   sessionResponse,
@@ -22,6 +23,19 @@ import {
  * as they land, instead of one multi-MB body. */
 export const MESSAGE_PAGE_BYTES = 256 * 1024;
 
+/** Pages per batched read: a slow link still shows the first ones early. */
+const QUERY_BATCH = 25;
+/** How long a server without the /v3/query routes is not asked again. */
+const QUERY_RETRY_MS = 60 * 60_000;
+
+/** One GET /v3 page: messages strictly after `afterSeq`. */
+export interface MessageQuery {
+  sessionId: string;
+  afterSeq: number;
+  limit: number;
+}
+export type MessagePage = z.output<typeof messagesV3Response>;
+
 export interface UsageQueryParams {
   sessionId?: string;
   startTime?: number;
@@ -36,6 +50,27 @@ export class ApiClient {
     private readonly token: NonNullable<RequestOptions["token"]>,
   ) {}
 
+  /** Whether the server has answered a /v3/query route; background reads find out. */
+  private queryKnown = false;
+  private queryOffUntil = 0;
+
+  /** A read with its parameters in the body (POST /v3/query/…): browsers cache
+   * a CORS preflight per URL, so a cursor in the URL would cost a round trip
+   * each time. Null when the server lacks the route; callers then use the GET. */
+  private async query<S extends z.ZodMiniType>(schema: S, name: "messages" | "sessions", body: unknown, opts: RequestOptions = {}): Promise<z.output<S> | null> {
+    if (Date.now() < this.queryOffUntil) return null;
+    try {
+      const res = await this.get(schema, `/v3/query/${name}`, { ...opts, method: "POST", body, retries: 1 });
+      this.queryKnown = true;
+      return res;
+    } catch (e) {
+      if (!(e instanceof HttpError) || ![404, 405, 501].includes(e.status)) throw e;
+      this.queryKnown = false;
+      this.queryOffUntil = Date.now() + QUERY_RETRY_MS;
+      return null;
+    }
+  }
+
   private async get<S extends z.ZodMiniType>(schema: S, path: string, opts: RequestOptions = {}): Promise<z.output<S>> {
     return schema.parse(await requestJson(this.baseUrl, path, { ...opts, token: this.token }));
   }
@@ -49,7 +84,8 @@ export class ApiClient {
     let cursor: string | undefined;
     for (let page = 0; page < 40; page++) {
       const query = { limit: 200, cursor, changedSince: opts.changedSince, omit: "lastMessage,agentState" };
-      const res = await this.get(sessionsV2Response, "/v2/sessions", { query, signal: opts.signal, traceParent: opts.traceParent });
+      const init = { signal: opts.signal, traceParent: opts.traceParent };
+      const res = (await this.query(sessionsV2Response, "sessions", query, init)) ?? (await this.get(sessionsV2Response, "/v2/sessions", { ...init, query }));
       out.push(...res.sessions);
       if (!res.hasNext || !res.nextCursor) break;
       cursor = res.nextCursor;
@@ -129,12 +165,46 @@ export class ApiClient {
   /** GET /v3 messages strictly after `afterSeq` (server caps limit at 500).
    * Pages are also cut at MESSAGE_PAGE_BYTES, so `hasMore` can be true with
    * fewer than `limit` rows: callers page on `hasMore`, never on the count. */
-  getMessages(sessionId: string, afterSeq: number, limit = 200, signal?: AbortSignal, traceParent?: SpanContext) {
+  async getMessages(sessionId: string, afterSeq: number, limit = 200, signal?: AbortSignal, traceParent?: SpanContext): Promise<MessagePage> {
+    const query = { sessionId, afterSeq: Math.max(0, afterSeq), limit, maxBytes: MESSAGE_PAGE_BYTES };
+    // An open chat waits for this: never make it find out about an old server.
+    const res = this.queryKnown ? await this.query(messagesQueryResponse, "messages", { queries: [query] }, { signal, traceParent }) : null;
+    const page = res?.results[0];
+    if (page?.status === 200) return page;
+    // Not known to have the route, or a failed page: the GET retries it or says why.
     return this.get(messagesV3Response, `/v3/sessions/${encodeURIComponent(sessionId)}/messages`, {
       query: { after_seq: Math.max(0, afterSeq), limit, max_bytes: MESSAGE_PAGE_BYTES },
       signal,
       traceParent,
     });
+  }
+
+  /** Many pages in few requests, for background passes: each goes to `onPage`
+   * as its batch lands. Best effort: pages that fail are left out. */
+  async readPages<Q extends MessageQuery>(queries: readonly Q[], onPage: (query: Q, page: MessagePage) => Promise<void>): Promise<void> {
+    let todo = queries.map((q) => ({ ...q, afterSeq: Math.max(0, q.afterSeq) }));
+    while (todo.length) {
+      const batch = todo.slice(0, QUERY_BATCH);
+      const body = { queries: batch.map(({ sessionId, afterSeq, limit }) => ({ sessionId, afterSeq, limit, maxBytes: MESSAGE_PAGE_BYTES })) };
+      const res = await this.query(messagesQueryResponse, "messages", body);
+      if (!res) break;
+      // The server skips what no longer fits its answer; the first always does.
+      const skipped = batch.filter((_, i) => i > 0 && res.results[i]?.skipped);
+      todo = [...skipped, ...todo.slice(batch.length)];
+      for (const [i, q] of batch.entries()) {
+        const page = res.results[i];
+        if (page?.status === 200 && !page.skipped) await onPage(q, page);
+      }
+    }
+    // Servers without the batch route: one GET per page, a few at a time.
+    let next = 0;
+    const worker = async () => {
+      for (let q = todo[next++]; q; q = todo[next++]) {
+        const page = await this.getMessages(q.sessionId, q.afterSeq, q.limit).catch(() => null);
+        if (page) await onPage(q, page);
+      }
+    };
+    await Promise.all([worker(), worker(), worker(), worker()]);
   }
 
   /** Idempotent per localId: retries return the already-committed row. */

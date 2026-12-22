@@ -35,3 +35,73 @@ describe("listSessionIds", () => {
     expect(calls).toHaveLength(23);
   });
 });
+
+/** Messages 1..`total` per session; `routes` false answers 404 like servers before /v3/query. */
+function messageServer(routes: boolean, total = 5, maxPages = 100) {
+  const calls: string[] = [];
+  const page = (id: string, after: number, limit: number) => {
+    const messages = Array.from({ length: total }, (_, i) => i + 1).filter((n) => n > after).slice(0, limit).map((seq) => ({ id: `${id}-${seq}`, seq, content: "c", createdAt: 1 }));
+    return { messages, hasMore: (messages.at(-1)?.seq ?? total) < total };
+  };
+  vi.stubGlobal("fetch", async (url: URL, init: RequestInit) => {
+    calls.push(`${init.method} ${url.pathname}`);
+    if (url.pathname === "/v3/query/messages" && routes) {
+      const { queries } = JSON.parse(init.body as string) as { queries: { sessionId: string; afterSeq: number; limit: number }[] };
+      const results = queries.map((q, i) => {
+        if (q.sessionId === "gone") return { status: 404, messages: [], hasMore: false };
+        return i < maxPages ? { status: 200, ...page(q.sessionId, q.afterSeq, q.limit) } : { status: 200, messages: [], hasMore: false, skipped: true };
+      });
+      return new Response(JSON.stringify({ results }));
+    }
+    const m = /^\/v3\/sessions\/(.+)\/messages$/.exec(url.pathname);
+    if (!m || m[1] === "gone") return new Response('{"error":"Not Found"}', { status: 404 });
+    return new Response(JSON.stringify(page(m[1]!, Number(url.searchParams.get("after_seq")), Number(url.searchParams.get("limit")))));
+  });
+  return calls;
+}
+
+describe("message pages", () => {
+  const seqs = (p: { messages: { seq: number }[] }) => p.messages.map((m) => m.seq);
+
+  it("reads one page from the fixed URL", async () => {
+    const calls = messageServer(true);
+    const api = new ApiClient("https://h.example", "t");
+    await api.readPages([{ sessionId: "b", afterSeq: 4, limit: 1 }], async () => undefined);
+    calls.length = 0;
+    const page = await api.getMessages("a", 2, 2);
+    expect(seqs(page)).toEqual([3, 4]);
+    expect(page.hasMore).toBe(true);
+    expect(calls).toEqual(["POST /v3/query/messages"]);
+  });
+
+  it("asks an older server for the route once, and never while a chat waits", async () => {
+    const calls = messageServer(false);
+    const api = new ApiClient("https://h.example", "t");
+    expect(seqs(await api.getMessages("a", 3))).toEqual([4, 5]);
+    for (let i = 0; i < 2; i++) await api.readPages([{ sessionId: "b", afterSeq: 4, limit: 1 }], async () => undefined);
+    expect(seqs(await api.getMessages("a", 4))).toEqual([5]);
+    const get = (id: string) => `GET /v3/sessions/${id}/messages`;
+    expect(calls).toEqual([get("a"), "POST /v3/query/messages", get("b"), get("b"), get("a")]);
+  });
+
+  it("reports a missing session as its GET would", async () => {
+    messageServer(true);
+    const api = new ApiClient("https://h.example", "t");
+    await api.readPages([{ sessionId: "a", afterSeq: 4, limit: 1 }], async () => undefined);
+    await expect(api.getMessages("gone", 0)).rejects.toMatchObject({ status: 404, path: "/v3/sessions/gone/messages" });
+  });
+
+  it.each([
+    ["in one batch", true, 100, 1],
+    ["again when the server skipped some", true, 2, 2],
+    ["one by one on older servers", false, 100, 6],
+  ])("reads many pages %s", async (_, routes, maxPages, requests) => {
+    const calls = messageServer(routes, 5, maxPages);
+    const got = new Map<string, number[]>();
+    const queries = ["a", "b", "gone", "c", "d"].map((sessionId) => ({ sessionId, afterSeq: 4, limit: 10 }));
+    await new ApiClient("https://h.example", "t").readPages(queries, async (q, page) => void got.set(q.sessionId, seqs(page)));
+    expect([...got.keys()].sort()).toEqual(["a", "b", "c", "d"]);
+    expect([...got.values()].every((v) => v.length === 1 && v[0] === 5)).toBe(true);
+    expect(calls).toHaveLength(requests);
+  });
+});

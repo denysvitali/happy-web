@@ -111,6 +111,11 @@ export const updateAccountSettingsResponse = z.object({
   currentSettings: z.nullish(z.string()),
 });
 
+/** POST /v3/query/messages: one entry per query, in order. */
+export const messagesQueryResponse = z.object({
+  results: z.array(z.object({ ...messagesV3Response.shape, status: int, skipped: z.optional(z.boolean()) })),
+});
+
 /** GET /v1/kv/:key; `value` is standard base64. */
 export const kvEntryResponse = z.object({ key: z.string(), value: z.nullish(z.string()), version: int });
 

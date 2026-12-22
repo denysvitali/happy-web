@@ -190,6 +190,9 @@ export class Account {
   private fresh = new Map<string, SessionRow>();
   /** Session id → lastSeq whose tail was already read for its latest text. */
   private tailed = new Map<string, number>();
+  /** Session id → seq up to which every record was read (or marked seen), so
+   * live messages that follow without a gap need no re-read on a refresh. */
+  private readTo = new Map<string, number>();
   private hydration: Promise<void> | undefined;
   private listRefresh: Promise<void> | undefined;
   /** The id check's last run (per page load) and whether the server has it. */
@@ -476,6 +479,8 @@ export class Account {
   /** Drops a deleted session (deltas never report deletions). */
   private forgetRow(id: string): void {
     this.fresh.delete(id);
+    this.readTo.delete(id);
+    this.tailed.delete(id);
     this.qc.setQueryData<SessionItem[]>(sessionsKey, (l) => l?.filter((s) => s.id !== id));
     this.ciphers.delete(id);
     if (this.list.rows.delete(id)) this.saveList();
@@ -526,6 +531,7 @@ export class Account {
     await this.reads.ready;
     const unread = this.unread.reconcile(items, this.viewing);
     const counting = new Set(unread.map((t) => t.id));
+    for (const s of items) if (!counting.has(s.id)) this.noteRead(s.id, s.lastSeq);
     await Promise.all([this.countUnread(unread), this.stampLastMessages(items.filter((s) => !counting.has(s.id)))]);
     if (counting.size) await this.stampLastMessages((this.patches.list() ?? []).filter((s) => counting.has(s.id)));
   }
@@ -537,34 +543,38 @@ export class Account {
     const wantsText = (s: SessionItem) =>
       s.active && !s.latestText && this.tailed.get(s.id) !== s.lastSeq && (s.lastMessage?.at ?? Infinity) > (s.meta.lastTurn?.updatedAt ?? 0);
     const todo = items.filter((s) => !s.archived && s.lastSeq && (s.lastMessage?.seq !== s.lastSeq || wantsText(s)));
-    let next = 0;
-    const worker = async () => {
-      for (let s = todo[next++]; s; s = todo[next++]) {
-        const seq = s.lastSeq!;
-        const tail = wantsText(s) ? TAIL_ROWS : 1;
-        try {
-          const { messages } = await this.api.getMessages(s.id, seq - tail, tail);
-          const row = messages.find((m) => m.seq === seq) ?? messages.at(-1);
-          if (row) this.patchLive(s.id, (x) => stamped(x, row));
-          if (tail === 1) continue;
-          this.tailed.set(s.id, seq);
-          const since = s.meta.lastTurn?.updatedAt ?? 0;
-          for (const m of messages.toReversed()) {
-            if (m.createdAt <= since) break;
-            const n = await this.decodeRow(s.id, m.content);
-            if (!n || !rowText(n)) continue;
-            this.patchLive(s.id, (x) => ({ ...x, latestText: newerText(x.latestText, m.seq, m.createdAt, n) }));
-            break;
-          }
-        } catch {
-          // Best effort: the list falls back to updatedAt and lastTurn.
+    const queries = todo.map((s) => {
+      const limit = wantsText(s) ? TAIL_ROWS : 1;
+      return { sessionId: s.id, afterSeq: s.lastSeq! - limit, limit, seq: s.lastSeq!, since: s.meta.lastTurn?.updatedAt ?? 0 };
+    });
+    // Best effort: without it the list falls back to updatedAt and lastTurn.
+    await this.api
+      .readPages(queries, async ({ sessionId, limit, seq, since }, { messages }) => {
+        const row = messages.find((m) => m.seq === seq) ?? messages.at(-1);
+        if (row) this.patchLive(sessionId, (x) => stamped(x, row));
+        if (limit === 1) return;
+        this.tailed.set(sessionId, seq);
+        for (const m of messages.toReversed()) {
+          if (m.createdAt <= since) break;
+          const n = await this.decodeRow(sessionId, m.content);
+          if (!n || !rowText(n)) continue;
+          this.patchLive(sessionId, (x) => ({ ...x, latestText: newerText(x.latestText, m.seq, m.createdAt, n) }));
+          break;
         }
-      }
-    };
-    await Promise.all([worker(), worker(), worker(), worker()]);
+      })
+      .catch(() => undefined);
   }
 
   // ---- unread ---------------------------------------------------------------
+
+  private noteRead(id: string, seq: number | undefined): void {
+    if (seq && seq > (this.readTo.get(id) ?? 0)) this.readTo.set(id, seq);
+  }
+
+  private markSeen(id: string, seq: number | undefined): void {
+    this.unread.markSeen(id, seq);
+    this.noteRead(id, seq);
+  }
 
   /** An open chat in a visible tab is being read. */
   private viewing = (id: string): boolean => (this.chats.get(id)?.refs ?? 0) > 0 && document.visibilityState === "visible";
@@ -622,7 +632,7 @@ export class Account {
     this.realtime.nudge({ reason: "visible" });
     if (this.qc.getQueryState(sessionsKey)?.status === "error") void this.refreshList(0);
     const list = this.patches.list() ?? [];
-    for (const s of list) if (this.viewing(s.id)) this.unread.markSeen(s.id, s.lastSeq);
+    for (const s of list) if (this.viewing(s.id)) this.markSeen(s.id, s.lastSeq);
   };
 
   private onStorage = (e: StorageEvent): void => {
@@ -646,28 +656,38 @@ export class Account {
     }
   }
 
-  /** Reads the records after each session's seen mark (one page each, small
-   * concurrency) and counts the agent replies among them. */
+  /** Counts a live message. One that follows the records already read, without
+   * a gap, is read too: the next refresh need not fetch it again. */
+  private countLive(id: string, seq: number, row: Normalized | null): void {
+    if (row && this.tailed.get(id) === seq - 1) this.tailed.set(id, seq);
+    if (this.viewing(id)) return this.markSeen(id, seq);
+    const reply = !!row && isReply(row);
+    if (row && this.readTo.get(id) === seq - 1) {
+      this.readTo.set(id, seq);
+      this.unread.addFetched(id, reply ? [seq] : [], seq, false);
+    } else if (reply) this.unread.addLive(id, seq);
+  }
+
+  /** Reads the records after each session's seen mark (one page each) and
+   * counts the agent replies among them. */
   private async countUnread(todo: readonly { id: string; after: number }[]): Promise<void> {
-    let next = 0;
-    const worker = async () => {
-      for (let t = todo[next++]; t; t = todo[next++]) {
-        try {
-          const { messages, hasMore } = await this.api.getMessages(t.id, t.after, 200);
-          const rows = await Promise.all(messages.map((m) => this.decodeRow(t.id, m.content)));
-          const replies = messages.filter((_, i) => rows[i] && isReply(rows[i])).map((m) => m.seq);
-          const last = rows.findLastIndex((n) => n && rowText(n));
-          const m = messages[last];
-          if (m) this.patchLive(t.id, (x) => ({ ...x, latestText: newerText(x.latestText, m.seq, m.createdAt, rows[last]!) }));
-          const end = messages.at(-1);
-          if (end && !hasMore) this.patchLive(t.id, (x) => stamped(x, end));
-          this.unread.addFetched(t.id, replies, messages.at(-1)?.seq ?? t.after, hasMore);
-        } catch {
-          // Best effort: the badge catches up on the next list refresh.
+    const queries = todo.map((t) => ({ sessionId: t.id, afterSeq: t.after, limit: 200 }));
+    // Best effort: the badge catches up on the next list refresh.
+    await this.api
+      .readPages(queries, async ({ sessionId, afterSeq }, { messages, hasMore }) => {
+        const rows = await Promise.all(messages.map((m) => this.decodeRow(sessionId, m.content)));
+        const replies = messages.filter((_, i) => rows[i] && isReply(rows[i])).map((m) => m.seq);
+        const last = rows.findLastIndex((n) => n && rowText(n));
+        const m = messages[last];
+        if (m) this.patchLive(sessionId, (x) => ({ ...x, latestText: newerText(x.latestText, m.seq, m.createdAt, rows[last]!) }));
+        const end = messages.at(-1);
+        if (end && !hasMore) {
+          this.patchLive(sessionId, (x) => stamped(x, end));
+          this.noteRead(sessionId, end.seq);
         }
-      }
-    };
-    await Promise.all([worker(), worker(), worker()]);
+        this.unread.addFetched(sessionId, replies, end?.seq ?? afterSeq, hasMore);
+      })
+      .catch(() => undefined);
   }
 
   async fetchMachines(signal?: AbortSignal): Promise<MachineItem[]> {
@@ -810,9 +830,13 @@ export class Account {
     }
     void this.folders.load();
     void this.reads.load();
-    void this.refreshList();
+    void this.refreshList().then(() => {
+      // Closed chats kept warm: read only those that moved while we were away.
+      const seqs = new Map((this.patches.list() ?? []).map((s) => [s.id, s.lastSeq ?? 0]));
+      for (const [id, { store, refs }] of this.chats) if (refs <= 0 && (seqs.get(id) ?? 0) > store.state.get().maxSeq) void store.catchUp();
+    });
     void this.qc.invalidateQueries({ queryKey: machinesKey });
-    for (const { store } of this.chats.values()) void store.catchUp();
+    for (const { store, refs } of this.chats.values()) if (refs > 0) void store.catchUp();
   }
 
   private async onUpdate(b: UpdateBody): Promise<void> {
@@ -820,8 +844,7 @@ export class Account {
       case "new-message": {
         await this.chats.get(b.sid)?.store.onSocketMessage(b.message);
         const row = await this.decodeRow(b.sid, b.message.content);
-        if (this.viewing(b.sid)) this.unread.markSeen(b.sid, b.message.seq);
-        else if (row && isReply(row)) this.unread.addLive(b.sid, b.message.seq);
+        this.countLive(b.sid, b.message.seq, row);
         this.patchLive(b.sid, (s) => ({
           ...s,
           latestText: newerText(s.latestText, b.message.seq, b.message.createdAt, row),
@@ -968,7 +991,7 @@ export class Account {
     this.chats.delete(session.id);
     this.chats.set(session.id, entry);
     entry.refs++;
-    if (this.viewing(session.id)) this.unread.markSeen(session.id, session.lastSeq);
+    if (this.viewing(session.id)) this.markSeen(session.id, session.lastSeq);
     const e = entry;
     return {
       store: e.store,
