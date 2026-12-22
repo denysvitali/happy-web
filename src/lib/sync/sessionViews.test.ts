@@ -2,7 +2,8 @@ import { describe, expect, it } from "vitest";
 import type { MachineItem, Presence, SessionItem } from "./account";
 import { sessionStatus } from "./decode";
 import { folderRows } from "./folderList";
-import { deriveViews, flattenSections, groupViews, ListOrder, projectSections, type ListRow } from "./sessionList";
+import { earlyRows } from "./listCache";
+import { deriveViews, flattenSections, groupViews, ListOrder, projectSections, statusSections, withoutArchive, type ListRow } from "./sessionList";
 import { SessionViews, type ViewInputs } from "./sessionViews";
 
 const NOW = Date.UTC(2026, 5, 15, 12, 0, 0);
@@ -143,5 +144,43 @@ describe("SessionViews", () => {
       ];
       expect(list(snap.layout)).toEqual(list(full));
     }
+  });
+
+  it("arranges the early sessions as the whole list will, so nothing moves when the rest arrives", () => {
+    let laidOut = 0;
+    let seed = 7;
+    const rnd = (n: number) => (seed = (seed * 48271) % 2147483647) % n;
+    for (let round = 0; round < 40; round++) {
+      const all = Array.from({ length: 420 }, (_, i) =>
+        mk(i, {
+          archived: rnd(5) > 0,
+          active: rnd(4) === 0,
+          lastMessage: { seq: 1, at: NOW - rnd(5000) * MIN },
+          meta: { path: `/src/p${rnd(7)}`, machineId: "m1", summary: { text: `Task ${i}` }, ...(rnd(4) === 0 && { parentSessionId: `s${rnd(430)}` }) },
+          ...(rnd(12) === 0 && { agentState: { requests: { r: { tool: "Bash", arguments: { command: "ls" } } } } }),
+        } as Partial<SessionItem>),
+      );
+      const first = earlyRows(all);
+      if (!first) continue; // too little to gain
+      laidOut++;
+      const ids = new Set([...first.ids, ...first.kin]);
+      const doc = {
+        folders: Object.fromEntries(Array.from({ length: 6 }, (_, i) => [`f${i}`, { name: `F${rnd(50)}-${i}`, parent: i > 2 ? `f${i - 3}` : null, anchor: null }])),
+        sessions: Object.fromEntries(all.filter(() => rnd(3) === 0).map((s) => [s.id, `f${rnd(6)}`])),
+      };
+      const views = (items: SessionItem[]) => deriveViews(items, (s) => statusOf(s, new Map(), NOW), new Map(machines.map((m) => [m.id, m])), NOW);
+      const whole = views(all);
+      const early = views(all.filter((s) => ids.has(s.id)));
+      for (const grouping of ["project", "status"] as const) {
+        const sections = (v: ReturnType<typeof views>) => {
+          const g = groupViews(v);
+          return withoutArchive(flattenSections(grouping === "project" ? projectSections(g) : statusSections(g), { archivedOpen: false }));
+        };
+        expect(sections(early)).toEqual(sections(whole));
+        const folders = (v: ReturnType<typeof views>) => withoutArchive(folderRows(v, doc, {}, { collapsed: new Set(["f1"]), archivedOpen: false, grouping, showEmptyFolders: false }));
+        expect(folders(early)).toEqual(folders(whole));
+      }
+    }
+    expect(laidOut).toBeGreaterThan(10);
   });
 });

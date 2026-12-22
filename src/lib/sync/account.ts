@@ -7,6 +7,7 @@ import { ApiClient } from "../api/client";
 import { HttpError } from "../api/http";
 import type { Ephemeral, MachineRow, SessionRow, UpdateBody } from "../api/schemas";
 import { encodeBase64 } from "../crypto/base64";
+import { decryptLegacyJson, encryptLegacyJson } from "../crypto/primitives";
 import { SessionToken } from "../auth/sessionToken";
 import { sealLinkAnswer, type LinkTarget } from "../auth/approve";
 import { renameMachineMeta } from "./machineRename";
@@ -33,10 +34,10 @@ import { fileType, type FileEntry } from "./files";
 import { decodeAccountSettings, EMPTY_SETTINGS, type AccountSettings, type ProviderSpawn } from "./profiles";
 import { buildProviderSwitchRequest, buildSpawnRequest, newSessionId, parseRepoBranchesReply, type RepoBranches, type SpawnOptions } from "./spawn";
 import { InboxTriage, localTriageStorage } from "./inbox";
-import { changedSinceFor, checkRows, emptyList, FULL_SYNC_MS, ID_CHECK_MS, ListCache, MAX_REFETCH, mergeRows, type ListState } from "./listCache";
+import { changedSinceFor, checkRows, earlyRows, emptyList, FULL_SYNC_MS, ID_CHECK_MS, ListCache, MAX_REFETCH, mergeRows, type ListState } from "./listCache";
 import { mapSliced } from "../slices";
 import { Throttle } from "../throttle";
-import { SessionPatches, type SessionPatch } from "./sessionPatches";
+import { SessionPatches, type PartialList, type SessionPatch } from "./sessionPatches";
 import { Store } from "./store";
 import { isReadKey, newerEntry, ReadSync, TRIAGE_SYNC_MS } from "./readSync";
 import { isReply, localSeenStorage, parseSeen, rowText, Unread } from "./unread";
@@ -139,6 +140,8 @@ const SPAWN_WAIT_MS = 5 * 60_000;
 const WARM_CHATS = 3;
 /** Bounds IndexedDB cache hydration so a wedged mobile wake DB open never blocks fetchSessions. */
 const HYDRATE_TIMEOUT_MS = 2_500;
+/** The same once IndexedDB has proved to work: reading thousands of rows takes a slow phone a while. */
+const HYDRATE_REST_MS = 15_000;
 /** Only probe on window focus if the socket has been quiet longer than this. */
 const FOCUS_QUIET_MS = 5_000;
 /** Socket events reach the session list and presence at most this often: each
@@ -155,6 +158,20 @@ interface NetworkInfoLike {
 }
 
 const networkConnection = (): NetworkInfoLike | undefined => (globalThis.navigator as (Navigator & { connection?: NetworkInfoLike }) | undefined)?.connection;
+
+/** `p`, or null if it fails or takes longer than `ms`. */
+function atMost<T>(ms: number, p: Promise<T>): Promise<T | null> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<null>((resolve) => (timer = setTimeout(() => resolve(null), ms)));
+  return Promise.race([p.catch(() => null), late]).finally(() => clearTimeout(timer));
+}
+
+/** Lets what was just set reach the screen before more work; a hidden tab paints nothing. */
+const painted = () =>
+  new Promise<void>((resolve) => {
+    setTimeout(resolve, 100);
+    globalThis.requestAnimationFrame?.(() => setTimeout(resolve, 0));
+  });
 
 const byActivity = (items: SessionItem[]) => items.sort((a, b) => activityAt(b) - activityAt(a));
 
@@ -199,6 +216,13 @@ export class Account {
   private idCheck = { at: 0, supported: true };
   private readonly listCache: ListCache;
   private readonly patches: SessionPatches;
+  /** What is known of the session list while its cache is being decrypted;
+   * undefined once the list (`sessionsKey`) is whole. See sessionPatches.ts. */
+  readonly partial: Store<PartialList | undefined>;
+  /** Sessions deleted before their cached rows were read. */
+  private forgotten = new Set<string>();
+  private hydrated = false;
+  private stopped = false;
   private pendingPresence = new Map<string, Presence>();
   private readonly live = new Throttle(LIVE_MS, () => this.applyLive());
   private readonly seenSave: Throttle;
@@ -214,12 +238,14 @@ export class Account {
     this.api = new ApiClient(serverUrl, token);
     this.listCache = new ListCache(`${serverUrl}|${encodeBase64(keys.content.publicKey)}`);
     this.patches = new SessionPatches(qc, sessionsKey);
+    this.partial = this.patches.partial;
     this.reads = new ReadSync(this.api, keys.secret, {
       local: () => ({ seen: { ...this.unread.snapshot() }, inbox: Object.fromEntries(this.inbox.states.get()) }),
       apply: (d) => {
         this.unread.merge(d.seen, true);
         this.inbox.merge(d.inbox, newerEntry);
       },
+      // Only the whole list can say which sessions are gone.
       keep: () => {
         const list = this.patches.list();
         if (!list) return null;
@@ -259,6 +285,7 @@ export class Account {
   }
 
   stop(): void {
+    this.stopped = true;
     this.realtime.stop();
     document.removeEventListener("visibilitychange", this.onVisible);
     document.removeEventListener("resume", this.onResume);
@@ -275,11 +302,11 @@ export class Account {
 
   // ---- ciphers --------------------------------------------------------------
 
-  private cipherFor(id: string, wrapped: string | null | undefined): Promise<Cipher> {
+  private cipherFor(id: string, wrapped: string | null | undefined, resealed?: Uint8Array): Promise<Cipher> {
     const dek = wrapped ?? "";
     let c = this.ciphers.get(id);
     if (c?.dek !== dek) {
-      c = { dek, cipher: createCipher(this.keys, dek, this.cachedKeys.get(dek)) };
+      c = { dek, cipher: createCipher(this.keys, dek, resealed ?? this.cachedKeys.get(dek)) };
       this.ciphers.set(id, c);
     }
     return c.cipher;
@@ -337,43 +364,63 @@ export class Account {
     };
   }
 
-  /** Paints the cached list before the first fetch returns. Bounded by a
-   * timeout so a wedged IndexedDB transaction on wake never blocks sync. */
+  /** Paints the cached list before the first fetch returns: of a long one the
+   * rows that can be on screen first (`partial`), then the whole. Bounded by
+   * timeouts so a wedged IndexedDB transaction on wake never blocks sync. */
   private async hydrate(): Promise<void> {
     const span = tracer.startSpan("sessions.hydrate", { attributes: { "happy.component": "sync" } });
-    let timer: ReturnType<typeof setTimeout> | undefined;
     try {
-      const cached = await Promise.race([
-        this.listCache.load().catch(() => null),
-        new Promise<null>((resolve) => {
-          timer = setTimeout(() => {
-            span.setAttribute("happy.cache.timed_out", true);
-            resolve(null);
-          }, HYDRATE_TIMEOUT_MS);
-        }),
-      ]);
-      if (!cached) {
-        span.setOk({ "happy.cache.hit": false });
-        return;
-      }
+      const early = await this.hydrateEarly();
+      span.setAttribute("happy.sessions.early", early);
+      const cached = await atMost(early ? HYDRATE_REST_MS : HYDRATE_TIMEOUT_MS, this.listCache.load());
+      span.setAttribute("happy.cache.hit", !!cached);
+      if (!cached) return void span.setOk();
+      for (const id of this.forgotten) cached.rows.delete(id);
       this.list = { rows: cached.rows, fullAt: cached.fullAt };
       this.cachedKeys = cached.keys;
-      span.setAttribute("happy.cache.hit", true);
       span.setAttribute("happy.sessions.count", cached.rows.size);
-      if (this.qc.getQueryData(sessionsKey)) {
-        span.setOk();
-        return;
-      }
-      const items = await mapSliced([...cached.rows.values()], (r) => this.decodeSession(r));
-      if (!this.qc.getQueryData(sessionsKey)) this.qc.setQueryData(sessionsKey, byActivity(items));
+      if (this.patches.list()) return void span.setOk();
+      const known = new Set(this.patches.partial.get()?.current?.map((s) => s.id));
+      const items = await mapSliced([...cached.rows.values()].filter((r) => !known.has(r.id)), (r) => this.decodeSession(r));
+      if (!this.stopped) this.patches.complete(cached.rows.keys(), new Map(items.map((s) => [s.id, s])), byActivity);
       span.setOk();
     } catch (err) {
       span.recordError(err);
     } finally {
       this.cachedKeys = new Map();
-      clearTimeout(timer);
+      this.hydrated = true;
+      this.forgotten.clear();
       span.end();
     }
+  }
+
+  /** How many sessions it put up. */
+  private async hydrateEarly(): Promise<number> {
+    const early = await atMost(
+      HYDRATE_TIMEOUT_MS,
+      this.listCache.loadEarly((sealed) => decryptLegacyJson(sealed, this.keys.secret) as string[]),
+    );
+    if (!early || this.stopped) return 0;
+    this.cachedKeys = early.keys;
+    const items = await mapSliced(early.rows, (r) => this.decodeSession(r));
+    // Folders shape the list: with them from the start, nothing moves into one later.
+    await atMost(HYDRATE_TIMEOUT_MS, this.folders.peek());
+    if (this.stopped) return 0;
+    this.patches.showCurrent(byActivity(items));
+    await painted();
+    return items.length;
+  }
+
+  /** For a page about one session while the list is partial: decrypts it now,
+   * from the cache or else the server. The page reads it from `partial`. */
+  async openEarly(id: string): Promise<void> {
+    if (this.patches.list() || this.patches.find(id)) return;
+    const cached = await atMost(HYDRATE_TIMEOUT_MS, this.listCache.loadRow(id));
+    const row = cached?.row ?? (await this.api.getSession(id).catch(() => null));
+    if (!row || this.patches.list()) return;
+    await this.cipherFor(row.id, row.dataEncryptionKey, cached?.key);
+    const item = await this.decodeSession(row);
+    if (!this.stopped && !this.patches.find(id)) this.patches.showOpened(item);
   }
 
   /** A delta since the newest row seen (a full lite listing only when nothing
@@ -463,7 +510,8 @@ export class Account {
     return this.listRefresh;
   }
 
-  /** Persists the rows with the message stamps the socket has moved since. */
+  /** Persists the rows with the message stamps the socket has moved since.
+   * `this.list.rows` is always the whole list: it is set only once it is read in full. */
   private saveList(items: readonly SessionItem[] | undefined = this.patches.list()): void {
     if (!this.list.fullAt) return;
     const { rows } = this.list;
@@ -473,7 +521,10 @@ export class Account {
       const m = it.lastMessage;
       rows.set(it.id, { ...r, lastSeq: it.lastSeq, lastMessage: m && m.seq > (r.lastMessage?.seq ?? 0) ? { seq: m.seq, createdAt: m.at } : r.lastMessage });
     }
-    void this.listCache.save(this.list.fullAt, rows, async (r) => (await this.cipherFor(r.id, r.dataEncryptionKey)).resealed).catch(() => undefined);
+    const early = items && earlyRows(items);
+    void this.listCache
+      .save(this.list.fullAt, rows, async (r) => (await this.cipherFor(r.id, r.dataEncryptionKey)).resealed, early && { ids: early.ids, kin: encryptLegacyJson(early.kin, this.keys.secret) })
+      .catch(() => undefined);
   }
 
   /** Drops a deleted session (deltas never report deletions). */
@@ -481,7 +532,8 @@ export class Account {
     this.fresh.delete(id);
     this.readTo.delete(id);
     this.tailed.delete(id);
-    this.qc.setQueryData<SessionItem[]>(sessionsKey, (l) => l?.filter((s) => s.id !== id));
+    this.patches.remove(id);
+    if (!this.hydrated) this.forgotten.add(id);
     this.ciphers.delete(id);
     if (this.list.rows.delete(id)) this.saveList();
   }
@@ -756,8 +808,25 @@ export class Account {
     return { id: r.id, active: r.active, activeAt: r.activeAt, meta, metadataVersion: r.metadataVersion };
   }
 
+  /** A session as it is known now, whether or not the whole list is. */
+  findSession(id: string): SessionItem | undefined {
+    return this.patches.find(id);
+  }
+
+  /** An edit shown before the server has it. A listing on its way would undo it, so that is dropped. */
+  async editSession(id: string, fn: SessionPatch): Promise<void> {
+    if (this.patches.list()) await this.qc.cancelQueries({ queryKey: sessionsKey });
+    this.patchSession(id, fn);
+  }
+
+  /** Takes a session off the list before the server has. The result puts it back. */
+  async unlistSession(id: string): Promise<() => void> {
+    if (this.patches.list()) await this.qc.cancelQueries({ queryKey: sessionsKey });
+    return this.patches.remove(id);
+  }
+
   /** The user's own edits: shown at once. */
-  private patchSession(id: string, fn: SessionPatch): void {
+  patchSession(id: string, fn: SessionPatch): void {
     this.patches.add(id, fn);
     this.patches.apply();
   }

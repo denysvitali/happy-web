@@ -1,4 +1,5 @@
 import { Tooltip } from "@mantine/core";
+import { notifications } from "@mantine/notifications";
 import { Link, useNavigate, useParams } from "@tanstack/react-router";
 import { CircleUserRound, Inbox, PanelLeftClose, PanelLeftOpen, SquarePen } from "lucide-react";
 import { useCallback, useRef } from "react";
@@ -92,6 +93,7 @@ export function Sidebar({ rail, hidden, paletteOpen, setPaletteOpen }: { rail: b
 
   const open = useCallback((id: string, messageId?: string) => void navigate(sessionDestination(id, messageId)), [navigate]);
   const recap = useCallback(() => {
+    if (!readViews().loaded) return void notifications.show({ message: "Your sessions are still loading. Try again in a moment." });
     void import("@/components/sessions/RecapSheet").then((m) =>
       m.openRecap({
         views: readViews().views,

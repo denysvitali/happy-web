@@ -97,7 +97,7 @@ function NewSessionForm({ account, opts, onSpawned, onCancel }: { account: Accou
   const qc = useQueryClient();
   const { machines } = opts;
   const [prefs] = useState(loadPrefs);
-  const [sessions] = useState(() => opts.sessions ?? qc.getQueryData<SessionItem[]>(sessionsKey) ?? []);
+  const [sessions] = useState(() => opts.sessions ?? qc.getQueryData<SessionItem[]>(sessionsKey) ?? [...(account.partial.get()?.current ?? [])]);
   const hint = machines.find((m) => m.id === opts.machineId);
 
   const modes = useMemo(() => availableModes(machines), [machines]);

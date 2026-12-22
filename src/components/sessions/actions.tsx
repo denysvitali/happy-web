@@ -5,34 +5,28 @@ import { Text } from "@mantine/core";
 import { modals } from "@mantine/modals";
 import { openModal } from "@/ui/modal";
 import { notifications } from "@mantine/notifications";
-import { useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { useRouter } from "@tanstack/react-router";
 import { useMemo } from "react";
 import { useAccount } from "@/app/auth";
-import { sessionsKey, type Account, type SessionItem } from "@/lib/sync/account";
+import type { Account, SessionItem } from "@/lib/sync/account";
 import { sessionTitle } from "@/lib/sync/decode";
 import { isLiveSession as isLive } from "@/lib/sync/sessionList";
 import { showUndo } from "@/ui/undoToast";
 import { startupResume } from "@/lib/sync/startupResume";
 import { RenameForm } from "./RenameForm";
 
-function patchRow(qc: QueryClient, id: string, fn: (s: SessionItem) => SessionItem): void {
-  qc.setQueryData<SessionItem[]>(sessionsKey, (l) => l?.map((s) => (s.id === id ? fn(s) : s)));
-}
-
 function fail(title: string, e: unknown): void {
   notifications.show({ color: "red", title, message: e instanceof Error ? e.message : String(e) });
 }
 
 /** Apply `apply` now; on failure `revert` the same fields and notify (unless `errTitle` is null). Resolves to success. */
-async function optimistic(qc: QueryClient, id: string, apply: (s: SessionItem) => SessionItem, revert: (s: SessionItem) => SessionItem, call: () => Promise<unknown>, errTitle: string | null): Promise<boolean> {
-  await qc.cancelQueries({ queryKey: sessionsKey });
-  patchRow(qc, id, apply);
+async function optimistic(account: Account, id: string, apply: (s: SessionItem) => SessionItem, revert: (s: SessionItem) => SessionItem, call: () => Promise<unknown>, errTitle: string | null): Promise<boolean> {
+  await account.editSession(id, apply);
   try {
     await call();
     return true;
   } catch (e) {
-    patchRow(qc, id, revert);
+    account.patchSession(id, revert);
     if (errTitle !== null) fail(errTitle, e);
     return false;
   }
@@ -74,10 +68,10 @@ function copy(text: string, what: string): void {
   );
 }
 
-function createActions(account: Account, qc: QueryClient, isViewing: (id: string) => boolean, goHome: () => void): SessionActions {
+function createActions(account: Account, isViewing: (id: string) => boolean, goHome: () => void): SessionActions {
   const doArchive = (s: SessionItem, errTitle: string | null = "Couldn't archive session") =>
     optimistic(
-      qc,
+      account,
       s.id,
       (x) => ({ ...x, archived: true, active: false }),
       (x) => ({ ...x, archived: s.archived, active: s.active }),
@@ -85,7 +79,7 @@ function createActions(account: Account, qc: QueryClient, isViewing: (id: string
       errTitle,
     );
   const doUnarchive = (s: SessionItem, errTitle: string | null = "Couldn't unarchive session") =>
-    optimistic(qc, s.id, (x) => ({ ...x, archived: false }), (x) => ({ ...x, archived: true }), () => account.unarchive(s), errTitle);
+    optimistic(account, s.id, (x) => ({ ...x, archived: false }), (x) => ({ ...x, archived: true }), () => account.unarchive(s), errTitle);
   // One stop per session at a time. A stop can take a while (the daemon
   // waits until the Pod is gone); a repeated Stop joins the running one
   // instead of racing it into a confusing second result.
@@ -99,14 +93,12 @@ function createActions(account: Account, qc: QueryClient, isViewing: (id: string
   };
   const doDelete = async (s: SessionItem, errTitle: string | null = "Couldn't delete session"): Promise<boolean> => {
     if (isViewing(s.id)) goHome();
-    await qc.cancelQueries({ queryKey: sessionsKey });
-    const prev = qc.getQueryData<SessionItem[]>(sessionsKey)?.find((x) => x.id === s.id);
-    qc.setQueryData<SessionItem[]>(sessionsKey, (l) => l?.filter((x) => x.id !== s.id));
+    const putBack = await account.unlistSession(s.id);
     try {
       await account.deleteSession(s);
       return true;
     } catch (e) {
-      if (prev) qc.setQueryData<SessionItem[]>(sessionsKey, (l) => (l && !l.some((x) => x.id === s.id) ? [...l, prev].sort((a, b) => b.updatedAt - a.updatedAt) : l));
+      putBack();
       if (errTitle !== null) fail(errTitle, e);
       return false;
     }
@@ -127,7 +119,7 @@ function createActions(account: Account, qc: QueryClient, isViewing: (id: string
               modals.close(id);
               const prevMeta = s.meta;
               void optimistic(
-                qc,
+                account,
                 s.id,
                 (x) => ({ ...x, meta: { ...x.meta, name, summary: { text: name, updatedAt: Date.now() } } }),
                 (x) => ({ ...x, meta: prevMeta }),
@@ -273,16 +265,14 @@ function createActions(account: Account, qc: QueryClient, isViewing: (id: string
 
 export function useSessionActions(): SessionActions {
   const account = useAccount();
-  const qc = useQueryClient();
   const router = useRouter();
   return useMemo(
     () =>
       createActions(
         account,
-        qc,
         (id) => router.state.location.pathname === `/s/${encodeURIComponent(id)}` || router.state.location.pathname === `/s/${id}`,
         () => void router.navigate({ to: "/" }),
       ),
-    [account, qc, router],
+    [account, router],
   );
 }

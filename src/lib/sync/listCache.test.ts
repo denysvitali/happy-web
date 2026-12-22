@@ -1,7 +1,7 @@
 import "fake-indexeddb/auto";
 import { describe, expect, it, vi } from "vitest";
 import type { SessionRow } from "../api/schemas";
-import { changedSinceFor, checkRows, DELTA_OVERLAP_MS, FULL_SYNC_MS, ListCache, mergeRows } from "./listCache";
+import { changedSinceFor, checkRows, earlyRows, DELTA_OVERLAP_MS, FULL_SYNC_MS, ListCache, mergeRows } from "./listCache";
 
 const row = (id: string, o: Partial<SessionRow> = {}): SessionRow => ({
   id,
@@ -93,6 +93,25 @@ describe("checkRows", () => {
   });
 });
 
+describe("earlyRows", () => {
+  const item = (id: string, archived: boolean, parent?: string) => ({ id, archived, meta: { parentSessionId: parent } });
+  const old = Array.from({ length: 400 }, (_, i) => item(`old${i}`, true));
+
+  it("names what is not archived, with whole trees around it", () => {
+    const tree = [item("live", false, "mid"), item("mid", true, "top"), item("top", true), item("aunt", true, "top"), item("kid", true, "live"), item("other", true, "gone"), item("p", true), item("c", true, "p")];
+    const { ids, kin } = earlyRows([...old, ...tree])!;
+    expect(ids).toEqual(["live"]);
+    expect(kin.sort()).toEqual(["aunt", "kid", "mid", "top"]);
+  });
+  it("survives parent cycles", () => {
+    expect(earlyRows([...old, item("a", false, "b"), item("b", true, "a"), item("me", false, "me")])!.ids).toEqual(["a", "me"]);
+  });
+  it("is not worth it for a short list or when most is current", () => {
+    expect(earlyRows(old.slice(0, 200))).toBeNull();
+    expect(earlyRows(old.map((s, i) => ({ ...s, archived: i % 3 === 0 })))).toBeNull();
+  });
+});
+
 describe("ListCache", () => {
   const noKey = async () => undefined;
 
@@ -134,5 +153,24 @@ describe("ListCache", () => {
     expect(got.rows.size).toBe(999);
     expect(got.rows.get("s5")?.metadata).toBe("new");
     expect(got.fullAt).toBe(2);
+  });
+
+  it("reads the rows named first on their own, then all of a long list", async () => {
+    const rows = map(...Array.from({ length: 612 }, (_, i) => row(`r${i}`)));
+    const names = { ids: ["r7", "deleted since"], kin: new TextEncoder().encode(JSON.stringify(["r500"])) };
+    const unseal = (b: Uint8Array) => JSON.parse(new TextDecoder().decode(b)) as string[];
+    await new ListCache("me").save(5, rows, async () => undefined, names);
+    const again = new ListCache("me");
+    expect((await again.loadEarly(unseal))!.rows.map((r) => r.id)).toEqual(["r7", "r500"]);
+    expect(await new ListCache("someone else").loadEarly(unseal)).toBeNull();
+    expect((await again.loadRow("r9"))!.row.id).toBe("r9");
+    expect(await new ListCache("someone else").loadRow("r9")).toBeNull();
+    const all = (await again.load())!;
+    expect([...all.rows.keys()].sort()).toEqual([...rows.keys()].sort());
+    // A save that does not know better keeps them; one that does replaces them.
+    await again.save(6, all.rows, async () => undefined);
+    expect((await new ListCache("me").loadEarly(unseal))!.rows).toHaveLength(2);
+    await again.save(7, all.rows, async () => undefined, null);
+    expect(await new ListCache("me").loadEarly(unseal)).toBeNull();
   });
 });

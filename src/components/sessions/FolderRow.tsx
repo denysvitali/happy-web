@@ -9,7 +9,7 @@ import { OnDemandMenu } from "@/ui/OnDemandMenu";
 import { useFolderActions } from "./folderActions";
 import { useFolderDrop, type FolderDrop } from "./folderDrop";
 import type { TouchPress } from "./touchDrag";
-import { useSessionViews } from "./useSessionViews";
+import { rowsOf, useSessionViews } from "./useSessionViews";
 import classes from "./sessions.module.css";
 import fc from "./folders.module.css";
 
@@ -39,7 +39,10 @@ export const FolderRow = memo(function FolderRow({ row: r, readOnly, onToggle, f
   const dropProps = useFolderDrop(`f:${r.id}`, drop, target);
   const over = dropProps["data-drop"];
   const a = useFolderActions();
-  const unread = useSessionViews((s) => (r.open ? "" : sumUnread(r.unread.flatMap((v) => s.views[s.at.get(v.id) ?? -1] ?? []))));
+  const unread = useSessionViews((s) => {
+    const { views, at } = rowsOf(s);
+    return r.open ? "" : sumUnread(r.unread.flatMap((v) => views[at.get(v.id) ?? -1] ?? []));
+  });
   const Icon = r.open ? FolderOpen : Folder;
   useEffect(() => {
     if (!over || r.open) return;

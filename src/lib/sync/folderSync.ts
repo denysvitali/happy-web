@@ -82,6 +82,7 @@ export class FolderSync {
   private cached: FolderDoc | undefined;
   private readonly owner: string;
   private caching = true;
+  private peeked: Promise<void> | undefined;
 
   constructor(
     private readonly api: ApiClient,
@@ -93,7 +94,7 @@ export class FolderSync {
   }
 
   async load(): Promise<void> {
-    const cached = this.answered ? undefined : this.showCached();
+    const cached = this.peek();
     try {
       this.setConfirmed(await this.fetch());
       void this.ensureWraps();
@@ -101,6 +102,11 @@ export class FolderSync {
       await cached;
       this.failed(err);
     }
+  }
+
+  /** Shows the cached document until the server answers; settles when it is up (or there is none). */
+  peek(): Promise<void> {
+    return (this.peeked ??= this.answered ? Promise.resolve() : this.showCached());
   }
 
   /** Writes no more to the cache (this device is being forgotten). */

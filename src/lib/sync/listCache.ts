@@ -134,12 +134,56 @@ export function checkRows(rows: ReadonlyMap<string, SessionRow>, ids: readonly S
 const HEAD = "session-list";
 const ROW = "session-row";
 const allRows = () => IDBKeyRange.bound([ROW], [ROW, []]);
-const head = z.object({ v: z.literal(2), owner: z.string(), fullAt: z.number() });
+/** Rows read per request: their copies arrive in tasks this big, not as one. */
+const PAGE = 250;
+/** The rows to show first (`earlyRows`). `kin` is sealed: which archived sessions
+ * belong to current ones is only known from encrypted metadata. */
+export interface StoredEarly {
+  ids: string[];
+  kin: Uint8Array;
+}
+const early = z.object({ ids: z.array(z.string()), kin: z.instanceof(Uint8Array) });
+/** Older versions drop `early` when they save. */
+const head = z.object({ v: z.literal(2), owner: z.string(), fullAt: z.number(), early: z.optional(early) });
 const storedRow = z.object({ row: sessionRow, key: z.optional(z.instanceof(Uint8Array)) });
 
+/** Resealed data keys (Cipher.resealed) by the wrapped key they came from. */
+type Keys = Map<string, Uint8Array>;
+
 export interface CachedList extends ListState {
-  /** Resealed data keys (Cipher.resealed) by the wrapped key they came from. */
-  keys: Map<string, Uint8Array>;
+  keys: Keys;
+}
+
+/** Lists no longer than this open whole: fast enough, and in one render. */
+const EARLY_MIN = 300;
+
+/**
+ * The sessions to decrypt first when a long list opens: all that are not
+ * archived, plus their relatives, i.e. the rest of any parent/child tree with
+ * one of them in it. The sidebar arranges exactly these above its archive (a
+ * folder shows a session's archived children under it), so nothing already on
+ * screen moves when the others follow. Null when that would save too little.
+ */
+export function earlyRows(items: readonly { id: string; archived: boolean; meta: { parentSessionId?: string | undefined } }[]): { ids: string[]; kin: string[] } | null {
+  if (items.length <= EARLY_MIN) return null;
+  const parents = new Map(items.map((s) => [s.id, s.meta.parentSessionId]));
+  const roots = new Map<string, string>();
+  const rootOf = (id: string): string => {
+    const path = new Set<string>();
+    let at = id;
+    for (let up = parents.get(at); !roots.has(at) && up && parents.has(up) && !path.has(at); up = parents.get(at)) {
+      path.add(at);
+      at = up;
+    }
+    const root = roots.get(at) ?? at;
+    for (const x of path.add(at)) roots.set(x, root);
+    return root;
+  };
+  const current = new Set(items.filter((s) => !s.archived).map((s) => rootOf(s.id)));
+  const ids: string[] = [];
+  const kin: string[] = [];
+  for (const s of items) if (current.has(rootOf(s.id))) (s.archived ? kin : ids).push(s.id);
+  return (ids.length + kin.length) * 2 > items.length ? null : { ids, kin };
 }
 
 /** `owner` ties the cache to one server + account; anything else reads as empty. */
@@ -148,32 +192,82 @@ export class ListCache {
   private stored: ReadonlyMap<string, SessionRow> | null = null;
   private chain: Promise<void> = Promise.resolve();
 
+  /** The head's `early`, kept by a save that has nothing newer. */
+  private early: StoredEarly | undefined;
+
   constructor(private readonly owner: string) {}
 
-  async load(): Promise<CachedList | null> {
+  /** The rows to show first, before `load`; null when the last save named none. */
+  async loadEarly(unseal: (kin: Uint8Array) => string[]): Promise<{ rows: SessionRow[]; keys: Keys } | null> {
+    const found: IDBRequest<unknown>[] = [];
+    await tx("cache", "readonly", (s) => {
+      const h = s.get(HEAD) as IDBRequest<unknown>;
+      h.onsuccess = () => {
+        const p = head.safeParse(h.result);
+        if (!p.success || p.data.owner !== this.owner || !p.data.early) return;
+        for (const id of [...p.data.early.ids, ...unseal(p.data.early.kin)]) found.push(s.get([ROW, id]));
+      };
+      return h;
+    });
+    if (!found.length) return null;
+    return this.parse(found.flatMap((r) => (r.result === undefined ? [] : [r.result])));
+  }
+
+  /** One row, for a page that cannot wait for the rest. */
+  async loadRow(id: string): Promise<{ row: SessionRow; key?: Uint8Array | undefined } | null> {
     let h: IDBRequest<unknown> | undefined;
     const raw = await tx("cache", "readonly", (s) => {
       h = s.get(HEAD) as IDBRequest<unknown>;
-      return s.getAll(allRows()) as IDBRequest<unknown[]>;
+      return s.get([ROW, id]) as IDBRequest<unknown>;
     });
     const p = head.safeParse(h?.result);
-    if (!p.success || p.data.owner !== this.owner) return null;
-    const parsed = await mapSliced(raw, (r) => storedRow.safeParse(r));
-    const rows = new Map<string, SessionRow>();
-    const keys = new Map<string, Uint8Array>();
-    for (const r of parsed) {
-      if (!r.success) return null; // a partial list would hide rows until the next id check
-      const { row, key } = r.data;
-      rows.set(row.id, row);
-      if (key && row.dataEncryptionKey) keys.set(row.dataEncryptionKey, key);
-    }
-    this.stored = new Map(rows);
-    return { rows, fullAt: p.data.fullAt, keys };
+    const r = storedRow.safeParse(raw);
+    return p.success && p.data.owner === this.owner && r.success ? r.data : null;
   }
 
-  /** Writes what changed since the last load or save. */
-  save(fullAt: number, rows: ReadonlyMap<string, SessionRow>, keyOf: (row: SessionRow) => Promise<Uint8Array | undefined>): Promise<void> {
+  async load(): Promise<CachedList | null> {
+    const raw: unknown[] = [];
+    const h = await tx("cache", "readonly", (s) => {
+      const page = (range: IDBKeyRange) => {
+        const rows = s.getAll(range, PAGE) as IDBRequest<{ row?: { id?: unknown } }[]>;
+        rows.onsuccess = () => {
+          raw.push(...rows.result);
+          // Rows are stored under their own id; anything else fails `parse`.
+          const last = rows.result.at(-1)?.row?.id;
+          if (typeof last === "string" && rows.result.length === PAGE) page(IDBKeyRange.bound([ROW, last], [ROW, []], true));
+        };
+      };
+      page(allRows());
+      return s.get(HEAD) as IDBRequest<unknown>;
+    });
+    const p = head.safeParse(h);
+    if (!p.success || p.data.owner !== this.owner) return null;
+    const parsed = await this.parse(raw);
+    if (!parsed) return null; // a partial list would hide rows until the next id check
+    const rows = new Map(parsed.rows.map((r) => [r.id, r]));
+    this.stored = new Map(rows);
+    this.early = p.data.early;
+    return { rows, fullAt: p.data.fullAt, keys: parsed.keys };
+  }
+
+  /** Null when any record is not a row. */
+  private async parse(raw: readonly unknown[]): Promise<{ rows: SessionRow[]; keys: Keys } | null> {
+    const rows: SessionRow[] = [];
+    const keys: Keys = new Map();
+    for (const r of await mapSliced(raw, (x) => storedRow.safeParse(x))) {
+      if (!r.success) return null;
+      const { row, key } = r.data;
+      rows.push(row);
+      if (key && row.dataEncryptionKey) keys.set(row.dataEncryptionKey, key);
+    }
+    return { rows, keys };
+  }
+
+  /** Writes what changed since the last load or save. `early` names the rows to
+   * show first next time; null: none, undefined: as before. */
+  save(fullAt: number, rows: ReadonlyMap<string, SessionRow>, keyOf: (row: SessionRow) => Promise<Uint8Array | undefined>, early?: StoredEarly | null): Promise<void> {
     const next = new Map(rows);
+    if (early !== undefined) this.early = early ?? undefined;
     const run = this.chain.then(() => this.write(fullAt, next, keyOf));
     this.chain = run.catch(() => undefined);
     return run;
@@ -188,7 +282,7 @@ export class ListCache {
       if (!stored) s.delete(allRows());
       else for (const id of stored.keys()) if (!rows.has(id)) s.delete([ROW, id]);
       for (const r of records) s.put(r, [ROW, r.row.id]);
-      return s.put({ v: 2, owner: this.owner, fullAt }, HEAD);
+      return s.put({ v: 2, owner: this.owner, fullAt, ...(this.early && { early: this.early }) }, HEAD);
     });
     this.stored = rows;
   }

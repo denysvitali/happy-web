@@ -609,6 +609,13 @@ export function flattenSections(sections: readonly Section[], opts: { archivedOp
   return out;
 }
 
+/** The rows above the archive, for a list that does not know all of it: a count
+ * of the few archived sessions it has would read as the total. */
+export function withoutArchive(rows: ListRow[]): ListRow[] {
+  const at = rows.findIndex((r) => r.type === "header" && r.group === "archived");
+  return at < 0 ? rows : rows.slice(0, at);
+}
+
 /** The agent most sessions use; avatars only badge the others. */
 export function dominantAgent(views: readonly SessionView[]): string | undefined {
   return facets(views).agents[0];

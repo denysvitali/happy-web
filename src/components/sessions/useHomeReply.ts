@@ -3,7 +3,7 @@ import { useIsMutating, useMutation, useQueryClient } from "@tanstack/react-quer
 import { useState } from "react";
 import { getDraft, setDraft } from "@/components/chat/draft";
 import { statusOf } from "@/app/status";
-import { sessionsKey, type Account, type SessionItem } from "@/lib/sync/account";
+import type { Account, SessionItem } from "@/lib/sync/account";
 import { currentEvent, type HomeEvent } from "@/lib/sync/home";
 import { replyText, sessionInbox } from "@/lib/sync/inbox";
 import { deriveViews, type SessionView } from "@/lib/sync/sessionList";
@@ -58,8 +58,7 @@ export function useHomeReply({ account, view, event, onSent }: ReplyProps) {
     mutationKey,
     gcTime: 0,
     mutationFn: async (reply: string) => {
-      const sessions = client.getQueryData<SessionItem[]>(sessionsKey);
-      const target = replyTarget(account, sessions?.find((s) => s.id === view.id), event);
+      const target = replyTarget(account, account.findSession(view.id), event);
       if (!target) {
         throw new Error("This update has changed. Open it again before replying.");
       }

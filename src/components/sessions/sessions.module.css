@@ -101,6 +101,8 @@
   outline: none;
 }
 .errorBox { padding: 8px; }
+/* Below the rows while the archive is still being decrypted. */
+.more { padding: 12px 8px; font-size: var(--happy-text-footnote); color: var(--happy-label-2); }
 /* Its rows are placed from the sidebar's edge, like the static shell's. */
 .placeholder { margin: 0 -8px; }
 /* Virtual row slot: reorders slide instead of teleporting (rows keep their key). */
@@ -340,6 +342,7 @@
   .chips { padding: 0 16px 12px; }
   .list { padding: 0 0 calc(24px + env(safe-area-inset-bottom)); }
   .placeholder { margin: 0; }
+  .more { padding: 12px 32px; }
   .groupHeader { padding-bottom: 4px; }
   .groupHeader > div { padding: 0 16px; }
 

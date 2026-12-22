@@ -33,13 +33,21 @@ export const machinesQuery = (account: Account) =>
     staleTime: 60_000,
   });
 
-/** Settles once `qc` holds a session list, from the cache or the server. */
+/** Settles once `qc` holds the session list, from the cache or the server. */
 export function listed(qc: QueryClient): Promise<void> {
-  const has = () => qc.getQueryData(sessionsKey) !== undefined;
-  if (has()) return Promise.resolve();
+  return until(() => qc.getQueryData(sessionsKey) !== undefined, (l) => qc.getQueryCache().subscribe(l));
+}
+
+/** Settles once there are rows to show: the list, or the first part of a long one. */
+export function rowsReady(qc: QueryClient, account: Account): Promise<void> {
+  return Promise.race([listed(qc), until(() => !!account.partial.get()?.current, account.partial.subscribe)]);
+}
+
+function until(done: () => boolean, subscribe: (l: () => void) => () => void): Promise<void> {
+  if (done()) return Promise.resolve();
   return new Promise((resolve) => {
-    const stop = qc.getQueryCache().subscribe(() => {
-      if (!has()) return;
+    const stop = subscribe(() => {
+      if (!done()) return;
       stop();
       resolve();
     });

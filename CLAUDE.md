@@ -188,6 +188,10 @@ Server wins over Flutter; record every discrepancy in README.md.
   `/v2/sessions/active` overlay, cached as ciphertext rows in IndexedDB, refreshed by
   `changedSince` deltas plus an id check (`omit=metadata`) for deletions/new messages; full
   listing only with an empty cache (daily on servers without `omit=metadata`).
+  A long cached list opens in two steps (`hydrate`): first what is not archived, plus relatives
+  (`earlyRows`), then the rest. The `sessionsKey` query is the whole list or nothing; the first part
+  lives in `Account.partial`, seen only by the sidebar's rows (`rowsOf`) and `useSession`. Never feed
+  it to anything that counts, prunes, saves or deletes: read-state would drop every session it lacks.
   Refresh via `refreshList()` (coalesced, never cancels a listing); prefer socket patches.
   The cache keeps each row's data key resealed under the master secret (`Cipher.resealed`), so
   reopening skips X25519. Socket and background edits go through `patchLive` (one list write per

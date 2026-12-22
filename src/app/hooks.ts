@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { useMemo, useSyncExternalStore } from "react";
+import { useEffect, useMemo, useSyncExternalStore } from "react";
 import { accountSettingsKey, type Account } from "@/lib/sync/account";
 import type { AccountSettings } from "@/lib/sync/profiles";
 import type { Store } from "@/lib/sync/store";
@@ -14,10 +14,20 @@ export function useSessions() {
   return useQuery(sessionsQuery(useAccount()));
 }
 
-/** `useSessions` for a page about one session: other sessions' events do not re-render it. */
+/** `useSessions` for a page about one session: other sessions' events do not
+ * re-render it, and it need not wait for a long list to be decrypted. */
 export function useSession(id: string) {
   const account = useAccount();
-  return useQuery(useMemo(() => sessionQuery(account, id), [account, id]));
+  const { data, isPending } = useQuery(useMemo(() => sessionQuery(account, id), [account, id]));
+  const early = useSyncExternalStore(account.partial.subscribe, () => {
+    const p = account.partial.get();
+    return isPending ? (p?.current?.find((s) => s.id === id) ?? p?.opened.find((s) => s.id === id)) : undefined;
+  });
+  const waiting = isPending && !early;
+  useEffect(() => {
+    if (waiting) void account.openEarly(id);
+  }, [account, id, waiting]);
+  return { data: data ?? early, isPending: waiting };
 }
 
 export function useMachines() {

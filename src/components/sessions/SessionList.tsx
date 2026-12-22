@@ -12,7 +12,7 @@ import { openNewSession } from "@/components/shell/spawn";
 import { ProjectSwatch } from "@/components/status";
 import { folderRows, hasFolders } from "@/lib/sync/folderList";
 import type { Filing } from "@/lib/sync/folders";
-import { agentLabel, byRank, facets, matches, queryTokens, flattenSections, groupViews, isLiveSession, isMachineOnline, projectSections, statusSections, type Grouping, type ListRow, type Runtime, type SessionView } from "@/lib/sync/sessionList";
+import { agentLabel, byRank, facets, matches, queryTokens, flattenSections, groupViews, isLiveSession, isMachineOnline, projectSections, statusSections, withoutArchive, type Grouping, type ListRow, type Runtime, type SessionView } from "@/lib/sync/sessionList";
 import { machinesFor } from "@/lib/sync/spawn";
 import { Callout } from "@/ui/Callout";
 import { EmptyState } from "@/ui/EmptyState";
@@ -30,7 +30,7 @@ import classes from "./sessions.module.css";
 import { useFolderDrop, type FolderDrop } from "./folderDrop";
 import { useTouchDrag, type TouchPress } from "./touchDrag";
 import { useOrderHold } from "./useOrderHold";
-import { useReadViews, useSessionViews } from "./useSessionViews";
+import { rowsOf, useReadViews, useSessionViews } from "./useSessionViews";
 
 const PALETTE_KEY = /Mac|iPhone|iPad/.test(navigator.platform) ? "⌘K" : "Ctrl K";
 const RUNTIME_LABEL: Record<Runtime, string> = { local: "Local", kubernetes: "Kubernetes" };
@@ -150,15 +150,16 @@ export const SessionList = memo(function SessionList({ ref, error, activeId, onO
   // Home and search read every session's latest text. The other lists only
   // arrange rows, and each row follows its own session.
   const readsText = searching || scope === "home";
-  const views = useSessionViews((s) => (readsText ? s.views : s.layout));
+  // Until every session is decrypted, the ones that are not archived.
+  const views = useSessionViews((s) => (readsText ? rowsOf(s).views : rowsOf(s).layout));
+  const complete = useSessionViews((s) => s.loaded);
   const now = useSessionViews((s) => (scope === "home" ? s.now : 0));
-  const loading = useSessionViews((s) => !s.loaded) && !error;
   const allMachines = useSessionViews((s) => s.machines);
   const machines = useSessionViews((s) => s.onlineMachines);
   const readViews = useReadViews();
   const options = useMemo(() => facets(views), [views]);
-  // Only badge avatars whose agent differs from the usual one.
-  const usualAgent = options.agents.length > 1 ? options.agents[0] : undefined;
+  // Only badge avatars whose agent differs from the usual one (of all sessions).
+  const usualAgent = complete && options.agents.length > 1 ? options.agents[0] : undefined;
   const folders = useStore(account.folders.state);
   const folderActions = useFolderActions();
   const [collapsed, setCollapsed] = useState(loadCollapsed);
@@ -196,6 +197,9 @@ export const SessionList = memo(function SessionList({ ref, error, activeId, onO
   }, [folders.status, folders.doc]);
   // Searching is flat (and reaches into the archive); folders shape the list otherwise.
   const foldered = scope === "all" && !searching && hasFolders(folders.doc);
+  // Folders that list archived sessions too cannot be laid out without them.
+  const rowsKnown = useSessionViews((s) => s.loaded || !!s.early) && (complete || !(foldered && archivedInFolders));
+  const loading = !rowsKnown && !error;
   // Focused lists reach through collapsed folders without changing the tree.
   const queues = useMemo(() => {
     const attention: SessionView[] = [];
@@ -214,14 +218,16 @@ export const SessionList = memo(function SessionList({ ref, error, activeId, onO
     return homeRows(views, states, now, expanded, offline);
   }, [scope, views, states, now, expanded, allMachines]);
   const rows = useMemo(() => {
+    if (!rowsKnown) return [];
     if (scope === "home") return home!.rows;
     if (scope !== "all")
       return [...queues[scope]].sort(byRank).map((view): ListRow => ({ type: "session", view, depth: 0, inProject: false }));
+    const known = (all: ListRow[]) => (complete ? all : withoutArchive(all));
     if (foldered)
-      return folderRows(views, folders.doc, { agent, runtime }, { collapsed, archivedOpen, grouping, archivedInFolders, showEmptyFolders, keepEmptyFolders });
+      return known(folderRows(views, folders.doc, { agent, runtime }, { collapsed, archivedOpen, grouping, archivedInFolders, showEmptyFolders, keepEmptyFolders }));
     const grouped = groupViews(views, { query, agent, runtime });
-    return flattenSections(grouping === "project" ? projectSections(grouped) : statusSections(grouped), { archivedOpen: archivedOpen || searching });
-  }, [scope, home, queues, foldered, views, folders.doc, query, agent, runtime, collapsed, archivedOpen, searching, grouping, archivedInFolders, showEmptyFolders, keepEmptyFolders]);
+    return known(flattenSections(grouping === "project" ? projectSections(grouped) : statusSections(grouped), { archivedOpen: archivedOpen || searching }));
+  }, [complete, rowsKnown, scope, home, queues, foldered, views, folders.doc, query, agent, runtime, collapsed, archivedOpen, searching, grouping, archivedInFolders, showEmptyFolders, keepEmptyFolders]);
   const setGrouping = (g: Grouping) => {
     setGroupingState(g);
     try {
@@ -448,7 +454,7 @@ export const SessionList = memo(function SessionList({ ref, error, activeId, onO
   }, [virtualizer, compact, rowH]);
 
   const openResult = useCallback((id: string) => {
-    const { views, at } = readViews();
+    const { views, at } = rowsOf(readViews());
     onOpen(id, scope === "attention" ? views[at.get(id) ?? -1]?.attention?.messageId : home?.events.get(id)?.messageId);
   }, [onOpen, scope, readViews, home]);
 
@@ -564,7 +570,7 @@ export const SessionList = memo(function SessionList({ ref, error, activeId, onO
           </Tooltip>
         )}
         <Tooltip label="Catch me up" openDelay={400}>
-          <IconButton className={classes.filterButton} label="Catch me up" icon={<BookOpenText size={15} strokeWidth={2} />} onClick={() => openRecapSheet()} />
+          <IconButton className={classes.filterButton} disabled={!complete} label="Catch me up" icon={<BookOpenText size={15} strokeWidth={2} />} onClick={() => openRecapSheet()} />
         </Tooltip>
         <Tooltip label={`Command palette (${PALETTE_KEY})`} openDelay={400}>
           <IconButton className={classes.filterButton} label="Command palette" icon={<Command size={15} strokeWidth={2} />} onClick={onPalette} />
@@ -643,7 +649,7 @@ export const SessionList = memo(function SessionList({ ref, error, activeId, onO
             >
               {key === "home" && <House className={classes.homeIcon} size={14} aria-hidden />}
               {key === "home" ? "Home" : key === "all" ? "All" : key === "attention" ? "Needs you" : "Unread"}
-              {key !== "all" && key !== "home" && <span>{loading ? "\u00a0" : queues[key].length > 99 ? "99+" : queues[key].length}</span>}
+              {key !== "all" && key !== "home" && <span>{!complete ? "\u00a0" : queues[key].length > 99 ? "99+" : queues[key].length}</span>}
             </button>
           ))}
         </div>
@@ -685,8 +691,8 @@ export const SessionList = memo(function SessionList({ ref, error, activeId, onO
             </Callout>
           </div>
         )}
-        {!loading && !error && views.length === 0 && compact && <FirstSession />}
-        {!loading && !error && !home && rows.length === 0 && views.length > 0 && (
+        {complete && !error && views.length === 0 && compact && <FirstSession />}
+        {complete && !error && !home && rows.length === 0 && views.length > 0 && (
           <EmptyState
             action={scope !== "all" && <Button variant="light" size="xs" onClick={() => setScope("all")}>All sessions</Button>}
             size="sm"
@@ -760,6 +766,9 @@ export const SessionList = memo(function SessionList({ ref, error, activeId, onO
             );
           })}
         </div>
+        {rowsKnown && !complete && !error && (
+          <div className={classes.more} role="status">{searching ? "Still loading: more sessions may match…" : "Loading older sessions…"}</div>
+        )}
       </div>
       {selecting && (
         <div className={classes.selectionBar} role="toolbar" aria-label="Selected sessions">

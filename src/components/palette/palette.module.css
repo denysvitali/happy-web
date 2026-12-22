@@ -158,6 +158,9 @@
   box-shadow: inset 0 0 0 0.5px var(--happy-separator-strong);
 }
 
+/* Under the results while the archive is still being decrypted. */
+.partial { padding: 8px 10px; font-size: var(--happy-text-footnote); color: var(--happy-label-2); }
+
 .empty {
   display: flex;
   flex-direction: column;

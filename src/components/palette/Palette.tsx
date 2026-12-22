@@ -36,7 +36,7 @@ import {
 } from "react";
 import { useNavigate } from "@tanstack/react-router";
 import { useSessionActions } from "@/components/sessions/actions";
-import { useSessionViews } from "@/components/sessions/useSessionViews";
+import { rowsOf, useSessionViews } from "@/components/sessions/useSessionViews";
 import { SessionAvatar } from "@/components/status";
 import { canBrowseFiles } from "@/lib/sync/files";
 import { machineName } from "@/lib/sync/decode";
@@ -203,7 +203,9 @@ function Body({
   choose,
 }: PaletteProps & { choose: (run: () => void) => void }) {
   // Only while open: a closed palette follows nothing.
-  const views = useSessionViews((s) => s.views);
+  const views = useSessionViews((s) => rowsOf(s).views);
+  // Until then the archive is still being decrypted, so a search misses it.
+  const complete = useSessionViews((s) => s.loaded);
   const machines = useSessionViews((s) => s.onlineMachines);
   const actions = useSessionActions();
   const navigate = useNavigate();
@@ -526,16 +528,17 @@ function Body({
             ))}
           </div>
         ))}
+        {q && flat.length > 0 && !complete && <div className={classes.partial}>Still loading: more sessions may match…</div>}
         {flat.length === 0 && (
           <div className={classes.empty}>
             <SearchX size={22} strokeWidth={1.75} aria-hidden />
-            <div className={classes.emptyTitle}>No results for “{q}”</div>
-            <div>Try a session title, folder, machine or agent name.</div>
+            <div className={classes.emptyTitle}>{complete ? `No results for “${q}”` : "Still loading sessions…"}</div>
+            {complete && <div>Try a session title, folder, machine or agent name.</div>}
           </div>
         )}
       </div>
       <div className={classes.sr} role="status">
-        {q ? `${flat.length} result${flat.length === 1 ? "" : "s"}` : ""}
+        {q ? `${flat.length} result${flat.length === 1 ? "" : "s"}${complete ? "" : ", still loading"}` : ""}
       </div>
       <div className={classes.footer} aria-hidden>
         <span>

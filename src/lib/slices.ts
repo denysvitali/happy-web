@@ -5,10 +5,10 @@
 const BUDGET_MS = 12;
 const SLICE = 32;
 
-/** A macrotask turn. Not setTimeout: hidden tabs throttle that to one per second. */
+/** A macrotask turn. Not setTimeout: hidden tabs throttle that to one per
+ * second. Not scheduler.yield: it resumes ahead of timers and other tasks, so a
+ * long decode would hold back the first render it is meant to make room for. */
 function yieldToMain(): Promise<void> {
-  const s = (globalThis as { scheduler?: { yield?: () => Promise<void> } }).scheduler;
-  if (s?.yield) return s.yield();
   return new Promise((resolve) => {
     const { port1, port2 } = new MessageChannel();
     port1.onmessage = () => {

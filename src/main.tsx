@@ -5,7 +5,7 @@ import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { App } from "./App";
 import { hasListed, login } from "./app/login";
-import { listed, queryClient } from "./app/queries";
+import { queryClient, rowsReady } from "./app/queries";
 import { getOtlpEndpoint, getServerUrl } from "./lib/config";
 import { narrowConnectSrc } from "./lib/csp";
 import { initTracing } from "./lib/trace/tracer";
@@ -29,9 +29,9 @@ if (/\/terminal\/connect\/?$/.test(location.pathname) && location.hash.startsWit
 
 /** Longest to wait for the stored credentials (a wedged IndexedDB) before showing the splash. */
 const SIGN_IN_MS = 1500;
-/** Longest to wait for a cached session list once signed in: a short list makes
- * it into the first render, which is cheaper than two, and nobody notices the
- * wait. A long one takes seconds, and the toolbar works without it. */
+/** Longest to wait for cached sessions once signed in: when they make it into
+ * the first render that is cheaper than two, and nobody notices the wait. The
+ * toolbar works without them. */
 const LIST_MS = 100;
 
 const atMost = (ms: number, p: Promise<unknown>) => Promise.race([p, new Promise((r) => setTimeout(r, ms))]);
@@ -40,9 +40,10 @@ const atMost = (ms: number, p: Promise<unknown>) => Promise.race([p, new Promise
  * then the static shell in index.html stays up. */
 async function start(): Promise<void> {
   const account = login.restore().then(async () => {
-    if (login.state.get().status !== "linked") return;
+    const state = login.state.get();
+    if (state.status !== "linked") return;
     preloadOverview();
-    if (hasListed()) await atMost(LIST_MS, listed(queryClient));
+    if (hasListed()) await atMost(LIST_MS, rowsReady(queryClient, state.account));
   });
   await Promise.all([atMost(SIGN_IN_MS, account), router.load().catch(() => undefined)]);
 }
