@@ -147,6 +147,15 @@ with the newest `at` (ms; a cleared entry stays as `{ "at": … }`). Writers re-
 409, drop sessions they no longer list, keep at most 2000 Inbox entries, and never write a
 document they can't read or whose `v` is newer. happy_flutter does not use it yet.
 
+A mark costs ~43 bytes, nearly all of it the session's random id, so the document grows with
+the session list and hardly compresses. A second key of the same format, `read-state-recent`,
+is for marks the big document lacks. Clients read both and merge them; an unreadable
+recent entry is ignored. **Nothing writes it yet**, because tabs opened before this reader
+existed see only `read-state`. Once those are gone, writers can put changed marks in
+`read-state-recent` alone and fold it into `read-state` when it passes a few KB: first write
+the merged `read-state`, then drop from the recent entry only what that write contained, both
+version-checked, so no mark is ever in neither.
+
 **Session list sync** (`src/lib/sync/listCache.ts`): the lite `GET /v2/sessions?omit=lastMessage,agentState`
 plus `GET /v2/sessions/active` (full rows of live sessions: pending approvals, last-message
 time). Rows are cached in IndexedDB, so a reload paints at once and refetches only

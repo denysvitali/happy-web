@@ -1,9 +1,13 @@
 // Read state shared by the user's browsers: each session's last seen message
-// seq (unread badges) and the Inbox triage. One KV entry, a legacy secretbox
+// seq (unread badges) and the Inbox triage. A KV entry, a legacy secretbox
 // under the master secret (only apps read it). Both halves merge without
 // coordination, so a lost write race just merges and retries:
 // - `seen` takes the max per session,
 // - `inbox` keeps the entry with the newest `at` per message (last writer wins).
+// A second entry of the same shape, `read-state-recent`, is merged on top. It is
+// for marks newer than the big one, so that a write can be 1 KB, not 100. It is
+// only read so far: writing it waits until no open tab predates this reader
+// (README "Read state").
 // localStorage stays the per-browser cache; this only carries it across.
 import type { ApiClient } from "../api/client";
 import { decodeBase64, encodeBase64 } from "../crypto/base64";
@@ -12,7 +16,10 @@ import { parseTriage, type InboxEntryState } from "./inbox";
 import { parseSeen } from "./unread";
 
 export const READ_KV_KEY = "read-state";
+export const READ_RECENT_KV_KEY = "read-state-recent";
 export const READ_VERSION = 1;
+
+export const isReadKey = (key: string) => key === READ_KV_KEY || key === READ_RECENT_KV_KEY;
 /** Inbox entries kept in the document, newest `at` first. */
 const MAX_INBOX = 2000;
 const MAX_ATTEMPTS = 5;
@@ -22,6 +29,9 @@ const MAX_ATTEMPTS = 5;
 export const SEEN_SYNC_MS = 30_000;
 /** Inbox triage is a deliberate action other devices should show soon. */
 export const TRIAGE_SYNC_MS = 2_000;
+/** How long the first load waits for a failing or stuck `read-state-recent`. */
+export const RECENT_WAIT_MS = 10_000;
+const RECENT_RETRY_MS = 1_000;
 
 export interface ReadDoc {
   seen: Record<string, number>;
@@ -85,9 +95,11 @@ export interface ReadSyncHooks {
 }
 
 export class ReadSync {
-  private remote = emptyReadDoc();
+  private base = emptyReadDoc();
+  private recent = emptyReadDoc();
   private version = -1;
-  /** False until loaded, and for good on a newer or unreadable document. */
+  private recentVersion = -1;
+  /** False until loaded, and for good on a newer or unreadable `read-state`. */
   private writable = false;
   private timer: ReturnType<typeof setTimeout> | undefined;
   private due = Infinity;
@@ -96,7 +108,8 @@ export class ReadSync {
   /**
    * Settles after the first load, even a failed one. A fresh browser counts
    * unread only then: its first-run "all seen" baseline must start from the
-   * shared marks, or writing it would clear every other browser's badges.
+   * shared marks (both entries), or writing it would clear every other
+   * browser's badges.
    */
   readonly ready = new Promise<void>((resolve) => (this.loaded = resolve));
 
@@ -107,18 +120,38 @@ export class ReadSync {
   ) {}
 
   async load(): Promise<void> {
+    const recent = this.loadRecent();
     try {
       const e = await this.api.getKv(READ_KV_KEY);
-      this.adopt(e?.value ?? null, e?.version ?? -1);
+      // A live update may have overtaken the answer.
+      if (!e || e.version >= this.version) this.adopt(e?.value ?? null, e?.version ?? -1);
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      await Promise.race([recent, new Promise((r) => (timer = setTimeout(r, RECENT_WAIT_MS)))]);
+      clearTimeout(timer);
     } catch {
       // Offline or server error: stay local; the next reconnect reloads.
     }
     this.loaded();
   }
 
-  /** A `kv-batch-update` for our key. */
-  onKvChange(value: string | null | undefined, version: number): void {
-    if (version > this.version) this.adopt(value ?? null, version);
+  /** Never throws. Used whenever it arrives, even after `load` gave up on it. */
+  private async loadRecent(): Promise<void> {
+    for (let left = 3; left > 0; left--) {
+      try {
+        const e = await this.api.getKv(READ_RECENT_KV_KEY);
+        if (e && e.version >= this.recentVersion) this.adoptRecent(e.value, e.version);
+        return;
+      } catch {
+        if (left > 1) await new Promise((r) => setTimeout(r, RECENT_RETRY_MS));
+      }
+    }
+  }
+
+  /** A `kv-batch-update` for one of our keys (`isReadKey`). */
+  onKvChange(value: string | null | undefined, version: number, key = READ_KV_KEY): void {
+    if (key === READ_RECENT_KV_KEY) {
+      if (version > this.recentVersion) this.adoptRecent(value ?? null, version);
+    } else if (version > this.version) this.adopt(value ?? null, version);
   }
 
   /** The local state changed: write it within `withinMs`. Coalesces: a pending
@@ -149,34 +182,56 @@ export class ReadSync {
     this.due = Infinity;
   }
 
-  private adopt(value: string | null, version: number): void {
-    let doc: ReadDoc | null;
+  /** null: unreadable, or written by a newer version. */
+  private open(value: string | null): ReadDoc | null {
     try {
-      doc = value ? parseReadDoc(decryptLegacyJson(decodeBase64(value), this.secret)) : emptyReadDoc();
+      return value ? parseReadDoc(decryptLegacyJson(decodeBase64(value), this.secret)) : emptyReadDoc();
     } catch {
-      doc = null; // never overwrite a document we can't read
+      return null;
     }
+  }
+
+  private adopt(value: string | null, version: number): void {
+    const doc = this.open(value);
     this.version = version;
-    this.writable = doc !== null;
+    this.writable = doc !== null; // never overwrite a document we can't read
     if (!doc) return;
-    this.remote = doc;
+    this.base = doc;
+    this.adopted(doc);
+  }
+
+  /** Never written here, so one we can't read only goes unused. */
+  private adoptRecent(value: string | null, version: number): void {
+    this.recentVersion = version;
+    const doc = this.open(value);
+    if (!doc) return;
+    this.recent = doc;
+    this.adopted(doc);
+  }
+
+  private adopted(doc: ReadDoc): void {
     this.hooks.apply(doc);
-    if (differs(this.next(), doc)) this.schedule(TRIAGE_SYNC_MS);
+    if (differs(this.next(), this.remote())) this.schedule(TRIAGE_SYNC_MS);
+  }
+
+  /** What the other browsers can already see. */
+  private remote(): ReadDoc {
+    return mergeReadDocs(this.base, this.recent);
   }
 
   private next(): ReadDoc {
-    return pruneReadDoc(mergeReadDocs(this.remote, this.hooks.local()), this.hooks.keep());
+    return pruneReadDoc(mergeReadDocs(this.remote(), this.hooks.local()), this.hooks.keep());
   }
 
   private async write(): Promise<void> {
     for (let i = 0; i < MAX_ATTEMPTS && this.writable; i++) {
       const next = this.next();
-      if (!differs(next, this.remote)) return;
+      if (!differs(next, this.remote())) return;
       const value = encodeBase64(encryptLegacyJson({ v: READ_VERSION, ...next }, this.secret));
       const res = await this.api.putKv(READ_KV_KEY, value, this.version);
       if (res.ok) {
         if (res.version > this.version) {
-          this.remote = next;
+          this.base = next;
           this.version = res.version;
         }
         return;

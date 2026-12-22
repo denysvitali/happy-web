@@ -38,7 +38,7 @@ import { mapSliced } from "../slices";
 import { Throttle } from "../throttle";
 import { SessionPatches, type SessionPatch } from "./sessionPatches";
 import { Store } from "./store";
-import { newerEntry, READ_KV_KEY, ReadSync, TRIAGE_SYNC_MS } from "./readSync";
+import { isReadKey, newerEntry, ReadSync, TRIAGE_SYNC_MS } from "./readSync";
 import { isReply, localSeenStorage, parseSeen, rowText, Unread } from "./unread";
 import { tracer } from "../trace/tracer";
 
@@ -898,7 +898,7 @@ export class Account {
       case "kv-batch-update":
         for (const c of b.changes) {
           if (c.key === FOLDERS_KV_KEY) await this.folders.onKvChange(c.value, c.version);
-          else if (c.key === READ_KV_KEY) this.reads.onKvChange(c.value, c.version);
+          else if (isReadKey(c.key)) this.reads.onKvChange(c.value, c.version, c.key);
         }
         return;
       case "update-machine": {

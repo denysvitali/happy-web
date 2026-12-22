@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { ApiClient, KvWrite } from "../api/client";
 import { decodeBase64, encodeBase64 } from "../crypto/base64";
 import { decryptLegacyJson, encryptLegacyJson } from "../crypto/primitives";
-import { differs, mergeReadDocs, newerEntry, parseReadDoc, pruneReadDoc, READ_KV_KEY, ReadSync, SEEN_SYNC_MS, TRIAGE_SYNC_MS, type ReadDoc } from "./readSync";
+import { differs, mergeReadDocs, isReadKey, newerEntry, parseReadDoc, pruneReadDoc, READ_KV_KEY, READ_RECENT_KV_KEY, ReadSync, RECENT_WAIT_MS, SEEN_SYNC_MS, TRIAGE_SYNC_MS, type ReadDoc } from "./readSync";
 
 const secret = new Uint8Array(32).fill(7);
 const seal = (v: unknown) => encodeBase64(encryptLegacyJson(v, secret));
@@ -40,11 +40,11 @@ describe("read-state model", () => {
   });
 });
 
-function fakeKv(initial?: { value: string; version: number }) {
+function fakeKv(initial?: { value: string; version: number }, recent?: { value: string; version: number }) {
   let entry = initial ?? null;
   const puts: unknown[] = [];
   const api = {
-    getKv: vi.fn(async () => entry),
+    getKv: vi.fn(async (key: string) => (key === READ_RECENT_KV_KEY ? (recent ?? null) : entry)),
     putKv: vi.fn(async (key: string, value: string, version: number): Promise<KvWrite> => {
       expect(key).toBe(READ_KV_KEY);
       if ((entry?.version ?? -1) !== version) return { ok: false, value: entry?.value ?? null, version: entry?.version ?? -1 };
@@ -97,6 +97,110 @@ describe("ReadSync", () => {
     await s.flush();
     expect(applied).toEqual([]);
     expect(kv.api.putKv).not.toHaveBeenCalled();
+  });
+
+  it("merges the recent marks, and writes only what neither entry has", async () => {
+    const base = { v: 1, seen: { a: 3, b: 7 }, inbox: { "a/1": { read: true, at: 5 } } };
+    const recent = { v: 1, seen: { a: 9, b: 2 }, inbox: { "a/1": { done: true, at: 6 } } };
+    const kv = fakeKv({ value: seal(base), version: 4 }, { value: seal(recent), version: 11 });
+    const local: ReadDoc = { seen: { a: 9, b: 7 }, inbox: { "a/1": { done: true, at: 6 } } };
+    const { s, applied } = sync(kv.api, local);
+    await s.load();
+    expect(applied.reduce(mergeReadDocs)).toEqual({ seen: { a: 9, b: 7 }, inbox: { "a/1": { done: true, at: 6 } } });
+    // Already shared through the recent entry: no reason to send the big one.
+    await s.flush();
+    expect(kv.puts).toEqual([]);
+    // A mark of our own goes into the entry every version reads, with the recent ones.
+    local.seen.b = 8;
+    await s.flush();
+    expect(kv.puts).toEqual([{ v: 1, seen: { a: 9, b: 8 }, inbox: { "a/1": { done: true, at: 6 } } }]);
+    s.stop();
+  });
+
+  it("follows live changes of both entries by their own versions", async () => {
+    const kv = fakeKv({ value: seal({ v: 1, seen: { a: 1 }, inbox: {} }), version: 40 });
+    const { s, applied } = sync(kv.api, { seen: { a: 9 }, inbox: {} });
+    expect([READ_KV_KEY, READ_RECENT_KV_KEY, "session-folders"].map(isReadKey)).toEqual([true, true, false]);
+    await s.load();
+    applied.length = 0;
+    s.onKvChange(seal({ v: 1, seen: { a: 5 }, inbox: {} }), 1, READ_RECENT_KV_KEY);
+    s.onKvChange(seal({ v: 1, seen: { a: 4 }, inbox: {} }), 1, READ_RECENT_KV_KEY); // a repeat
+    s.onKvChange(seal({ v: 1, seen: { a: 6 }, inbox: {} }), 41, READ_KV_KEY);
+    s.onKvChange(seal({ v: 1, seen: { a: 2 }, inbox: {} }), 40, READ_KV_KEY); // stale
+    expect(applied.map((d) => d.seen)).toEqual([{ a: 5 }, { a: 6 }]);
+    s.stop();
+  });
+
+  it("ignores a recent entry it can't read, without giving up on the main one", async () => {
+    const kv = fakeKv({ value: seal({ v: 1, seen: { a: 1 }, inbox: {} }), version: 1 }, { value: seal({ v: 2 }), version: 1 });
+    const { s, applied } = sync(kv.api, { seen: { a: 2 }, inbox: {} });
+    await s.load();
+    expect(applied).toEqual([{ seen: { a: 1 }, inbox: {} }]);
+    await s.flush();
+    expect(kv.puts).toEqual([{ v: 1, seen: { a: 2 }, inbox: {} }]);
+  });
+
+  it("ends with the same marks whichever entry arrives first, or stale and last", async () => {
+    type Change = Parameters<ReadSync["onKvChange"]>;
+    const big = (seen: Record<string, number>, version: number): Change => [seal({ v: 1, seen, inbox: { "a/1": { read: true, at: 5 } } }), version, READ_KV_KEY];
+    const small = (seen: Record<string, number>, version: number): Change => [seal({ v: 1, seen, inbox: { "a/1": { done: true, at: 6 } } }), version, READ_RECENT_KV_KEY];
+    const orders = [
+      [big({ a: 3, b: 7 }, 5), small({ a: 9 }, 2)],
+      [small({ a: 9 }, 2), big({ a: 3, b: 7 }, 5)],
+      [big({ a: 3, b: 7 }, 5), small({ a: 9 }, 2), big({ a: 1, b: 1 }, 4)],
+      [big({ a: 3, b: 7 }, 5), small({ a: 9 }, 2), small({}, 3)], // folded or deleted
+    ];
+    for (const order of orders) {
+      let local: ReadDoc = { seen: { a: 2 }, inbox: {} };
+      const s = new ReadSync(fakeKv().api, secret, { local: () => local, apply: (d) => void (local = mergeReadDocs(local, d)), keep: () => null });
+      for (const change of order) s.onKvChange(...change);
+      expect(local).toEqual({ seen: { a: 9, b: 7 }, inbox: { "a/1": { done: true, at: 6 } } });
+      s.stop();
+    }
+  });
+
+  it("is ready only once both entries are in", async () => {
+    let answer!: (e: { value: string; version: number }) => void;
+    const kv = fakeKv({ value: seal({ v: 1, seen: { a: 1 }, inbox: {} }), version: 1 });
+    const main = kv.api.getKv;
+    kv.api.getKv = (key) => (key === READ_RECENT_KV_KEY ? new Promise((r) => (answer = r)) : main(key));
+    const { s, applied } = sync(kv.api, { seen: {}, inbox: {} });
+    let ready = false;
+    void s.ready.then(() => (ready = true));
+    const loading = s.load();
+    await new Promise((r) => setTimeout(r, 5));
+    expect([applied.length, ready]).toEqual([1, false]);
+    answer({ value: seal({ v: 1, seen: { b: 2 }, inbox: {} }), version: 1 });
+    await loading;
+    expect(applied.map((d) => d.seen)).toEqual([{ a: 1 }, { b: 2 }]);
+    await s.ready;
+    s.stop();
+  });
+
+  it.each(["fails", "hangs"])("gives up waiting for a recent entry that %s, keeping the main one", async (how) => {
+    vi.useFakeTimers();
+    try {
+      const kv = fakeKv({ value: seal({ v: 1, seen: { a: 5 }, inbox: {} }), version: 1 });
+      const main = kv.api.getKv;
+      let tries = 0;
+      kv.api.getKv = (key) => {
+        if (key !== READ_RECENT_KV_KEY) return main(key);
+        tries++;
+        return how === "fails" ? Promise.reject(new Error("500")) : new Promise(() => undefined);
+      };
+      const { s, applied } = sync(kv.api, { seen: { a: 6 }, inbox: {} });
+      const loading = s.load();
+      await vi.advanceTimersByTimeAsync(RECENT_WAIT_MS);
+      await loading;
+      await s.ready;
+      expect(tries).toBe(how === "fails" ? 3 : 1);
+      expect(applied).toEqual([{ seen: { a: 5 }, inbox: {} }]);
+      await s.flush();
+      expect(kv.puts.at(-1)).toEqual({ v: 1, seen: { a: 6 }, inbox: {} });
+      s.stop();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("coalesces seen marks into one write per window, brought forward by triage", async () => {
