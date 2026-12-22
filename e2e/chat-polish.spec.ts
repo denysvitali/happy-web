@@ -200,6 +200,29 @@ for (const vp of VIEWPORTS) {
       await page.mouse.move(0, 0);
       await both(page, "working");
 
+      // A growing composer takes room from the transcript: the end stays in view...
+      const below = () => scr.evaluate((el) => el.scrollHeight - el.scrollTop - el.clientHeight);
+      const height = () => scr.evaluate((el) => el.clientHeight);
+      const tall = await height();
+      const draft = "one\ntwo\nthree\nfour\nfive\nsix";
+      await composer(page).fill(draft);
+      await expect.poll(height).toBeLessThan(tall - 60);
+      await expect.poll(below).toBeLessThan(2);
+      await expect(page.getByRole("status").filter({ hasText: "Waiting for you" })).toBeInViewport({ ratio: 1 });
+      await shot(page, "working-draft");
+      await composer(page).fill("");
+      await expect.poll(height).toBe(tall);
+      await expect.poll(below).toBeLessThan(2);
+      // ...but a reader further up is not moved.
+      await scr.evaluate((el) => (el.scrollTop -= 300));
+      await expect(page.getByRole("button", { name: "Jump to latest" })).toBeVisible();
+      const top = await scr.evaluate((el) => el.scrollTop);
+      await composer(page).fill(draft);
+      await expect.poll(height).toBeLessThan(tall - 60);
+      await page.waitForTimeout(200);
+      expect(Math.abs((await scr.evaluate((el) => el.scrollTop)) - top)).toBeLessThan(2);
+      await composer(page).fill("");
+
       // A reader can always get back to the bottom, even in a quiet chat.
       await scr.evaluate((el) => (el.scrollTop = 0));
       const jump = page.getByRole("button", { name: "Jump to latest" });

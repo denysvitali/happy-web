@@ -225,6 +225,17 @@ const Messages = memo(function Messages({
   useLayoutEffect(() => {
     if (stick.current && latest.current.length > 0) v.scrollToIndex(latest.current.length - 1, { align: "end" });
   }, [total, v]);
+  // So does what lies below the transcript (a long draft, attachments, the
+  // on-screen keyboard), which takes its room from the bottom of the view.
+  useEffect(() => {
+    const el = parentRef.current;
+    if (!el) return;
+    const ro = new ResizeObserver(() => {
+      if (stick.current) el.scrollTop = el.scrollHeight;
+    });
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
 
   /** Puts row `key` (now at `index`) back where it was: at once, and again
    * after rows around it got their real height. */
