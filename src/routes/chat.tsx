@@ -16,6 +16,7 @@ import { SessionToolbar } from "@/components/session/SessionToolbar";
 import { SessionHeader, SessionHeaderEmpty } from "@/components/sessions/SessionHeader";
 import { prefill, ResendContext, sentHistory } from "@/components/chat/draft";
 import { atBottom, jumpLabel, keepsFollowing, messageCount, unseenCount } from "@/components/chat/scroll";
+import { parseAhead } from "@/components/chat/markdown";
 import { WorkingRow } from "@/components/chat/working";
 import { FindBar } from "@/components/chat/find";
 import { isFindChord, RevealProvider, useFindHighlight } from "@/components/chat/reveal";
@@ -41,6 +42,8 @@ const WORKING_ROOM = 32;
 /** Rows are mounted this far (px) past the edges of the view, and at most this many. */
 const OVERSCAN_PX = 700;
 const OVERSCAN_ROWS = 12;
+/** Newest replies parsed before the reader scrolls up to them. */
+const AHEAD = 24;
 
 function Skeleton() {
   return (
@@ -146,7 +149,8 @@ const Messages = memo(function Messages({
   }, [filled]);
   const list = useRef<Virtualizer<HTMLDivElement, HTMLElement> | null>(null);
   const rangeExtractor = useCallback((r: Range) => mountedRows(r, wide ? OVERSCAN_PX : 100, list.current!), [wide]);
-  const estimateSize = (i: number) => rowHeight(blocks[i]!, columns());
+  const [cols] = useState(columns);
+  const estimateSize = (i: number) => rowHeight(blocks[i]!, cols);
   const v = useVirtualizer<HTMLDivElement, HTMLElement>({
     // Off until there are rows, so that the first ones mount at the end.
     enabled: filled,
@@ -165,6 +169,12 @@ const Messages = memo(function Messages({
     getItemKey,
   });
   list.current = v;
+
+  useEffect(() => {
+    if (!wide || meta.loading) return;
+    const replies = blocks.flatMap((b) => (b.type === "text" && !b.streaming ? [b.text] : []));
+    return parseAhead(replies.slice(-AHEAD).reverse());
+  }, [wide, meta.loading, blocks]);
 
   // Reading position: `away` once scrolled off the bottom; `read` is how many
   // messages the reader had seen there.

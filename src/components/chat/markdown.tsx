@@ -221,6 +221,25 @@ function cached(text: string, hl: Plugin | null): ReactElement {
   return el;
 }
 
+/** Parses replies the reader may scroll up to while the browser is idle, in
+ * the order given, so that they appear without a pause. Returns how to stop. */
+export function parseAhead(texts: readonly string[]): () => void {
+  // Safari has no idle callbacks: there a reply is parsed when it is reached.
+  if (typeof requestIdleCallback !== "function") return () => {};
+  let next = 0;
+  const step = (idle: IdleDeadline) => {
+    while (next < texts.length && idle.timeRemaining() > 10) {
+      const text = texts[next++]!;
+      const fence = hasFence(text);
+      if (fence && !highlight) loadHighlight(); // left for when it is reached
+      else cached(text, fence ? highlight : null);
+    }
+    if (next < texts.length) id = requestIdleCallback(step);
+  };
+  let id = requestIdleCallback(step);
+  return () => cancelIdleCallback(id);
+}
+
 const hasFence = (t: string) => t.includes("```") || t.includes("~~~");
 
 export const Markdown = memo(function Markdown({ text, streaming, replyKey }: { text: string; streaming?: boolean; replyKey?: string }) {

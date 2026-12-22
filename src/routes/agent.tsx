@@ -65,13 +65,14 @@ const MORE_ROWS = 24;
  * in short steps: all of them end up on the page, so the browser's own find works. */
 const Activity = memo(function Activity({ blocks, onPermission }: { blocks: readonly Block[]; onPermission: PermissionHandler }) {
   const [shown, setShown] = useState(FIRST_ROWS);
+  const [cols] = useState(columns);
   const missing = blocks.length > shown;
   useEffect(() => {
     if (!missing) return;
     const t = setTimeout(() => startTransition(() => setShown((n) => n + MORE_ROWS)), 30);
     return () => clearTimeout(t);
   }, [missing, shown]);
-  const room = missing ? blocks.slice(shown).reduce((sum, b) => sum + rowHeight(b, columns()), 0) : 0;
+  const room = missing ? blocks.slice(shown).reduce((sum, b) => sum + rowHeight(b, cols), 0) : 0;
   return (
     <div>
       {blocks.slice(0, shown).map((b, i) => (
