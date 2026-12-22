@@ -5,6 +5,7 @@ import { AttentionBadge, UnreadBadge } from "@/components/status";
 import { sumUnread } from "@/lib/sync/folderList";
 import type { ListRow } from "@/lib/sync/sessionList";
 import { IconButton } from "@/ui/IconButton";
+import { OnDemandMenu } from "@/ui/OnDemandMenu";
 import { useFolderActions } from "./folderActions";
 import { useFolderDrop, type FolderDrop } from "./folderDrop";
 import type { TouchPress } from "./touchDrag";
@@ -80,23 +81,18 @@ export const FolderRow = memo(function FolderRow({ row: r, readOnly, onToggle, f
       </button>
       {!readOnly && (
         <div className={`${classes.rowActions} ${fc.folderActions}`} data-open={menu || undefined}>
-          <Menu position="bottom-end" width={190} opened={menu} onChange={setMenu} shadow="md">
-            <Menu.Target>
-              <IconButton size="sm" label="Folder actions" icon={<Ellipsis size={16} strokeWidth={2} />} />
-            </Menu.Target>
-            <Menu.Dropdown>
-              <Menu.Item leftSection={<FolderPlus size={14} />} onClick={() => void a.create(r.id)}>
-                New subfolder
-              </Menu.Item>
-              <Menu.Item leftSection={<Pencil size={14} />} onClick={() => a.rename(r.id)}>
-                Rename
-              </Menu.Item>
-              <Menu.Divider />
-              <Menu.Item color="red" leftSection={<Trash2 size={14} />} onClick={() => a.remove(r.id)}>
-                Delete folder…
-              </Menu.Item>
-            </Menu.Dropdown>
-          </Menu>
+          <OnDemandMenu position="bottom-end" width={190} opened={menu} onChange={setMenu} shadow="md" target={<IconButton size="sm" label="Folder actions" icon={<Ellipsis size={16} strokeWidth={2} />} />}>
+            <Menu.Item leftSection={<FolderPlus size={14} />} onClick={() => void a.create(r.id)}>
+              New subfolder
+            </Menu.Item>
+            <Menu.Item leftSection={<Pencil size={14} />} onClick={() => a.rename(r.id)}>
+              Rename
+            </Menu.Item>
+            <Menu.Divider />
+            <Menu.Item color="red" leftSection={<Trash2 size={14} />} onClick={() => a.remove(r.id)}>
+              Delete folder…
+            </Menu.Item>
+          </OnDemandMenu>
         </div>
       )}
     </div>

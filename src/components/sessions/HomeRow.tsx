@@ -5,10 +5,10 @@ import { ProjectSwatch } from "@/components/status";
 import type { HomeEvent } from "@/lib/sync/home";
 import { projectName, type SessionView } from "@/lib/sync/sessionList";
 import { IconButton } from "@/ui/IconButton";
+import { OnDemandMenu } from "@/ui/OnDemandMenu";
 import { showUndo } from "@/ui/undoToast";
 import { openSheet } from "@/ui/Sheet";
 import { useSendingReply } from "./useHomeReply";
-import { HomePreview } from "./HomePreview";
 import { sessionLink } from "./destination";
 import { sessionOrder } from "./useSessionViews";
 import classes from "./home.module.css";
@@ -40,12 +40,15 @@ export function HomeRow({ view, event, active, onOpen }: { view: SessionView; ev
       inbox.restore(snapshot);
     });
   };
-  const preview = () => openSheet({
-    title: "Session preview",
-    children: (close) => (
-      <HomePreview view={view} event={event} account={account} close={close} onOpen={onOpen} onDone={canFinish ? () => update() : undefined} />
-    ),
-  });
+  const preview = () =>
+    void import("./HomePreview").then(({ HomePreview }) =>
+      openSheet({
+        title: "Session preview",
+        children: (close) => (
+          <HomePreview view={view} event={event} account={account} close={close} onOpen={onOpen} onDone={canFinish ? () => update() : undefined} />
+        ),
+      }),
+    );
   const kind = event.flag ?? (event.requestKind && requestLabel[event.requestKind]);
   const previewText = event.requestKind ? event.text.replace(/^(Waiting on you|Blocked): /, "") : event.text;
   return (
@@ -77,17 +80,17 @@ export function HomeRow({ view, event, active, onOpen }: { view: SessionView; ev
           ) : (
             <>
               {canFinish && <IconButton disabled={sending} label={`Done with ${view.title}`} title="Done" tone="accent" icon={<Check size={20} />} onClick={() => update()} />}
-              <Menu position="bottom-end" width={200} shadow="md">
-                <Menu.Target>
-                  <IconButton disabled={sending} label={`Later for ${view.title}`} title="Later" icon={<Clock3 size={17} />} />
-                </Menu.Target>
-                <Menu.Dropdown>
-                  <Menu.Label>Return to Home</Menu.Label>
-                  <Menu.Item onClick={() => update(Date.now() + 3600000)}>In an hour</Menu.Item>
-                  <Menu.Item onClick={() => update(Date.now() + 4 * 3600000)}>In four hours</Menu.Item>
-                  <Menu.Item onClick={() => update(tomorrow())}>Tomorrow at 9 AM</Menu.Item>
-                </Menu.Dropdown>
-              </Menu>
+              <OnDemandMenu
+                position="bottom-end"
+                width={200}
+                shadow="md"
+                target={<IconButton disabled={sending} label={`Later for ${view.title}`} title="Later" icon={<Clock3 size={17} />} />}
+              >
+                <Menu.Label>Return to Home</Menu.Label>
+                <Menu.Item onClick={() => update(Date.now() + 3600000)}>In an hour</Menu.Item>
+                <Menu.Item onClick={() => update(Date.now() + 4 * 3600000)}>In four hours</Menu.Item>
+                <Menu.Item onClick={() => update(tomorrow())}>Tomorrow at 9 AM</Menu.Item>
+              </OnDemandMenu>
             </>
           )}
         </div>

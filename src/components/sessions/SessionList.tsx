@@ -18,6 +18,7 @@ import { Callout } from "@/ui/Callout";
 import { EmptyState } from "@/ui/EmptyState";
 import { IconButton } from "@/ui/IconButton";
 import { ListSkeleton } from "@/ui/List";
+import { OnDemandMenu } from "@/ui/OnDemandMenu";
 import { SearchField } from "@/ui/SearchField";
 import { SectionHeader } from "@/ui/SectionHeader";
 import { useSessionActions } from "./actions";
@@ -492,6 +493,8 @@ export const SessionList = memo(function SessionList({ ref, error, activeId, onO
   };
 
   const onListKey = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    // A row's open menu is a portal: its keys bubble here through React only.
+    if (!e.currentTarget.contains(e.target as Node)) return;
     if (e.key === "ArrowDown" || e.key === "ArrowUp") {
       e.preventDefault();
       // Start from the focused row (Tab/click), not a stale cursor.
@@ -559,18 +562,23 @@ export const SessionList = memo(function SessionList({ ref, error, activeId, onO
         <Tooltip label={`Command palette (${PALETTE_KEY})`} openDelay={400}>
           <IconButton className={classes.filterButton} label="Command palette" icon={<Command size={15} strokeWidth={2} />} onClick={onPalette} />
         </Tooltip>
-        {preferredScope !== "home" && <Menu position="bottom-end" width={200} closeOnItemClick={false} shadow="md">
-          <Menu.Target>
-            <IconButton
-              className={classes.filterButton}
-              variant={filtered ? "tinted" : "plain"}
-              tone={filtered ? "accent" : "neutral"}
-              label="Filter sessions"
-              title="Filter"
-              icon={<SlidersHorizontal size={15} strokeWidth={2} />}
-            />
-          </Menu.Target>
-          <Menu.Dropdown>
+        {preferredScope !== "home" && (
+          <OnDemandMenu
+            position="bottom-end"
+            width={200}
+            closeOnItemClick={false}
+            shadow="md"
+            target={
+              <IconButton
+                className={classes.filterButton}
+                variant={filtered ? "tinted" : "plain"}
+                tone={filtered ? "accent" : "neutral"}
+                label="Filter sessions"
+                title="Filter"
+                icon={<SlidersHorizontal size={15} strokeWidth={2} />}
+              />
+            }
+          >
             <Menu.Label>Group by</Menu.Label>
             {(["project", "status"] as const).map((g) => (
               <Menu.Item key={g} rightSection={grouping === g ? <Check size={14} /> : null} onClick={() => setGrouping(g)}>
@@ -613,8 +621,8 @@ export const SessionList = memo(function SessionList({ ref, error, activeId, onO
                 </Menu.Item>
               </>
             )}
-          </Menu.Dropdown>
-        </Menu>}
+          </OnDemandMenu>
+        )}
       </div>
       {(views.length > 0 || scope !== "all") && (
         <div className={classes.scopes} role="group" aria-label="Session views">

@@ -15,7 +15,6 @@ import { isLiveSession as isLive } from "@/lib/sync/sessionList";
 import { showUndo } from "@/ui/undoToast";
 import { startupResume } from "@/lib/sync/startupResume";
 import { RenameForm } from "./RenameForm";
-import { StartupResumeForm } from "./StartupResumeForm";
 
 function patchRow(qc: QueryClient, id: string, fn: (s: SessionItem) => SessionItem): void {
   qc.setQueryData<SessionItem[]>(sessionsKey, (l) => l?.map((s) => (s.id === id ? fn(s) : s)));
@@ -145,23 +144,25 @@ function createActions(account: Account, qc: QueryClient, isViewing: (id: string
       const machineId = s.meta.machineId;
       if (!machineId) return;
       const id = `startup-resume-${s.id}`;
-      openModal({
-        modalId: id,
-        title: "Continue after restart",
-        children: (
-          <StartupResumeForm
-            initial={startupResume(s.meta)}
-            onCancel={() => modals.close(id)}
-            onSubmit={({ enabled, message }) => {
-              modals.close(id);
-              void account.setStartupResume(machineId, s.id, enabled, message).then(
-                () => notifications.show({ message: enabled ? "Will continue after restart" : "Won't continue after restart", autoClose: 2000 }),
-                (e: unknown) => fail("Couldn't change restart behaviour", e),
-              );
-            }}
-          />
-        ),
-      });
+      void import("./StartupResumeForm").then(({ StartupResumeForm }) =>
+        openModal({
+          modalId: id,
+          title: "Continue after restart",
+          children: (
+            <StartupResumeForm
+              initial={startupResume(s.meta)}
+              onCancel={() => modals.close(id)}
+              onSubmit={({ enabled, message }) => {
+                modals.close(id);
+                void account.setStartupResume(machineId, s.id, enabled, message).then(
+                  () => notifications.show({ message: enabled ? "Will continue after restart" : "Won't continue after restart", autoClose: 2000 }),
+                  (e: unknown) => fail("Couldn't change restart behaviour", e),
+                );
+              }}
+            />
+          ),
+        }),
+      );
     },
 
     stop(s) {

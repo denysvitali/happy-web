@@ -4,7 +4,7 @@ import { ActionIcon, Autocomplete, Badge, Box, Button, Checkbox, Code, Group, Kb
 import { modals } from "@mantine/modals";
 import { notifications } from "@mantine/notifications";
 import { Link } from "@tanstack/react-router";
-import { Activity, Archive, Bell, ChevronDown, CircleAlert, Copy, Folder, GitBranch, History, Laptop, Pencil, Plus, Sparkles, SquarePen, Trash2, WifiOff } from "lucide-react";
+import { Activity, Archive, Bell, ChevronDown, CircleAlert, Copy, Ellipsis, Folder, GitBranch, History, Laptop, Pencil, Plus, Sparkles, SquarePen, Trash2, WifiOff } from "lucide-react";
 import { useMemo, useState, type ReactNode } from "react";
 import { AgentsButton } from "@/components/chat/agents";
 import { BlockList } from "@/components/chat/blocks";
@@ -26,6 +26,7 @@ import { FormGroup, FormRow, FormSection } from "@/ui/FormSection";
 import { IconButton } from "@/ui/IconButton";
 import { ListAction, ListRow, ListSection, ListSkeleton } from "@/ui/List";
 import { NavBar } from "@/ui/NavBar";
+import { OnDemandMenu } from "@/ui/OnDemandMenu";
 import { SearchField } from "@/ui/SearchField";
 import { SectionHeader } from "@/ui/SectionHeader";
 import { openSheet, SheetBody, SheetFooter } from "@/ui/Sheet";
@@ -301,6 +302,9 @@ export function DemoScreen() {
                 </Menu.Item>
               </Menu.Dropdown>
             </Menu>
+            <OnDemandMenu position="bottom-start" target={<IconButton label="Row actions" icon={<Ellipsis size={16} />} />}>
+              <Menu.Item leftSection={<Pencil size={14} />}>Mounted on first open</Menu.Item>
+            </OnDemandMenu>
             <Popover position="bottom-start">
               <Popover.Target>
                 <Button variant="default">Popover</Button>
