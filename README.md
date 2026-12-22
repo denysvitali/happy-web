@@ -186,8 +186,17 @@ for `happy-web` (CSP narrows `connect-src` to that origin only when configured).
 spans are always kept in memory and readable via `window.__happyTrace.summary()` without
 ever recording tokens, secrets, or decrypted payloads.
 
+**CORS preflights** (`src/lib/api/`): the web app calls the server cross-origin, so a request
+costs an extra round trip unless the browser may reuse an earlier preflight. It does so per
+URL (2 h in Chromium), only if the server names `Authorization` in
+`Access-Control-Allow-Headers` and `fetch` runs with `cache: "default"`; the server's
+`Cache-Control: no-store` is what keeps responses out of the HTTP cache. Reads with a changing
+cursor go to fixed URLs, `POST /v3/query/messages` (up to 100 pages at once) and
+`POST /v3/query/sessions`, and fall back to the GETs on servers without them. Messages that
+arrive over the socket without a gap count as read and are not fetched again.
+
 Realtime events are never trusted to be gapless. Every (re)connect and every seq gap
-triggers a catch-up from `GET /v3/sessions/:id/messages?after_seq=`. Sends are idempotent
+triggers a catch-up from the last seq read (closed chats kept warm: only if the list shows they moved). Sends are idempotent
 via `localId`. Codex `message-stream` previews are replaced by the final message that has
 the same `streamId`.
 
