@@ -1,10 +1,11 @@
 // Small shared building blocks for chat and tool views.
-import { CopyButton, Tooltip, UnstyledButton } from "@mantine/core";
+import { CopyButton, UnstyledButton } from "@mantine/core";
 import { Check, Copy, Image as ImageIcon, Link2 } from "lucide-react";
 import { memo, useState, type ReactNode } from "react";
 import { IconButton } from "@/ui/IconButton";
 import { lineCount, lines } from "./text";
 import { inlineValue, isObj, resultParts, type ResultPart } from "./tools/format";
+import { Tip } from "./tip";
 import classes from "./chat.module.css";
 import { ImageStrip } from "./images";
 
@@ -14,7 +15,7 @@ export function CopyIcon({ text, label = "Copy", reveal = false }: { text: strin
   return (
     <CopyButton value={text} timeout={1400}>
       {({ copied, copy }) => (
-        <Tooltip label={copied ? "Copied" : label} openDelay={300}>
+        <Tip label={copied ? "Copied" : label}>
           <IconButton
             label={label}
             size="sm"
@@ -26,7 +27,7 @@ export function CopyIcon({ text, label = "Copy", reveal = false }: { text: strin
             style={copied ? { color: "var(--happy-green)" } : undefined}
             icon={copied ? <Check size={14} strokeWidth={2.25} /> : <Copy size={13} strokeWidth={1.9} />}
           />
-        </Tooltip>
+        </Tip>
       )}
     </CopyButton>
   );

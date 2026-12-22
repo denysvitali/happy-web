@@ -2,7 +2,6 @@
 // own messages, Edit & resend. A floating capsule that takes no layout space;
 // hover reveals it on pointer devices, a tap (the message is focusable) on
 // touch screens, so nothing is hover-only.
-import { Tooltip } from "@mantine/core";
 import { notifications } from "@mantine/notifications";
 import { Copy, FileText, Pencil } from "lucide-react";
 import { useContext, type ReactNode } from "react";
@@ -11,6 +10,7 @@ import { IconButton } from "@/ui/IconButton";
 import { ResendContext } from "./draft";
 import { TimeLabel } from "./primitives";
 import { plainText } from "./text";
+import { Tip } from "./tip";
 import classes from "./chat.module.css";
 
 async function copy(text: string, what: string): Promise<void> {
@@ -24,7 +24,7 @@ async function copy(text: string, what: string): Promise<void> {
 
 function Action({ label, icon, onClick }: { label: string; icon: ReactNode; onClick: () => void }) {
   return (
-    <Tooltip label={label} openDelay={300}>
+    <Tip label={label}>
       <IconButton
         label={label}
         size="sm"
@@ -34,7 +34,7 @@ function Action({ label, icon, onClick }: { label: string; icon: ReactNode; onCl
           onClick();
         }}
       />
-    </Tooltip>
+    </Tip>
   );
 }
 

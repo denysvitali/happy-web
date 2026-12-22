@@ -1,4 +1,3 @@
-import { Tooltip } from "@mantine/core";
 import { notifications } from "@mantine/notifications";
 import { ArrowUp, ImagePlus, LoaderCircle, Square } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState, type ClipboardEvent, type DragEvent, type KeyboardEvent, type ReactNode } from "react";
@@ -8,6 +7,7 @@ import type { OutgoingImage } from "@/lib/sync/chatStore";
 import { IconButton } from "@/ui/IconButton";
 import { getDraft, imageDraft, onPrefill, recall, setDraft } from "./draft";
 import { ImageStrip } from "./images";
+import { Tip } from "./tip";
 import classes from "./chat.module.css";
 
 const MAX_HEIGHT = 200;
@@ -173,7 +173,7 @@ export function Composer({
         <div className={classes.capsuleRow}>
           {canAttach && (
             <>
-              <Tooltip label="Attach images" openDelay={300}>
+              <Tip label="Attach images">
                 <IconButton
                   label={busy ? `Preparing images, ${pending} left` : "Attach images"}
                   className={classes.attach}
@@ -181,7 +181,7 @@ export function Composer({
                   onClick={() => fileRef.current?.click()}
                   disabled={disabled || busy}
                 />
-              </Tooltip>
+              </Tip>
               <input
                 ref={fileRef}
                 type="file"
@@ -212,9 +212,9 @@ export function Composer({
           />
           <div className={classes.composerActions}>
             {stoppable && (
-              <Tooltip label="Stop the current turn" openDelay={300}>
+              <Tip label="Stop the current turn">
                 <IconButton label="Abort" icon={<Square size={11} fill="currentColor" />} variant={ready ? "tinted" : "filled"} tone="danger" onClick={onAbort} />
-              </Tooltip>
+              </Tip>
             )}
             {(ready || !stoppable) && (
               <IconButton label="Send" icon={<ArrowUp size={17} strokeWidth={2.25} />} variant="filled" onClick={send} disabled={!ready} />
