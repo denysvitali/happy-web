@@ -260,6 +260,34 @@ describe("Realtime reconnects", () => {
     expect(fake.sockets).toHaveLength(2);
   });
 
+  describe("a call before the first connect", () => {
+    it("waits for it", async () => {
+      const { rt, s } = start();
+      s.ack = () => Promise.resolve({ ok: true, result: "sealed" });
+      const call = rt.rpc("s1:listDirectory", "params");
+      await vi.advanceTimersByTimeAsync(2_000);
+      connect(s);
+      await expect(call).resolves.toBe("sealed");
+    });
+
+    it("fails when none comes in time, or on stop", async () => {
+      const { rt } = start();
+      const late = expect(rt.rpc("s1:listDirectory", "params")).rejects.toThrow("not connected");
+      await vi.advanceTimersByTimeAsync(10_000);
+      await late;
+      const stopped = expect(rt.rpc("s1:listDirectory", "params")).rejects.toThrow("not connected");
+      rt.stop();
+      await stopped;
+    });
+
+    it("but fails at once when an established connection is down", async () => {
+      const { rt, s } = start();
+      connect(s);
+      s.connected = false;
+      await expect(rt.rpc("s1:listDirectory", "params")).rejects.toThrow("not connected");
+    });
+  });
+
   it("records websocket.dial and websocket.reconnect trace spans across an outage", () => {
     const { s } = start();
     connect(s);

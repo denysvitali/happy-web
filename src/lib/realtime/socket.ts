@@ -50,6 +50,8 @@ const DIAL_STALL_MAX_MS = 10_000;
 /** If a disconnected socket hasn't dialed or progressed in this long while
  * visible, tear it down and dial a fresh instance. */
 const CONNECT_STUCK_MS = 10_000;
+/** How long a call made during startup waits for the first connect. */
+const FIRST_CONNECT_MS = 10_000;
 /** Coalesce burst wake events (visibilitychange + focus + pageshow) so a
  * handshake that just started is not torn down mid-TLS/WS upgrade. */
 const DIAL_GRACE_MS = 2_500;
@@ -81,6 +83,8 @@ export class Realtime {
   private socket: Socket | null = null;
   private started = false;
   private connectedOnce = false;
+  /** Calls made before the first connect; see `ready`. */
+  private waiting = new Set<() => void>();
   /** Incremented on every new socket instance / stop; guards socket listeners. */
   private socketGen = 0;
   /** Incremented on every socket swap, disconnect, or stop; guards in-flight probes. */
@@ -303,6 +307,7 @@ export class Realtime {
       this.connectedOnce = true;
       this.handlers.onStatus("online");
       this.handlers.onConnect(reconnect);
+      this.releaseWaiting();
     });
 
     // socket.io gives up for good after a server-side disconnect or a
@@ -476,6 +481,7 @@ export class Realtime {
     clearInterval(this.watchdog);
     this.watchdog = undefined;
     this.teardownSocket("stopped");
+    this.releaseWaiting();
     if (this.reconnectSpan) {
       this.reconnectSpan.recordError(new Error("stopped"));
       this.reconnectSpan.end();
@@ -485,6 +491,31 @@ export class Realtime {
 
   get connected(): boolean {
     return this.socket?.connected ?? false;
+  }
+
+  private releaseWaiting(): void {
+    const waiting = this.waiting;
+    this.waiting = new Set();
+    for (const go of waiting) go();
+  }
+
+  /** The connected socket. The app is usable before its first connect, so a call
+   * made that early waits for it; once a connection drops, calls fail at once
+   * and their callers decide (retryTransient, an error the user can retry). */
+  private async ready(): Promise<Socket> {
+    if (this.started && !this.connectedOnce) {
+      await new Promise<void>((resolve) => {
+        const go = () => {
+          clearTimeout(timer);
+          this.waiting.delete(go);
+          resolve();
+        };
+        const timer = setTimeout(go, FIRST_CONNECT_MS);
+        this.waiting.add(go);
+      });
+    }
+    if (!this.socket?.connected) throw new RpcError("not connected", "offline");
+    return this.socket;
   }
 
   /** machine-update-metadata: compare-and-swap on the machine's encrypted
@@ -501,8 +532,7 @@ export class Realtime {
         },
       },
       async (span) => {
-        const socket = this.socket;
-        if (!socket?.connected) throw new RpcError("not connected", "offline");
+        const socket = await this.ready();
         let raw: unknown;
         try {
           raw = await socket.timeout(10_000).emitWithAck("machine-update-metadata", { machineId, metadata, expectedVersion });
@@ -532,8 +562,7 @@ export class Realtime {
         },
       },
       async (span) => {
-        const socket = this.socket;
-        if (!socket?.connected) throw new RpcError("not connected", "offline");
+        const socket = await this.ready();
         let raw: unknown;
         try {
           raw = await socket.timeout(timeoutMs).emitWithAck("rpc-call", { method, params: encryptedParams, requestId });
