@@ -203,13 +203,53 @@ describe("ReadSync", () => {
     }
   });
 
+  it("opens the loaded entry when the browser is idle, or at once to write on hide", async () => {
+    const idle: (() => void)[] = [];
+    vi.stubGlobal("requestIdleCallback", (f: () => void) => idle.push(f));
+    try {
+      const kv = fakeKv({ value: seal({ v: 1, seen: { a: 1 }, inbox: {} }), version: 1 });
+      const { s, applied } = sync(kv.api, { seen: { a: 2 }, inbox: {} });
+      let ready = false;
+      void s.ready.then(() => (ready = true));
+      const loading = s.load();
+      await vi.waitFor(() => expect(idle).toHaveLength(1));
+      expect([applied.length, ready]).toEqual([0, false]);
+      await s.flush(); // the page is hidden before the browser was ever idle
+      expect(kv.puts).toEqual([{ v: 1, seen: { a: 2 }, inbox: {} }]);
+      await loading;
+      expect(ready).toBe(true);
+      idle[0]!(); // too late to matter
+      expect(applied).toHaveLength(1);
+
+      // A reconnect that finds the same version opens nothing.
+      const again = s.load();
+      await vi.waitFor(() => expect(idle).toHaveLength(2));
+      idle[1]!();
+      await again;
+      expect(applied).toHaveLength(1);
+      s.stop();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("answers both of two overlapping loads", async () => {
+    const kv = fakeKv({ value: seal({ v: 1, seen: { a: 5 }, inbox: {} }), version: 1 });
+    const { s, applied } = sync(kv.api, { seen: {}, inbox: {} });
+    await Promise.all([s.load(), s.load()]);
+    expect(applied).toEqual([{ seen: { a: 5 }, inbox: {} }]);
+    s.stop();
+  });
+
   it("coalesces seen marks into one write per window, brought forward by triage", async () => {
     vi.useFakeTimers();
     try {
       const kv = fakeKv();
       const local: ReadDoc = { seen: { a: 1 }, inbox: {} };
       const { s } = sync(kv.api, local);
-      await s.load();
+      const loading = s.load();
+      await vi.advanceTimersByTimeAsync(1);
+      await loading;
       // An agent replying every 3s must not push the write back forever.
       for (let t = 0; t < SEEN_SYNC_MS; t += 3_000) {
         local.seen.a = (local.seen.a ?? 0) + 1;

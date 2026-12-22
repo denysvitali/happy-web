@@ -32,6 +32,14 @@ export const TRIAGE_SYNC_MS = 2_000;
 /** How long the first load waits for a failing or stuck `read-state-recent`. */
 export const RECENT_WAIT_MS = 10_000;
 const RECENT_RETRY_MS = 1_000;
+/** Opening the big entry takes ~50 ms of a cold start, so it waits for the
+ * browser to be idle (the first list is painted), but no longer than this. */
+const IDLE_WAIT_MS = 500;
+
+const whenIdle = (f: () => void) => {
+  if (typeof requestIdleCallback === "function") requestIdleCallback(f, { timeout: IDLE_WAIT_MS });
+  else setTimeout(f, 0);
+};
 
 export interface ReadDoc {
   seen: Record<string, number>;
@@ -104,6 +112,8 @@ export class ReadSync {
   private timer: ReturnType<typeof setTimeout> | undefined;
   private due = Infinity;
   private chain: Promise<unknown> = Promise.resolve();
+  /** Opens the loaded entry now instead of when the browser is idle. */
+  private open: (() => void) | undefined;
   private loaded!: () => void;
   /**
    * Settles after the first load, even a failed one. A fresh browser counts
@@ -123,8 +133,20 @@ export class ReadSync {
     const recent = this.loadRecent();
     try {
       const e = await this.api.getKv(READ_KV_KEY);
-      // A live update may have overtaken the answer.
-      if (!e || e.version >= this.version) this.adopt(e?.value ?? null, e?.version ?? -1);
+      this.open?.(); // an earlier load's
+      await new Promise<void>((done) => {
+        const open = () => {
+          if (this.open !== open) return;
+          this.open = undefined;
+          try {
+            this.adoptLoaded(e);
+          } finally {
+            done();
+          }
+        };
+        this.open = open;
+        whenIdle(open);
+      });
       let timer: ReturnType<typeof setTimeout> | undefined;
       await Promise.race([recent, new Promise((r) => (timer = setTimeout(r, RECENT_WAIT_MS)))]);
       clearTimeout(timer);
@@ -132,6 +154,12 @@ export class ReadSync {
       // Offline or server error: stay local; the next reconnect reloads.
     }
     this.loaded();
+  }
+
+  private adoptLoaded(e: { value: string; version: number } | null): void {
+    if (e && e.version < this.version) return; // a live update overtook the answer
+    if (e && e.version === this.version) return this.share(); // a reconnect: nothing new to open
+    this.adopt(e?.value ?? null, e?.version ?? -1);
   }
 
   /** Never throws. Used whenever it arrives, even after `load` gave up on it. */
@@ -171,6 +199,7 @@ export class ReadSync {
     clearTimeout(this.timer);
     this.timer = undefined;
     this.due = Infinity;
+    this.open?.(); // without it nothing may be written
     const run = this.chain.then(() => this.write());
     this.chain = run.catch(() => undefined);
     return run.catch(() => undefined);
@@ -183,7 +212,7 @@ export class ReadSync {
   }
 
   /** null: unreadable, or written by a newer version. */
-  private open(value: string | null): ReadDoc | null {
+  private decode(value: string | null): ReadDoc | null {
     try {
       return value ? parseReadDoc(decryptLegacyJson(decodeBase64(value), this.secret)) : emptyReadDoc();
     } catch {
@@ -192,7 +221,7 @@ export class ReadSync {
   }
 
   private adopt(value: string | null, version: number): void {
-    const doc = this.open(value);
+    const doc = this.decode(value);
     this.version = version;
     this.writable = doc !== null; // never overwrite a document we can't read
     if (!doc) return;
@@ -203,7 +232,7 @@ export class ReadSync {
   /** Never written here, so one we can't read only goes unused. */
   private adoptRecent(value: string | null, version: number): void {
     this.recentVersion = version;
-    const doc = this.open(value);
+    const doc = this.decode(value);
     if (!doc) return;
     this.recent = doc;
     this.adopted(doc);
@@ -211,7 +240,25 @@ export class ReadSync {
 
   private adopted(doc: ReadDoc): void {
     this.hooks.apply(doc);
-    if (differs(this.next(), this.remote())) this.schedule(TRIAGE_SYNC_MS);
+    this.share();
+  }
+
+  private share(): void {
+    if (this.hasNews()) this.schedule(TRIAGE_SYNC_MS);
+  }
+
+  /** Whether this browser knows something neither entry has. Asked on every
+   * change and page hide, so it builds no merged documents (~10 ms). */
+  private hasNews(): boolean {
+    const { base, recent } = this;
+    const local = this.hooks.local();
+    const keep = this.hooks.keep() ?? (() => true);
+    for (const [id, seq] of Object.entries(local.seen)) {
+      if (seq > (base.seen[id] ?? -1) && seq > (recent.seen[id] ?? -1) && keep(id)) return true;
+    }
+    return Object.entries(local.inbox).some(
+      ([k, s]) => newerEntry(base.inbox[k], s) && newerEntry(recent.inbox[k], s) && keep(k.slice(0, k.indexOf("/"))),
+    );
   }
 
   /** What the other browsers can already see. */
@@ -225,7 +272,9 @@ export class ReadSync {
 
   private async write(): Promise<void> {
     for (let i = 0; i < MAX_ATTEMPTS && this.writable; i++) {
+      if (!this.hasNews()) return;
       const next = this.next();
+      // An Inbox entry past the cap is news, but not kept.
       if (!differs(next, this.remote())) return;
       const value = encodeBase64(encryptLegacyJson({ v: READ_VERSION, ...next }, this.secret));
       const res = await this.api.putKv(READ_KV_KEY, value, this.version);
