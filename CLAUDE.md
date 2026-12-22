@@ -99,6 +99,9 @@ Server wins over Flutter; record every discrepancy in README.md.
   all five): Claude/Codex fold it into the selection (`opus:high`), Prime sends
   `reasoning_effort`. Default never takes one: happy-cli-go rewrites `default:<effort>` to a
   fixed model.
+  A growing reply re-parses only the open part of its tail (`chat/markdown-growing.tsx`): the
+  output must equal a whole parse (its test compares them). Sub-agent pages mount every row,
+  in steps, so the browser's own find works there.
 - `ChatViewer` (`lib/sync/chat.ts`) folds new rows into an open chat incrementally: never mutate a rendered
   block, or its row goes stale; derived facts are cached per block (`perBlock`).
 - Find in session (Cmd/Ctrl+F or the header button; the list is virtualized, so browser find
