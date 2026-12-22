@@ -145,7 +145,8 @@ Server wins over Flutter; record every discrepancy in README.md.
   via `bash` (GNU find for listings and the same download chunks even for small files).
   Images (≤64 MB) open in the chat lightbox (`components/files/ImageViewer.tsx`, pages through the
   folder's images, fetched on view); other files download. Always send absolute paths. `readFile` caps at 1 MiB, so bigger downloads stream as 768 KiB
-  `dd | base64` chunks over `bash` (path via stdin, never in the command), up to 8 GiB;
+  `dd | base64` chunks over `bash` (path via stdin, never in the command), up to 8 GiB,
+  or `readFileRange` where the session's `rpc-capabilities` lists it; 2 to 8 run at once;
   from 128 MiB they stream through `public/download-sw.js` (scoped to `dl/`, no caching; `streamDownload.ts`)
   into the browser's download manager (no quota, one copy); Safari or no start in 15 s: an OPFS temp file
   (quota-bound, swept after 15 min), else RAM (512 MiB cap).
@@ -200,6 +201,7 @@ Server wins over Flutter; record every discrepancy in README.md.
   main-thread agent replies only. Seen marks and Inbox triage are cached in localStorage and
   synced across browsers by `readSync.ts` (KV `read-state`, merge-only; format in README;
   each write re-sends the whole ~90 KB doc, so seen marks batch for 30s, triage 2s, hiding flushes).
+  `read-state-recent` is merged when read but not written yet: that waits until no old tabs are left (README).
   A fresh browser counts only after that doc loads, or its "all seen" baseline would clear
   every other browser's badges.
 - Session menu "After restart…" (`lib/sync/startupResume.ts`): the per-session opt-in to be
