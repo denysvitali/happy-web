@@ -1,7 +1,7 @@
 import { QueryClient, QueryObserver } from "@tanstack/react-query";
 import { expect, it } from "vitest";
 import { sessionsKey, type Account, type SessionItem } from "@/lib/sync/account";
-import { sessionQuery } from "./hooks";
+import { sessionQuery } from "./queries";
 
 it("a page about one session ignores the others' events", async () => {
   const qc = new QueryClient();

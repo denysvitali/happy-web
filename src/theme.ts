@@ -1,4 +1,4 @@
-import { ActionIcon, Button, CloseButton, Collapse, Combobox, createTheme, Input, InputWrapper, Loader, Menu, Modal, Notification, Paper, Popover, Tooltip, type AlertFactory, type AutocompleteFactory, type BadgeFactory, type CheckboxFactory, type CodeFactory, type ExtendComponent, type FactoryPayload, type KbdFactory, type MultiSelectFactory, type PillFactory, type SegmentedControlFactory, type SelectFactory, type SliderFactory, type SwitchFactory, type TagsInputFactory } from "@mantine/core";
+import { Button, CloseButton, Collapse, createTheme, Input, InputWrapper, Loader, Menu, Modal, Notification, Paper, Popover, Tooltip, type ActionIconFactory, type AlertFactory, type AutocompleteFactory, type BadgeFactory, type CheckboxFactory, type CodeFactory, type ComboboxFactory, type ExtendComponent, type FactoryPayload, type KbdFactory, type MultiSelectFactory, type PillFactory, type SegmentedControlFactory, type SelectFactory, type SliderFactory, type SwitchFactory, type TagsInputFactory } from "@mantine/core";
 import actionIcon from "@/ui/mantine/ActionIcon.module.css";
 import alert from "@/ui/mantine/Alert.module.css";
 import badge from "@/ui/mantine/Badge.module.css";
@@ -45,7 +45,7 @@ export const theme = createTheme({
     Autocomplete: skin<AutocompleteFactory>({ classNames: combobox, defaultProps: { comboboxProps } }),
     MultiSelect: skin<MultiSelectFactory>({ classNames: combobox, defaultProps: { comboboxProps } }),
     TagsInput: skin<TagsInputFactory>({ classNames: combobox, defaultProps: { comboboxProps } }),
-    Combobox: Combobox.extend({ classNames: combobox, defaultProps: comboboxProps }),
+    Combobox: skin<ComboboxFactory>({ classNames: combobox, defaultProps: comboboxProps }),
     Pill: skin<PillFactory>({ classNames: pill }),
     Popover: Popover.extend({ classNames: popover, defaultProps: { shadow: "lg", offset: 8, transitionProps: { transition: "pop", duration: 160 } } }),
     Checkbox: skin<CheckboxFactory>({ classNames: checkbox }),
@@ -54,7 +54,7 @@ export const theme = createTheme({
     Switch: skin<SwitchFactory>({ classNames: switchClasses, defaultProps: { size: "md", withThumbIndicator: false } }),
     Kbd: skin<KbdFactory>({ classNames: kbd }),
     CloseButton: CloseButton.extend({ classNames: closeButton }),
-    ActionIcon: ActionIcon.extend({ classNames: actionIcon }),
+    ActionIcon: skin<ActionIconFactory>({ classNames: actionIcon }),
     Menu: Menu.extend({ classNames: menu, defaultProps: { shadow: "lg", offset: 6, transitionProps: { transition: "pop", duration: 140 } } }),
     Tooltip: Tooltip.extend({ classNames: tooltip, defaultProps: { openDelay: 400, offset: 6, transitionProps: { transition: "fade", duration: 120 } } }),
     // Modal defaults read as an alert (compact, no close button); src/ui/Sheet

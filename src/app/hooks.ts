@@ -1,28 +1,18 @@
-import { queryOptions, useQuery } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import { useMemo, useSyncExternalStore } from "react";
-import { accountSettingsKey, machinesKey, sessionsKey, type Account, type MachineItem, type SessionItem } from "@/lib/sync/account";
+import { accountSettingsKey, type Account } from "@/lib/sync/account";
 import type { AccountSettings } from "@/lib/sync/profiles";
 import type { Store } from "@/lib/sync/store";
 import { useAccount } from "./auth";
+import { machinesQuery, sessionQuery, sessionsQuery } from "./queries";
 
 export function useStore<T>(store: Store<T>): T {
   return useSyncExternalStore(store.subscribe, store.get, store.get);
 }
 
-const sessionsQuery = (account: Account) => ({
-  queryKey: sessionsKey,
-  queryFn: ({ signal }: { signal: AbortSignal }) => account.fetchSessions(signal),
-  // The socket keeps it current and reconnects refetch; a refetch is a cheap delta.
-  staleTime: 5 * 60_000,
-});
-
 export function useSessions() {
-  return useQuery<SessionItem[]>(sessionsQuery(useAccount()));
+  return useQuery(sessionsQuery(useAccount()));
 }
-
-/** One session out of the list; `data` is undefined when it is not listed. */
-export const sessionQuery = (account: Account, id: string) =>
-  queryOptions({ ...sessionsQuery(account), select: (list: SessionItem[]) => list.find((s) => s.id === id) });
 
 /** `useSessions` for a page about one session: other sessions' events do not re-render it. */
 export function useSession(id: string) {
@@ -31,12 +21,7 @@ export function useSession(id: string) {
 }
 
 export function useMachines() {
-  const account = useAccount();
-  return useQuery<MachineItem[]>({
-    queryKey: machinesKey,
-    queryFn: ({ signal }) => account.fetchMachines(signal),
-    staleTime: 60_000,
-  });
+  return useQuery(machinesQuery(useAccount()));
 }
 
 /** Provider profiles and choices synced with the Happy app; write through `Account.updateAccountSettings`. */

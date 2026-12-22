@@ -2,7 +2,7 @@ import { Button, Menu, Tooltip, VisuallyHidden } from "@mantine/core";
 import { useMediaQuery } from "@mantine/hooks";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { Archive, ArchiveRestore, BookOpenText, Check, CircleAlert, CircleCheckBig, Command, Ellipsis, FolderInput, FolderPlus, House, MessagesSquare, SearchX, SlidersHorizontal, Square, SquarePen, Trash2, X } from "lucide-react";
-import { memo, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState, type ReactNode, type Ref } from "react";
+import { memo, startTransition, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState, type ReactNode, type Ref } from "react";
 import { useAccount } from "@/app/auth";
 import { useStore } from "@/app/hooks";
 import { useLink } from "@/components/shell/connection";
@@ -424,6 +424,14 @@ export const SessionList = memo(function SessionList({ ref, error, activeId, onO
   const compact = useCompact();
   const [standardH, headerH, folderH] = compact ? [ROW_HEIGHT_COMPACT, HEADER_HEIGHT_COMPACT, FOLDER_HEIGHT_COMPACT] : [ROW_HEIGHT, HEADER_HEIGHT, FOLDER_HEIGHT];
   const rowH = home ? HOME_ROW_HEIGHT : standardH;
+  // Off-screen rows follow once the first ones are up, so they don't hold up the paint.
+  const [overscan, setOverscan] = useState(1);
+  const painted = rows.length > 0;
+  useEffect(() => {
+    if (!painted) return;
+    const frame = requestAnimationFrame(() => startTransition(() => setOverscan(10)));
+    return () => cancelAnimationFrame(frame);
+  }, [painted]);
   const virtualizer = useVirtualizer({
     count: rows.length,
     getScrollElement: () => scrollRef.current,
@@ -432,7 +440,7 @@ export const SessionList = memo(function SessionList({ ref, error, activeId, onO
       return t === "header" || t === "folders" ? headerH : t === "folder" ? folderH : rowH;
     },
     getItemKey: (i) => (rows[i] ? rowKey(rows[i]) : i),
-    overscan: 10,
+    overscan,
   });
 
   // Slot sizes are fixed per layout; re-measure when the layout flips.

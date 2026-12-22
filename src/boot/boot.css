@@ -1,0 +1,115 @@
+/*
+ * The static shell: what index.html shows until the app's first render replaces
+ * it. boot.ts picks the variant: a splash, or (data-boot on <html>) the outline
+ * of the split view, whose metrics follow components/shell and
+ * components/sessions. It is loaded with the design tokens, ahead of all other CSS.
+ */
+html, body, #root { height: 100%; }
+body {
+  margin: 0;
+  overflow: hidden;
+  background: var(--happy-bg);
+  color: var(--happy-label);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  text-rendering: optimizeLegibility;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.boot { height: 100%; font-family: var(--happy-font); }
+.boot-mark {
+  display: inline-grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 6px;
+  color: var(--happy-on-accent);
+  background: linear-gradient(
+    160deg,
+    color-mix(in srgb, var(--happy-accent) 62%, var(--happy-on-accent)) 0%,
+    var(--happy-accent) 52%,
+    color-mix(in srgb, var(--happy-accent) 72%, var(--happy-indigo)) 100%
+  );
+}
+.boot-mark svg { width: 62%; height: 62%; }
+
+/* Signed out, or the first list ever. */
+.boot-splash { display: grid; place-items: center; height: 100%; }
+.boot-splash .boot-mark { width: 44px; height: 44px; border-radius: 13px; }
+[data-boot] .boot-splash { display: none; }
+
+.boot-side { display: none; }
+[data-boot] .boot-side {
+  display: block;
+  box-sizing: border-box;
+  width: var(--boot-sidebar, var(--happy-sidebar-width));
+  height: 100%;
+  overflow: hidden;
+  background: var(--happy-sidebar);
+  border-right: 0.5px solid var(--happy-separator-strong);
+}
+[data-boot-rail] .boot-side { width: var(--happy-sidebar-rail); }
+[data-boot-rail] .boot-side > * { display: none; }
+
+.boot-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: var(--happy-bar-height);
+  padding: 0 16px;
+  font-family: var(--happy-font-display);
+  font-size: 17px;
+  font-weight: 600;
+  letter-spacing: -0.025em;
+}
+.boot-title { display: none; }
+/* Search field (its four buttons take the rest of the row), then the view switch. */
+.boot-tools::before,
+.boot-tools::after {
+  content: "";
+  display: block;
+  width: calc(100% - 166px);
+  height: 32px;
+  margin: 2px 12px 10px;
+  border-radius: var(--happy-radius-pill);
+  background: var(--happy-fill-2);
+}
+.boot-tools::after { width: auto; height: 34px; margin: 0 12px 8px; border-radius: var(--happy-radius-md); background: var(--happy-fill-3); }
+.boot-row { position: relative; height: 56px; }
+.boot-row::before {
+  content: "";
+  position: absolute;
+  top: 13px;
+  left: 16px;
+  width: 30px;
+  height: 30px;
+  border-radius: 9px;
+  background: var(--happy-fill-2);
+}
+.boot-row::after {
+  content: "";
+  position: absolute;
+  top: 16px;
+  left: 56px;
+  width: 58%;
+  height: 9px;
+  border-radius: var(--happy-radius-pill);
+  background: var(--happy-fill-2);
+  box-shadow: 0 16px 0 -1px var(--happy-fill-3);
+}
+.boot-row:nth-child(even)::after { width: 44%; }
+
+@media (width < $mantine-breakpoint-sm) {
+  [data-boot] .boot-side { width: 100%; border-right: 0; background: var(--happy-bg-grouped); }
+  [data-boot] .boot-side > * { display: block; }
+  /* A chat or another page covers the list. */
+  [data-boot="page"] .boot-side { display: none; }
+  [data-boot] .boot-bar { display: flex; padding: env(safe-area-inset-top) 20px 0; }
+  .boot-bar .boot-mark, .boot-word { display: none; }
+  .boot-title { display: block; font-size: var(--happy-text-title2); font-weight: 700; letter-spacing: var(--happy-tracking-tight); }
+  .boot-row { height: 60px; }
+  .boot-tools::before { width: calc(100% - 196px); height: 38px; margin: 0 16px 12px; }
+  .boot-tools::after { height: 40px; margin: 0 16px 8px; }
+  .boot-row::before { left: 30px; top: 15px; }
+  .boot-row::after { left: 72px; top: 18px; }
+}

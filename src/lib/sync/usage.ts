@@ -153,12 +153,14 @@ function codexWindow(w: unknown, fallback: string, now: number): UsageWindow | n
 
 const titleCase = (s: string) => s.replace(/[_-]+/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
 
-const creditFormat = new Intl.NumberFormat("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+/** Made on first use: the first Intl object of a page is slow to build, and this module loads with the app. */
+let creditFormat: Intl.NumberFormat | undefined;
 
 function creditBalance(raw: unknown): string {
   const balance = typeof raw === "string" && raw.trim() ? num(Number(raw)) : num(raw);
   if (balance === undefined) return "Unavailable";
   if (balance > 0 && balance < 0.005) return "<0.01";
+  creditFormat ??= new Intl.NumberFormat("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   return creditFormat.format(balance);
 }
 

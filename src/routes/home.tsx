@@ -24,7 +24,12 @@ function greeting(now: number): string {
   return h < 5 ? "Working late" : h < 12 ? "Good morning" : h < 18 ? "Good afternoon" : "Good evening";
 }
 
-const dateFormat = new Intl.DateTimeFormat(undefined, { weekday: "long", month: "long", day: "numeric" });
+/** Made on first use: Intl is slow to build, and this file loads next to the session list. */
+let dateFormat: Intl.DateTimeFormat | undefined;
+function today(now: number): string {
+  dateFormat ??= new Intl.DateTimeFormat(undefined, { weekday: "long", month: "long", day: "numeric" });
+  return dateFormat.format(now);
+}
 
 const filters = {
   attention: { label: "Needs you", icon: CircleHelp, empty: "Nothing needs your attention" },
@@ -158,7 +163,7 @@ export function HomeScreen() {
       <div className={classes.inner}>
         <header className={classes.hero}>
           <div>
-            <div className={classes.eyebrow}>{dateFormat.format(now)}</div>
+            <div className={classes.eyebrow}>{today(now)}</div>
             <h1 className={classes.title}>{greeting(now)}</h1>
           </div>
           <div className={classes.heroAction}>

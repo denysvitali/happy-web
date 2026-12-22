@@ -31,7 +31,7 @@ Server wins over Flutter; record every discrepancy in README.md.
   `SimpleGrid`/`Grid` breakpoints. The e2e smoke test fails on any CSP violation.
 - Design system: `src/ui/` holds app-agnostic building blocks (NavBar, List, SearchField,
   SectionHeader, EmptyState, StatCard, FormSection, Sheet, Callout, Disclosure, StatusPill,
-  IconButton, CopyButton, SwipeAction, `showUndo`, …); `src/ui/mantine/*` are the global Mantine skins wired in
+  IconButton, CopyButton, SwipeAction, OnDemandMenu (for menus that repeat per row), `showUndo`, …); `src/ui/mantine/*` are the global Mantine skins wired in
   `src/theme.ts`. Colours, radii, type, motion come only from `--happy-*` tokens in
   `src/ui/tokens.css` (Mantine's variables are re-pointed there); never hard-code them.
   Tokens sit on `body`, not `:root`: postcss-preset-mantine rewrites `light-dark()` into
@@ -44,6 +44,13 @@ Server wins over Flutter; record every discrepancy in README.md.
   full-screen with a back button (the last 3 closed chats stay loaded, socket-fed, so going
   back and in does not reload them). A sub-agent card opens its own read-only page
   (`/s/$sessionId/agent/$toolId`, built from the parent chat's store).
+- Startup: `index.html` holds a static shell that `src/boot/` styles before the first paint (a
+  classic script plus the stylesheet with the tokens; `vite.config.ts` places both and moves the
+  app's CSS below the shell). `login` (`src/app/login.ts`) lives outside React: `main.tsx` signs in,
+  reads the cached list and dials the socket first, then renders once, so nothing the list needs may
+  start in an effect. `happy.listed` in localStorage says a list is probably cached. Initial code
+  builds into `react`, `vendor` and `app`; anything the first list view doesn't show is a dynamic
+  import (the desktop overview too).
 - HTTP and Socket.IO share one `SessionToken` per account. Renew via POST /v1/auth/refresh
   within seven days of expiry or on rejection. A denied renewal returns to linking.
 - TanStack Query runs with `networkMode: "always"` (`App.tsx`): `navigator.onLine` lies on

@@ -15,7 +15,8 @@ const MAIN_MIN = 420;
 /** Dragging the edge left of this (px from the left) folds the sidebar to its rail. */
 export const COLLAPSE_AT = SIDEBAR_MIN - 90;
 
-const KEY = "happy.sidebar";
+/** Also read by src/boot/boot.ts. */
+export const LAYOUT_KEY = "happy.sidebar";
 
 export function clampWidth(w: number, viewport: number): number {
   const max = Math.max(SIDEBAR_MIN, Math.min(SIDEBAR_MAX, viewport - MAIN_MIN));
@@ -34,7 +35,7 @@ export function parseLayout(raw: string | null): SidebarLayout {
 
 function load(): SidebarLayout {
   try {
-    return parseLayout(localStorage.getItem(KEY));
+    return parseLayout(localStorage.getItem(LAYOUT_KEY));
   } catch {
     return parseLayout(null);
   }
@@ -48,7 +49,7 @@ export function setSidebarLayout(patch: Partial<SidebarLayout>): void {
   if (next.width === state.width && next.collapsed === state.collapsed) return;
   state = next;
   try {
-    localStorage.setItem(KEY, JSON.stringify(state));
+    localStorage.setItem(LAYOUT_KEY, JSON.stringify(state));
   } catch {
     // Private mode or full storage: the layout just won't stick.
   }

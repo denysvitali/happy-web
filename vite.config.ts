@@ -24,6 +24,34 @@ function csp(dev: boolean): Plugin {
   };
 }
 
+// The static shell in index.html (src/boot/): its script and stylesheet are
+// small files that load ahead of everything else, and the app's CSS moves below
+// the shell, so the shell paints while the app is still downloading. (Module
+// scripts wait for stylesheets, so the app never renders unstyled.)
+function boot(): Plugin {
+  let base = "/";
+  return {
+    name: "happy-boot",
+    configResolved: (config) => void (base = config.base),
+    transformIndexHtml: {
+      order: "post",
+      handler(html, { bundle }) {
+        if (!bundle) return [{ tag: "script", attrs: { type: "module", src: `${base}src/boot/boot.ts` }, injectTo: "head-prepend" }];
+        const js = Object.values(bundle).find((f) => f.type === "chunk" && f.name === "boot");
+        if (js?.type !== "chunk") throw new Error("the boot script is missing from the bundle");
+        // It runs as a classic script, which cannot import or export.
+        if (js.imports.length || js.exports.length) throw new Error(`src/boot/boot.ts must stay self-contained, but it imports ${js.imports.join(", ")} and exports ${js.exports.join(", ")}`);
+        const css = [...(js.viteMetadata?.importedCss ?? [])];
+        const app: string[] = [];
+        const rest = html.replace(/\s*<link rel="stylesheet"[^>]*>/g, (tag) => (app.push(tag.trim()), ""));
+        if (!css.length || !app.length) throw new Error("the boot or app stylesheet is missing from the bundle");
+        const head = [...css.map((f) => `<link rel="stylesheet" href="${base}${f}">`), `<script src="${base}${js.fileName}"></script>`];
+        return rest.replace(/(\s*)<title>/, (_, nl: string) => `${head.map((t) => nl + t).join("")}${nl}<title>`).replace("</body>", `  ${app.join("\n    ")}\n  </body>`);
+      },
+    },
+  };
+}
+
 // One id per build: the commit in CI, else the build time. Baked into the
 // bundle and written to version.json, which open tabs poll to offer a reload
 // once a newer build is deployed (src/app/version.ts).
@@ -57,10 +85,31 @@ function terminalConnect(): Plugin {
 
 export default defineConfig(({ command }) => ({
   base: process.env.HAPPY_WEB_BASE ?? "/",
-  plugins: [react(), csp(command === "serve"), version(), terminalConnect()],
+  plugins: [react(), csp(command === "serve"), version(), boot(), terminalConnect()],
   define: { __HAPPY_BUILD__: JSON.stringify(BUILD_ID) },
   resolve: { alias: { "@": fileURLToPath(new URL("./src", import.meta.url)) } },
-  build: { target: "es2022", sourcemap: false, assetsInlineLimit: 0 },
+  build: {
+    target: "es2022",
+    sourcemap: false,
+    assetsInlineLimit: 0,
+    rolldownOptions: {
+      input: { index: fileURLToPath(new URL("./index.html", import.meta.url)), boot: fileURLToPath(new URL("./src/boot/boot.ts", import.meta.url)) },
+      output: {
+        // What every start needs, in three files instead of dozens. Libraries
+        // sit apart from our code, so a deploy that only changes the app
+        // leaves them in the browser's cache.
+        codeSplitting: {
+          groups: [
+            // Alone in its chunk, or it could not run as a classic script.
+            { name: "boot", test: /[\\/]src[\\/]boot[\\/]/, priority: 4 },
+            { name: "react", tags: ["$initial"], test: /node_modules[\\/](react|react-dom|scheduler)[\\/]/, priority: 3 },
+            { name: "vendor", tags: ["$initial"], test: /node_modules/, priority: 2 },
+            { name: "app", tags: ["$initial"], test: /[\\/]src[\\/](?!main\.tsx)/, priority: 1 },
+          ],
+        },
+      },
+    },
+  },
   css: { modules: { localsConvention: "camelCaseOnly" } },
   test: {
     include: ["src/**/*.test.ts", "src/**/*.test.tsx"],

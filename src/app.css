@@ -2,18 +2,7 @@
 @media (max-width: 47.99em) { .mantine-visible-from-sm { display: none !important; } }
 @media (min-width: 48em) { .mantine-hidden-from-sm { display: none !important; } }
 
-html, body, #root { height: 100%; }
-body { overflow: hidden; }
-
-/* ---- Base polish ---- */
-body {
-  background: var(--happy-bg);
-  color: var(--happy-label);
-  -webkit-font-smoothing: antialiased;
-  -moz-osx-font-smoothing: grayscale;
-  text-rendering: optimizeLegibility;
-  -webkit-tap-highlight-color: transparent;
-}
+/* ---- Base polish (the page's own box, colours and tokens load first: src/boot/) ---- */
 /* Find in session (CSS Custom Highlight API, painted by chat/find.tsx). */
 ::highlight(happy-find) { background-color: var(--happy-find-match); }
 ::highlight(happy-find-current) { background-color: var(--happy-find-current); color: var(--happy-on-find); }

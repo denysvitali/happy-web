@@ -2,13 +2,29 @@ import { createHashHistory, createRootRoute, createRoute, createRouter, lazyRout
 import { lazy, Suspense } from "react";
 import { useAuth } from "@/app/auth";
 import { BrandMark } from "@/components/brand";
+import { COMPACT_QUERY } from "@/components/shell/nav";
 import { Shell } from "@/components/shell/Shell";
 import shell from "@/components/shell/shell.module.css";
-import { HomeScreen } from "@/routes/home";
 import { NotFoundScreen } from "@/routes/not-found";
 
 // Seen once per browser; its QR encoder should not weigh on every start.
 const LinkScreen = lazy(() => import("@/routes/link").then((m) => ({ default: m.LinkScreen })));
+
+const loadOverview = () => import("@/routes/home");
+const Overview = lazy(() => loadOverview().then((m) => ({ default: m.HomeScreen })));
+
+/** Fetches the overview's code if the first page shows it (phones never do). */
+export function preloadOverview(): void {
+  // A failed load is retried when the page renders.
+  if (router.latestLocation.pathname === "/" && !window.matchMedia(COMPACT_QUERY).matches) loadOverview().catch(() => undefined);
+}
+
+/** Loaded on its own, so the session list next to it paints without waiting for it. */
+const Home = () => (
+  <Suspense fallback={null}>
+    <Overview />
+  </Suspense>
+);
 
 const splash = (
   <div className={shell.splash} aria-busy="true" aria-label="Loading">
@@ -30,7 +46,7 @@ function Gate() {
 
 const rootRoute = createRootRoute({ component: Outlet });
 const authed = createRoute({ getParentRoute: () => rootRoute, id: "authed", component: Gate });
-const home = createRoute({ getParentRoute: () => authed, path: "/", component: HomeScreen });
+const home = createRoute({ getParentRoute: () => authed, path: "/", component: Home });
 const chat = createRoute({
   getParentRoute: () => authed,
   path: "/s/$sessionId",
