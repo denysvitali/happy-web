@@ -27,9 +27,20 @@ export async function deriveKey(master: Uint8Array, usage: string, path: string[
   return i.slice(0, 32);
 }
 
-/** libsodium crypto_box_seed_keypair: sk = SHA-512(seed)[0:32]. */
-export function boxKeyPairFromSeed(seed: Uint8Array): nacl.BoxKeyPair {
-  return nacl.box.keyPair.fromSecretKey(nacl.hash(seed).slice(0, 32));
+/** X25519's base point: a private key's public half is their shared secret. */
+const BASE_POINT = new Uint8Array(32);
+BASE_POINT[0] = 9;
+
+/** The public half of `secret`, off the main thread; null when WebCrypto cannot
+ * say. Bits derived from a non-extractable key, so nothing is ever exported. */
+async function nativePublicKey(secret: CryptoKey): Promise<Uint8Array | null> {
+  try {
+    const base = await crypto.subtle.importKey("raw", BASE_POINT, { name: "X25519" }, false, []);
+    const pub = new Uint8Array(await crypto.subtle.deriveBits({ name: "X25519", public: base }, secret, 256));
+    return pub.length === nacl.box.publicKeyLength ? pub : null;
+  } catch {
+    return null;
+  }
 }
 
 export interface AccountKeys {
@@ -41,11 +52,16 @@ export interface AccountKeys {
   readonly nativeSecret: CryptoKey | null;
 }
 
+/** The content keypair is libsodium's crypto_box_seed_keypair: sk = SHA-512(seed)[0:32].
+ * Every start waits for it, and tweetnacl's X25519 is slow and runs on the main
+ * thread, so WebCrypto computes the public half where it can. */
 export async function deriveAccountKeys(secret: Uint8Array): Promise<AccountKeys> {
   if (secret.length !== 32) throw new Error("master secret must be 32 bytes");
   const seed = await deriveKey(secret, "Happy EnCoder", ["content"]);
-  const content = boxKeyPairFromSeed(seed);
-  return { secret, content, nativeSecret: await importBoxSecret(content.secretKey) };
+  const secretKey = nacl.hash(seed).slice(0, 32);
+  const nativeSecret = await importBoxSecret(secretKey);
+  const publicKey = nativeSecret && (await nativePublicKey(nativeSecret));
+  return { secret, content: publicKey ? { publicKey, secretKey } : nacl.box.keyPair.fromSecretKey(secretKey), nativeSecret };
 }
 
 /**

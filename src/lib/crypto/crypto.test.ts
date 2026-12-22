@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import nacl from "tweetnacl";
 import flutter from "./__fixtures__/flutter-vectors.json";
 import vectors from "./__fixtures__/go-vectors.json";
@@ -55,6 +55,36 @@ describe("go vectors", () => {
   it("matches Go unpadded base64url", () => {
     expect(encodeBase64Url(decodeHex(vectors.base64UrlSampleHex))).toBe(vectors.base64UrlSample);
     expect(encodeHex(decodeBase64Url(vectors.base64UrlSample))).toBe(vectors.base64UrlSampleHex);
+  });
+});
+
+describe("account keypair", () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  it("is the same natively as with tweetnacl, for the vectors and random secrets", async () => {
+    for (const secret of [decodeHex(vectors.masterSecretHex), ...Array.from({ length: 50 }, () => nacl.randomBytes(32))]) {
+      const seed = await deriveKey(secret, "Happy EnCoder", ["content"]);
+      const want = nacl.box.keyPair.fromSecretKey(nacl.hash(seed).slice(0, 32));
+      const slow = vi.spyOn(nacl.box.keyPair, "fromSecretKey");
+      const { content, nativeSecret } = await deriveAccountKeys(secret);
+      expect(slow).not.toHaveBeenCalled();
+      slow.mockRestore();
+      expect(encodeHex(content.publicKey)).toBe(encodeHex(want.publicKey));
+      expect(encodeHex(content.secretKey)).toBe(encodeHex(want.secretKey));
+      expect(nativeSecret!.extractable).toBe(false);
+    }
+  });
+
+  it.each([
+    ["WebCrypto has no X25519", "importKey", () => Promise.reject(new DOMException("no", "NotSupportedError"))],
+    ["deriving fails", "deriveBits", () => Promise.reject(new DOMException("no", "OperationError"))],
+    ["the result has the wrong length", "deriveBits", () => Promise.resolve(new ArrayBuffer(16))],
+  ] as const)("falls back to tweetnacl when %s", async (_, method, fail) => {
+    const real = crypto.subtle[method].bind(crypto.subtle) as (...a: unknown[]) => Promise<unknown>;
+    // Only X25519 fails: the key tree above it is HMAC.
+    vi.spyOn(crypto.subtle, method).mockImplementation(((...a: unknown[]) => (a.some((x) => (x as { name?: string }).name === "X25519") ? fail() : real(...a))) as never);
+    const { content } = await deriveAccountKeys(decodeHex(vectors.masterSecretHex));
+    expect(encodeHex(content.publicKey)).toBe(vectors.contentPublicKeyHex);
   });
 });
 
