@@ -113,6 +113,136 @@ describe("fetchFile", () => {
   });
 });
 
+/** A session process: which RPCs it advertises, and how long each call takes.
+ * Like the real server, a method it lacks reads as `handler_offline`. */
+function agentOf(file: Uint8Array, methods: string[] | "none", opts: { refuse?: boolean } = {}) {
+  const d = daemon(file);
+  const calls: string[] = [];
+  const key = crypto.randomUUID();
+  const agent: NonNullable<FileRpc["agent"]> = {
+    key,
+    call: async (method, params) => {
+      calls.push(method);
+      if (methods === "none" || (method !== "rpc-capabilities" && !methods.includes(method))) throw Object.assign(new Error(method), { code: "handler_offline" });
+      if (method === "rpc-capabilities") return { protocolVersion: 2, methods };
+      if (opts.refuse) return { success: false, error: "not a regular file" };
+      const { path, offset, length } = params as { path: string; offset: number; length: number };
+      expect(path).toBe("/r/x");
+      return { success: true, content: Buffer.from(file.subarray(offset, offset + length)).toString("base64") };
+    },
+  };
+  return { rpc: { ...d.rpc, agent }, calls, bash: d.calls, agent };
+}
+
+describe("chunk reads", () => {
+  const f = bytes(CHUNK_BYTES * 12 + 99);
+  const get = async (rpc: FileRpc) => same(await (await fetchFile(rpc, "/r/x", f.length)).arrayBuffer(), f);
+
+  it("use readFileRange once the session says it has it", async () => {
+    const a = agentOf(f, ["bash", "readFileRange"]);
+    expect(await get(a.rpc)).toBe(true);
+    // The first ones don't wait for the answer.
+    expect(a.bash.length).toBeGreaterThan(0);
+    expect(a.bash.length + a.calls.filter((c) => c === "readFileRange").length).toBe(13);
+    expect(await get(a.rpc)).toBe(true);
+    expect(a.calls.filter((c) => c === "rpc-capabilities")).toHaveLength(1);
+    expect(a.calls.filter((c) => c === "readFileRange").length).toBeGreaterThan(13);
+  });
+
+  it.each([["without readFileRange", ["bash", "readFile"]], ["without rpc-capabilities", "none"]] as const)("never send it to an agent %s, nor ask twice", async (_, methods) => {
+    const a = agentOf(f, methods === "none" ? "none" : [...methods]);
+    expect(await get(a.rpc)).toBe(true);
+    expect(await get(a.rpc)).toBe(true);
+    expect(a.calls).toEqual(["rpc-capabilities"]);
+    expect(a.bash).toHaveLength(26);
+  });
+
+  it("don't wait for a capability answer that never comes", async () => {
+    const a = agentOf(f, "none");
+    a.rpc.agent = { ...a.agent, call: () => new Promise(() => undefined) };
+    expect(await get(a.rpc)).toBe(true);
+  });
+
+  it("ask again after the session dropped", async () => {
+    vi.useFakeTimers();
+    try {
+      const a = agentOf(f, ["bash", "readFile"]);
+      await get(a.rpc);
+      const bash = a.rpc.bash;
+      let drop = true;
+      a.rpc.bash = async (c, stdin) => {
+        if (drop) {
+          drop = false;
+          throw Object.assign(new Error("gone"), { code: "handler_offline" });
+        }
+        return bash(c, stdin);
+      };
+      const done = get(a.rpc);
+      await vi.advanceTimersByTimeAsync(2_000);
+      expect(await done).toBe(true);
+      expect(a.calls).toEqual(["rpc-capabilities", "rpc-capabilities"]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("finish through bash when the call itself keeps failing", async () => {
+    vi.useFakeTimers();
+    try {
+      const a = agentOf(f, ["bash", "readFileRange"]);
+      await get(a.rpc); // learns the capability
+      const call = a.agent.call;
+      let sent = 0;
+      a.agent.call = async (method, params, ms) => {
+        if (method === "rpc-capabilities") return call(method, params, ms);
+        sent++;
+        throw Object.assign(new Error("not registered"), { code: "handler_offline" });
+      };
+      const done = get(a.rpc);
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(await done).toBe(true);
+      expect(sent).toBeLessThanOrEqual(4); // the ones already in flight
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("fall back to bash for the rest of a file the agent refuses", async () => {
+    const a = agentOf(f, ["bash", "readFileRange"], { refuse: true });
+    await get(a.rpc); // learns the capability
+    a.bash.length = 0;
+    expect(await get(a.rpc)).toBe(true);
+    expect(a.bash).toHaveLength(13);
+    expect(a.calls.filter((c) => c === "readFileRange").length).toBeLessThanOrEqual(16);
+  });
+
+  it.each([[20, 8], [3_000, 2]])("taking %i ms settle at %i in flight", async (ms, want) => {
+    vi.useFakeTimers();
+    try {
+      let running = 0;
+      const seen: number[] = [];
+      const d = daemon(bytes(1));
+      const chunk = btoa("\0".repeat(CHUNK_BYTES));
+      const rpc: FileRpc = {
+        ...d.rpc,
+        bash: async () => {
+          seen.push(++running);
+          await new Promise((r) => setTimeout(r, ms));
+          running--;
+          return { success: true, stdout: chunk, stderr: "", error: "", exitCode: 0, stdoutTruncated: false };
+        },
+      };
+      const done = fetchFile(rpc, "/r/x", CHUNK_BYTES * 40);
+      await vi.advanceTimersByTimeAsync(ms * 40);
+      expect((await done).size).toBe(CHUNK_BYTES * 40);
+      expect(Math.max(...seen)).toBe(Math.max(4, want));
+      expect(Math.max(...seen.slice(20, 32))).toBe(want);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
 describe("fetchAnyFile", () => {
   it("never uses the cwd-confined readFile", async () => {
     const f = bytes(1000);

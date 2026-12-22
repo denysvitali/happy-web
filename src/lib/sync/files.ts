@@ -1,12 +1,13 @@
 // Session file browser: the session process's `listDirectory` / `readFile` /
 // `bash` RPCs (happy-cli-go internal/rpc/common_handlers.go), registered by
 // runRemoteSession for every agent (inside the Pod for Kubernetes sessions).
-// Outside the working directory, listings and reads use bash. `readFile` stops at 1 MiB, so larger files stream through `bash` +
-// `dd` in chunks sized to the 1 MiB bash stdout cap; big ones stream to the
+// Outside the working directory, listings and reads use bash. `readFile` stops at 1 MiB, so larger files stream in
+// 768 KiB chunks: `readFileRange` where the session has it, else `bash` + `dd`,
+// whose 1 MiB stdout cap sets the size. Big ones stream to the
 // browser's download manager (streamDownload.ts), else an OPFS temp file, not RAM. Uploads mirror it:
 // `writeFile` for small files, else `dd seek` chunks into a hidden temp file
 // that is size-checked and renamed into place.
-import { encodeBase64 } from "@/lib/crypto/base64";
+import { decodeBase64, encodeBase64 } from "@/lib/crypto/base64";
 import { streamSink } from "./streamDownload";
 import type { SessionItem } from "./account";
 
@@ -28,6 +29,12 @@ export interface FileRpc {
   bash(command: string, stdin: string): Promise<{ success: boolean; stdout: string; stderr: string; error: string; exitCode: number; stdoutTruncated: boolean }>;
   /** `mustBeNew`: fail if the file exists (daemon `expected_hash: ""`). */
   writeFile(path: string, content: string, mustBeNew: boolean): Promise<{ success: boolean; error: string }>;
+  /** The session process itself, for RPCs only newer ones serve (`readFileRange`). */
+  agent?: {
+    /** Session id plus when its process started: a restart may bring another build. */
+    key: string;
+    call(method: string, params: unknown, timeoutMs: number): Promise<unknown>;
+  };
 }
 
 /** Daemon `readFile` cap (fileReadLimitBytes). */
@@ -40,7 +47,12 @@ export const DOWNLOAD_LIMIT = 8 * 1024 ** 3;
 export const SPOOL_FROM = 128 * 1024 * 1024;
 /** Without a writable OPFS, chunks are held in memory: this is the cap. */
 export const MEMORY_DOWNLOAD_LIMIT = 512 * 1024 * 1024;
-const PARALLEL = 4;
+/** Chunks in flight. They share one socket with the chat, so a slow link gets
+ * fewer (its queue would delay everything else) and a fast one more (or it
+ * would sit idle for a round trip). */
+const PARALLEL = { min: 2, start: 4, max: 8 };
+const FAST_CHUNK_MS = 1_000;
+const SLOW_CHUNK_MS = 2_000;
 /** Upload chunk: ~5.6 MB once base64'd and encrypted, well under the
  * server's 16 MiB WebSocket frame. Files up to this size use `writeFile`. */
 export const UPLOAD_CHUNK = 3 * 1024 * 1024;
@@ -120,12 +132,7 @@ export function chunkCommand(index: number): string {
   return `IFS= read -r f && dd if="$f" bs=${CHUNK_BYTES} skip=${index} count=1 2>/dev/null | base64 | tr -d '\\n'`;
 }
 
-function decode(b64: string): Uint8Array<ArrayBuffer> {
-  const bin = atob(b64);
-  const out = new Uint8Array(bin.length);
-  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
-  return out;
-}
+const decode = (b64: string) => decodeBase64(b64) as Uint8Array<ArrayBuffer>;
 
 export class FileError extends Error {}
 
@@ -280,6 +287,11 @@ async function writableSink(handle: FileSystemFileHandle, remove: () => Promise<
 const TRANSIENT = new Set(["timeout", "offline", "handler_offline"]);
 const RETRIES = 10;
 
+function isTransient(e: unknown): boolean {
+  const code = (e as { code?: unknown } | null)?.code;
+  return typeof code === "string" && TRANSIENT.has(code);
+}
+
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 /** Runs `f`, retrying transient RPC failures with backoff (1 s doubling to
@@ -290,46 +302,111 @@ export async function retryTransient<T>(f: () => Promise<T>, signal?: AbortSigna
     try {
       return await f();
     } catch (e) {
-      const code = (e as { code?: unknown }).code;
-      if (attempt >= RETRIES || signal?.aborted || typeof code !== "string" || !TRANSIENT.has(code)) throw e;
+      if (attempt >= RETRIES || signal?.aborted || !isTransient(e)) throw e;
     }
     await wait(delay);
   }
 }
 
-async function fetchChunks<T>(rpc: FileRpc, path: string, size: number, sink: Sink<T>, onProgress?: (done: number) => void, signal?: AbortSignal): Promise<T> {
-  const count = Math.ceil(size / CHUNK_BYTES);
-  let next = 0;
-  let done = 0;
-  const chunk = async (i: number) => {
-    const r = await retryTransient(() => rpc.bash(chunkCommand(i), `${path}\n`), signal);
-    if (!r.success) throw new FileError(r.error || r.stderr || "read failed");
-    if (r.stdoutTruncated) throw new FileError("chunk exceeded the daemon output cap");
-    const bytes = decode(r.stdout);
-    const want = i === count - 1 ? size - i * CHUNK_BYTES : CHUNK_BYTES;
-    if (bytes.length !== want) throw new FileError("the file changed while downloading");
-    await sink.write(i, bytes);
-    done += bytes.length;
-    onProgress?.(done);
-  };
-  const worker = async () => {
-    while (next < count) {
-      if (signal?.aborted) throw new FileError("cancelled");
-      const i = next++;
+/** Which session processes serve `readFileRange`, by `agent.key`. */
+const ranged = new Map<string, boolean>();
+
+/** Asks `rpc-capabilities` once per session process, in the background: until
+ * it answers, and for good if it can't, chunks go through bash. Calling the
+ * RPC blindly would cost an old agent's user 2 s, and the server reports it
+ * just like a session that went offline. */
+function servesRanges(agent: NonNullable<FileRpc["agent"]>): boolean {
+  const known = ranged.get(agent.key);
+  if (known !== undefined) return known;
+  ranged.set(agent.key, false);
+  agent.call("rpc-capabilities", {}, 15_000).then(
+    (r) => {
+      const methods = (r as { methods?: unknown } | null)?.methods;
+      ranged.set(agent.key, Array.isArray(methods) && methods.includes("readFileRange"));
+    },
+    () => undefined,
+  );
+  return false;
+}
+
+/** Reads chunk after chunk of `path`. Once the agent refuses a range or a call
+ * fails, the rest of this file goes through bash, whose answer (or error) is
+ * the one that counts. */
+function chunkReader(rpc: FileRpc, path: string): (index: number) => Promise<Uint8Array<ArrayBuffer>> {
+  const { agent } = rpc;
+  let useRange = true;
+  const read = async (index: number) => {
+    if (agent && useRange && servesRanges(agent)) {
       try {
-        await chunk(i);
+        const r = (await agent.call("readFileRange", { path, offset: index * CHUNK_BYTES, length: CHUNK_BYTES }, 90_000)) as { success?: unknown; content?: unknown } | null;
+        if (r?.success === true && typeof r.content === "string") return decode(r.content);
+        useRange = false;
       } catch (e) {
-        next = count; // stop the other workers
-        sink.fail?.();
+        useRange = false;
         throw e;
       }
     }
+    const r = await rpc.bash(chunkCommand(index), `${path}\n`);
+    if (!r.success) throw new FileError(r.error || r.stderr || "read failed");
+    if (r.stdoutTruncated) throw new FileError("chunk exceeded the daemon output cap");
+    return decode(r.stdout);
   };
-  // Settle every worker before finishing or discarding, so no write lands
-  // after the temp file is gone.
-  const failed = (await Promise.allSettled(Array.from({ length: Math.min(PARALLEL, count) }, worker))).find((r) => r.status === "rejected");
+  return (index) =>
+    read(index).catch((e: unknown) => {
+      // The session may come back as another build: ask again.
+      if (agent && isTransient(e)) ranged.delete(agent.key);
+      throw e;
+    });
+}
+
+async function fetchChunks<T>(rpc: FileRpc, path: string, size: number, sink: Sink<T>, onProgress?: (done: number) => void, signal?: AbortSignal): Promise<T> {
+  const count = Math.ceil(size / CHUNK_BYTES);
+  const read = chunkReader(rpc, path);
+  let next = 0;
+  let done = 0;
+  let running = 0;
+  let limit = PARALLEL.start;
+  let failure: { error: unknown } | undefined;
+  const chunk = async (i: number) => {
+    const asked = performance.now();
+    const bytes = await retryTransient(() => read(i), signal);
+    const took = performance.now() - asked;
+    if (took < FAST_CHUNK_MS) limit = Math.min(limit + 1, PARALLEL.max);
+    else if (took > SLOW_CHUNK_MS) limit = Math.max(limit - 1, PARALLEL.min);
+    const want = i === count - 1 ? size - i * CHUNK_BYTES : CHUNK_BYTES;
+    if (bytes.length !== want) throw new FileError("the file changed while downloading");
+    await sink.write(i, bytes);
+    done += want;
+    onProgress?.(done);
+  };
+  // Resolves once nothing runs any more, so no write lands after the temp
+  // file is gone. A chunk counts as running until the sink took it, which
+  // bounds what is held in memory.
+  await new Promise<void>((settled) => {
+    const fail = (error: unknown) => {
+      failure ??= { error };
+      sink.fail?.();
+    };
+    const pump = () => {
+      while (!failure && running < limit && next < count) {
+        if (signal?.aborted) {
+          fail(new FileError("cancelled"));
+          break;
+        }
+        running++;
+        void chunk(next++)
+          .catch(fail)
+          .finally(() => {
+            running--;
+            pump();
+          });
+      }
+      if (running === 0) settled();
+    };
+    pump();
+  });
   try {
-    if (failed) throw failed.reason;
+    if (failure) throw failure.error;
     return await sink.finish();
   } catch (e) {
     await sink.discard();

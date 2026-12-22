@@ -82,13 +82,15 @@ export function FilesScreen() {
     return () => all.forEach((a) => a.abort());
   }, []);
 
+  const since = session?.meta.lifecycleStateSince;
   const rpc: FileRpc = useMemo(
     () => ({
       readFile: inSession ? (p) => account.readFile(sessionId, p) : undefined,
       bash: (c, stdin) => account.bash(sessionId, c, stdin),
       writeFile: (p, content, mustBeNew) => account.writeFile(sessionId, p, content, mustBeNew),
+      agent: { key: `${sessionId}:${since}`, call: (method, params, ms) => account.rpcJson(sessionId, method, params, ms) },
     }),
-    [account, sessionId, inSession],
+    [account, sessionId, inSession, since],
   );
 
   const list = useQuery({

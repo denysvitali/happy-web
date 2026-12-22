@@ -18,6 +18,7 @@ function readPreview({ account, session }: ImageSession, path: string, signal: A
     readFile: (p) => account.readFile(sessionId, p),
     bash: (c, stdin) => account.bash(sessionId, c, stdin),
     writeFile: () => Promise.reject(new Error("read-only")),
+    agent: { key: `${sessionId}:${session.meta.lifecycleStateSince}`, call: (method, params, ms) => account.rpcJson(sessionId, method, params, ms) },
   };
   // The agent may read outside the session's cwd (agy's brain dir).
   return fetchAnyFile(rpc, path, PREVIEW_LIMIT, signal);
