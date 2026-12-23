@@ -97,7 +97,7 @@ describe("stream previews", () => {
       encrypt: async (v) => JSON.stringify(v),
       decrypt: async (s) => JSON.parse(s),
     };
-    const store = new ChatStore("s1", {} as ApiClient, cipher);
+    const store = new ChatStore("s1", {} as ApiClient, cipher, async () => []);
 
     await store.onStream(JSON.stringify({ role: "agent", content: { type: "acp", data: { type: "message", message: "Checking " } } }));
     await store.onStream(JSON.stringify({ role: "agent", content: { type: "acp", data: { type: "message", message: "Checking files" } } }));

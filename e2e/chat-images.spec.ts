@@ -79,6 +79,49 @@ test("image drafts stay with their session and clear on send", async ({ page }) 
   await expect(remove).toHaveCount(0);
 });
 
+test("images too big for one message are stored in the session and shown from there", async ({ page }) => {
+  const violations = watchCsp(page);
+  const mock = createMock();
+  // Valid PNG, padded past the message cap: decoders ignore what follows IEND.
+  const big = Buffer.concat([TINY_PNG, Buffer.alloc(1_800_000)]);
+  const path = "/tmp/happy-image-Ab12Cd34/image-1.png";
+  let stored = "";
+  await mock.install(page, {
+    rpc: {
+      "s2:bash": (p) => {
+        const { command, stdin } = p as { command: string; stdin: string };
+        const ok = (stdout: string) => ({ success: true, stdout, stderr: "", exitCode: 0 });
+        if (command.includes("mktemp")) {
+          stored = stdin;
+          return ok(path);
+        }
+        if (stdin !== `${path}\n`) return mock.bash(p);
+        return ok(command.includes("wc -c") ? `${TINY_PNG.length}\n1\n` : TINY_PNG.toString("base64"));
+      },
+    },
+  });
+  await linkAndOpen(page, mock);
+  await page.goto("/#/s/s2");
+  await page.getByRole("textbox", { name: "Message" }).fill("Check this screenshot");
+  await page.locator('input[type="file"]').setInputFiles({ name: "big.png", mimeType: "image/png", buffer: big });
+  await page.getByRole("button", { name: "Send", exact: true }).click();
+  await expect.poll(() => mock.sent.length).toBe(1);
+  expect(stored).toBe(`image-1.png\n${big.toString("base64")}`);
+  const { record, localId } = mock.sent[0]!;
+  expect(record).toMatchObject({ content: { type: "text", text: `Check this screenshot\n\n[Image attached by the user, open this file to see it: ${path}]` } });
+
+  // Once the row is on the server, the picture comes from the session.
+  mock.messages.s2 = [{ id: "big", seq: 1, localId, createdAt: Date.now(), content: mock.enc(record) }];
+  mock.sessions.find((s) => s.id === "s2")!.lastSeq = 1;
+  await page.reload();
+  const chat = page.getByRole("region", { name: "Conversation" });
+  await expect(chat.getByText("Check this screenshot")).toBeVisible();
+  await expect(chat.getByRole("button", { name: /^View image/ }).locator("img")).toHaveJSProperty("naturalWidth", 1);
+  await expect(chat.getByText(/happy-image/)).toHaveCount(0);
+  await page.screenshot({ path: "test-results/stored-image.png" });
+  expect(violations).toEqual([]);
+});
+
 test("Antigravity starting pod lists models immediately and supports picture attachments", async ({ page }) => {
   const mock = createMock();
   mock.sessions.unshift({

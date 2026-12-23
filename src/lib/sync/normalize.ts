@@ -3,6 +3,7 @@
 // renders: Claude `output`, `codex`, `acp`/`opencode`/`grok`, `event`, the
 // `session` protocol and user text. Anything else becomes an `unknown` item
 // (shown collapsed) rather than being dropped silently.
+import { imageFilesOf } from "./imageNotes";
 import { acpTool } from "./acpTools";
 import { signInOf, type SignInRequest } from "./signIn";
 
@@ -12,7 +13,7 @@ import { signInOf, type SignInRequest } from "./signIn";
 export type AgentMetadata = Record<string, unknown>;
 
 export type Item =
-  | { kind: "text"; role: "user" | "agent"; text: string; streamId?: string; images?: string[] }
+  | { kind: "text"; role: "user" | "agent"; text: string; streamId?: string; images?: string[]; imageFiles?: string[] }
   | { kind: "thinking"; text: string }
   | { kind: "tool-call"; id: string; name: string; input: unknown; agentId?: string }
   | {
@@ -480,12 +481,14 @@ export function normalizeRecord(record: unknown): Normalized {
   if (record.role === "user") {
     const c = record.content;
     const meta = isObj(record.meta) ? record.meta : {};
-    const text = withoutImageNotes(s(meta.displayText) ?? (isObj(c) && c.type === "text" ? (s(c.text) ?? "") : blocksText(c)));
+    const sent = isObj(c) && c.type === "text" ? (s(c.text) ?? "") : blocksText(c);
+    const text = withoutImageNotes(s(meta.displayText) ?? sent);
     const task = legacyTaskNotification(text);
     if (task) return { role: "user", items: [task] };
     const images = imagesOf(c);
-    if (!text && images.length === 0) return { role: "user", items: [] };
-    return { role: "user", items: [images.length ? { kind: "text", role: "user", text, images } : { kind: "text", role: "user", text }] };
+    const imageFiles = imageFilesOf(sent);
+    if (!text && !images.length && !imageFiles.length) return { role: "user", items: [] };
+    return { role: "user", items: [{ kind: "text", role: "user", text, ...(images.length && { images }), ...(imageFiles.length && { imageFiles }) }] };
   }
   if (record.role === "session") {
     const ev = isObj(record.ev) ? record.ev : isObj(record.event) ? record.event : undefined;

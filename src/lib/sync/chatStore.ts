@@ -1,6 +1,7 @@
 // Live chat for one open session: tail load, forward catch-up from the last
 // seen seq, socket messages, previews and sends. All loads are serialized so
 // overlapping triggers (reconnect + gap + send) coalesce.
+import { MAX_MESSAGE_CONTENT, withImageFiles, type ImageData } from "./imageNotes";
 import type { ApiClient } from "../api/client";
 import type { MessageRow } from "../api/schemas";
 import type { Cipher } from "../crypto/cipher";
@@ -40,10 +41,7 @@ export interface ChatMeta {
 export type ContextSnapshot = ContextUsage & { seq: number };
 
 /** An attached image: an Anthropic base64 `image` block. */
-export interface OutgoingImage {
-  mime: string;
-  data: string;
-}
+export type OutgoingImage = ImageData;
 
 /** The decrypted user record `send()` writes. Plain text keeps the legacy
  * single-block shape (the daemon special-cases it for slash commands); with
@@ -89,6 +87,8 @@ export class ChatStore {
     readonly sessionId: string,
     private readonly api: ApiClient,
     private readonly cipher: Cipher,
+    /** Writes images into the session, returning their paths. */
+    private readonly storeImages: (images: readonly OutgoingImage[]) => Promise<string[]>,
   ) {}
 
   private serial(fn: () => Promise<void>): Promise<void> {
@@ -286,7 +286,11 @@ export class ChatStore {
         "chat.send",
         { attributes: { "happy.component": "chat", "happy.session.id": this.sessionId, "happy.chat.images": images.length } },
         async (span) => {
-          const content = await this.cipher.encrypt(userRecord(text, opts, images));
+          let content = await this.cipher.encrypt(userRecord(text, opts, images));
+          if (content.length > MAX_MESSAGE_CONTENT && images.length) {
+            content = await this.cipher.encrypt(userRecord(withImageFiles(text, await this.storeImages(images)), opts));
+          }
+          if (content.length > MAX_MESSAGE_CONTENT) throw new Error("This message is too long to send");
           await this.api.sendMessage(this.sessionId, content, localId, span.context);
         },
       );

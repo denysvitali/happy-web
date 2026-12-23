@@ -200,7 +200,7 @@ export interface ToolBlock {
 export const TASK_TERMINAL: ReadonlySet<string> = new Set(["completed", "failed", "stopped", "killed", "cancelled", "canceled"]);
 
 export type Block =
-  | { type: "user"; key: string; text: string; images?: string[] | undefined; pending?: "sending" | "failed"; at?: number | undefined }
+  | { type: "user"; key: string; text: string; images?: string[] | undefined; /** Paths in the session. */ imageFiles?: string[] | undefined; pending?: "sending" | "failed"; at?: number | undefined }
   | { type: "text"; key: string; text: string; streaming?: boolean; at?: number | undefined; model?: string | undefined }
   | { type: "thinking"; key: string; text: string; at?: number | undefined }
   | { type: "event"; key: string; text: string; at?: number | undefined }
@@ -535,7 +535,7 @@ export class ChatViewer {
         this.push(
           parent,
           item.role === "user"
-            ? { type: "user", key, text: item.text, ...(item.images ? { images: item.images } : {}), at }
+            ? { type: "user", key, text: item.text, ...(item.images ? { images: item.images } : {}), ...(item.imageFiles ? { imageFiles: item.imageFiles } : {}), at }
             : { type: "text", key, text: item.text, at, ...(model ? { model } : {}) },
         );
         break;

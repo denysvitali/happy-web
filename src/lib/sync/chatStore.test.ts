@@ -3,6 +3,8 @@ import type { ApiClient } from "../api/client";
 import type { MessageRow } from "../api/schemas";
 import type { Cipher } from "../crypto/cipher";
 import { ChatStore } from "./chatStore";
+import { MAX_MESSAGE_CONTENT } from "./imageNotes";
+import { normalizeRecord } from "./normalize";
 
 const row = (seq: number): MessageRow => ({ id: `m${seq}`, seq, content: "x", localId: null, createdAt: seq });
 const range = (from: number, to: number) => Array.from({ length: to - from + 1 }, (_, i) => from + i);
@@ -21,6 +23,7 @@ function fakeApi(total: number, perPage: number, failCalls: number[] = []) {
 }
 
 const cipher = { decrypt: async () => ({ role: "agent", content: { type: "text", text: "hi" } }) } as unknown as Cipher;
+const noImages = () => Promise.reject(new Error("no images expected"));
 const seqs = (s: ChatStore) => s.state.get().messages.map((m) => m.seq);
 
 /** Resolves once the store's serialized work (incl. backfill steps) is idle. */
@@ -31,7 +34,7 @@ async function settle(store: ChatStore) {
 describe("ChatStore", () => {
   it("open shows the newest messages first, then prepends older chunks down to 200", async () => {
     const { api } = fakeApi(250, 20);
-    const store = new ChatStore("s", api, cipher);
+    const store = new ChatStore("s", api, cipher, noImages);
     const snapshots: number[][] = [];
     store.state.subscribe(() => snapshots.push(seqs(store)));
     await store.open(250);
@@ -47,7 +50,7 @@ describe("ChatStore", () => {
 
   it("catch-up resumes an initial load that failed midway", async () => {
     const { api } = fakeApi(10, 4, [2]);
-    const store = new ChatStore("s", api, cipher);
+    const store = new ChatStore("s", api, cipher, noImages);
     await store.open(10);
     expect(seqs(store)).toEqual(range(1, 4));
     expect(store.meta.get().error).toMatch(/stalled/);
@@ -60,7 +63,7 @@ describe("ChatStore", () => {
   it("recovers a socket jump from the last covered seq even after a failed gap fetch", async () => {
     const { api, getMessages } = fakeApi(13, 20, [1]);
     getMessages.mockResolvedValueOnce({ messages: range(1, 10).map(row), hasMore: false });
-    const store = new ChatStore("s", api, cipher);
+    const store = new ChatStore("s", api, cipher, noImages);
     await store.open(10);
     await store.onSocketMessage(row(13));
     expect(seqs(store)).toEqual([...range(1, 10), 13]);
@@ -80,7 +83,7 @@ describe("ChatStore", () => {
     getMessages.mockImplementationOnce(() => new Promise((resolve) => {
       finish = () => resolve({ messages: range(1, 10).map(row), hasMore: false });
     }));
-    const store = new ChatStore("s", api, cipher);
+    const store = new ChatStore("s", api, cipher, noImages);
     const opening = store.open(10);
     await vi.waitFor(() => expect(getMessages).toHaveBeenCalledOnce());
     await store.onSocketMessage(row(11));
@@ -98,7 +101,7 @@ describe("ChatStore", () => {
       messages: [12, 95].filter((seq) => seq > after).map(row),
       hasMore: false,
     }));
-    const store = new ChatStore("s", api, cipher);
+    const store = new ChatStore("s", api, cipher, noImages);
     await store.open(450);
     await settle(store);
     expect(store.meta.get()).toEqual({ loading: false, firstSeq: 251 });
@@ -114,7 +117,7 @@ describe("ChatStore", () => {
 
   it("does not skip older rows when byte caps split a range over 100 pages", async () => {
     const { api } = fakeApi(400, 1);
-    const store = new ChatStore("s", api, cipher);
+    const store = new ChatStore("s", api, cipher, noImages);
     await store.open(400);
     await settle(store);
     await store.loadOlder();
@@ -125,7 +128,7 @@ describe("ChatStore", () => {
     const { api, getMessages } = fakeApi(105, 1);
     getMessages.mockResolvedValueOnce({ messages: [row(1)], hasMore: true })
       .mockResolvedValueOnce({ messages: [row(1)], hasMore: true });
-    const store = new ChatStore("s", api, cipher);
+    const store = new ChatStore("s", api, cipher, noImages);
     await store.open(undefined);
     expect(store.meta.get().error).toBe("Message history did not advance");
     await store.catchUp();
@@ -135,7 +138,7 @@ describe("ChatStore", () => {
 
   it("stops on a non-advancing page and keeps its retry boundary", async () => {
     const { api, getMessages } = fakeApi(400, 200);
-    const store = new ChatStore("s", api, cipher);
+    const store = new ChatStore("s", api, cipher, noImages);
     await store.open(400);
     await settle(store);
     getMessages.mockResolvedValueOnce({ messages: [], hasMore: true });
@@ -148,7 +151,7 @@ describe("ChatStore", () => {
 
   it("a failed backfill stops loading and leaves Load earlier to the user", async () => {
     const { api } = fakeApi(100, 100, [2]);
-    const store = new ChatStore("s", api, cipher);
+    const store = new ChatStore("s", api, cipher, noImages);
     await store.open(100);
     await settle(store);
     expect(seqs(store)).toEqual(range(71, 100));
@@ -161,7 +164,7 @@ describe("ChatStore", () => {
 
   it("loadOlder gathers split pages and prepends them at once", async () => {
     const { api } = fakeApi(450, 70);
-    const store = new ChatStore("s", api, cipher);
+    const store = new ChatStore("s", api, cipher, noImages);
     await store.open(450);
     await settle(store);
     const updates = vi.fn();
@@ -170,5 +173,52 @@ describe("ChatStore", () => {
     expect(updates).toHaveBeenCalledTimes(1);
     expect(seqs(store)).toEqual(range(51, 450));
     expect(store.meta.get().firstSeq).toBe(51);
+  });
+});
+
+describe("ChatStore images", () => {
+  const image = (size: number) => ({ mime: "image/png", data: "A".repeat(size) });
+  function setup(stored = async (_images: readonly unknown[]) => ["/tmp/happy-image-a1/image-1.png"]) {
+    const sent: { content: string; localId: string }[] = [];
+    const api = {
+      getMessages: async () => ({ messages: [], hasMore: false }),
+      sendMessage: async (_id: string, content: string, localId: string) => void sent.push({ content, localId }),
+    } as unknown as ApiClient;
+    const store = vi.fn(stored);
+    const plain = { encrypt: async (v: unknown) => JSON.stringify(v) } as unknown as Cipher;
+    return { sent, store, chat: new ChatStore("s", api, plain, store) };
+  }
+
+  it("sends what fits inline and names stored files for the rest", async () => {
+    const { sent, store, chat } = setup();
+    await chat.send("look", undefined, [image(1000)]);
+    expect(store).not.toHaveBeenCalled();
+    expect((JSON.parse(sent[0]!.content) as { content: { type: string }[] }).content.map((b) => b.type)).toEqual(["text", "image"]);
+
+    await chat.send("look", undefined, [image(MAX_MESSAGE_CONTENT)]);
+    const record: unknown = JSON.parse(sent[1]!.content);
+    expect(record).toMatchObject({ content: { type: "text", text: expect.stringMatching(/^look\n\n\[Image .*: \/tmp\/happy-image-a1\/image-1\.png\]$/) as string } });
+    expect(normalizeRecord(record).items).toEqual([{ kind: "text", role: "user", text: "look", imageFiles: ["/tmp/happy-image-a1/image-1.png"] }]);
+  });
+
+  it("keeps the images of a failed send for the retry, under the same localId", async () => {
+    let up = false;
+    const { sent, chat } = setup(async () => {
+      if (!up) throw new Error("asleep");
+      return ["/tmp/happy-image-a1/image-1.png"];
+    });
+    await expect(chat.send("", undefined, [image(MAX_MESSAGE_CONTENT)])).rejects.toThrow("asleep");
+    const failed = chat.state.get().pending[0]!;
+    expect(failed).toMatchObject({ failed: true, images: [expect.any(String)] });
+    expect(sent).toEqual([]);
+    up = true;
+    await chat.retry(failed.localId);
+    expect(sent.map((m) => m.localId)).toEqual([failed.localId]);
+  });
+
+  it("refuses text the server would reject", async () => {
+    const { sent, chat } = setup();
+    await expect(chat.send("x".repeat(MAX_MESSAGE_CONTENT))).rejects.toThrow("too long");
+    expect(sent).toEqual([]);
   });
 });

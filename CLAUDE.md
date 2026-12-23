@@ -227,3 +227,5 @@ Server wins over Flutter; record every discrepancy in README.md.
   a link's Download goes through `components/files/downloads.ts`, whatever the size.
 - Image attachments follow happy_flutter: user content becomes a block array with base64
   `image` blocks (≤1568px, ≤3.4 MB base64); Har/OpenCode are text-only.
+  A message over the server's 2 MiB cap has its images written to `/tmp` in the session instead
+  and only names the paths (`lib/sync/imageFiles.ts`); that needs a running session.

@@ -18,6 +18,7 @@ import { SignInCard } from "./signin";
 import { MessageActions } from "./actions";
 import { AgentCard } from "./tools/agent";
 import { titleOf, viewFor } from "./tools/registry";
+import { SessionImage } from "./tools/sessionImage";
 import { Glyph, StepsGroup, ThinkingStep, ToolCard } from "./tools/tool-card";
 import { WorkGroup } from "./work";
 import { useFold } from "./reveal";
@@ -77,6 +78,11 @@ function UserMessage({ b }: { b: Extract<Block, { type: "user" }> }) {
     <div className={classes.userRow} data-bkey={b.key}>
       <div className={`${classes.userInner} ${classes.hoverable}`} tabIndex={-1}>
         {b.images && <ImageStrip images={b.images} align="end" />}
+        {b.imageFiles && (
+          <div className={classes.images} data-align="end">
+            {b.imageFiles.map((path) => <SessionImage key={path} path={path} />)}
+          </div>
+        )}
         {b.text && (
           <div className={classes.user} data-pending={b.pending}>
             <div className={classes.userText} data-clamped={long && !open ? true : undefined}>

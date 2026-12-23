@@ -31,6 +31,8 @@ import { parseStartupResumeReply } from "./startupResume";
 import { FolderSync } from "./folderSync";
 import { FOLDERS_KV_KEY, forgetSession } from "./folders";
 import { fileType, type FileEntry } from "./files";
+import { storeImages } from "./imageFiles";
+import type { ImageData } from "./imageNotes";
 import { decodeAccountSettings, EMPTY_SETTINGS, type AccountSettings, type ProviderSpawn } from "./profiles";
 import { buildProviderSwitchRequest, buildSpawnRequest, newSessionId, parseRepoBranchesReply, type RepoBranches, type SpawnOptions } from "./spawn";
 import { InboxTriage, localTriageStorage } from "./inbox";
@@ -1047,7 +1049,7 @@ export class Account {
       // A concurrent open may have won the await; share its store.
       entry = this.chats.get(session.id);
       if (!entry) {
-        entry = { store: new ChatStore(session.id, this.api, cipher), refs: 0 };
+        entry = { store: new ChatStore(session.id, this.api, cipher, (images) => this.storeImages(session.id, images)), refs: 0 };
         this.chats.set(session.id, entry);
         void entry.store.open(session.lastSeq);
         if (!session.agentStateLoaded) void this.loadAgentState(session.id);
@@ -1224,6 +1226,14 @@ export class Account {
 
   bash(sessionId: string, command: string, stdin: string, cwd?: string) {
     return this.rpc(sessionId, "bash", (p) => [p.BashRequestSchema, p.BashResponseSchema], { command, stdin, cwd, timeout: 60_000 }, 90_000, true);
+  }
+
+  /** Only a running session can take files, and only a message wakes a paused one. */
+  private async storeImages(sessionId: string, images: readonly ImageData[]): Promise<string[]> {
+    if (!this.findSession(sessionId)?.active && !this.spawning.get().has(sessionId)) {
+      throw new Error("These images need a running session. Send a text message to wake it, then retry.");
+    }
+    return storeImages((c, stdin) => this.bash(sessionId, c, stdin), images);
   }
 
   /** Default branch, branches and (with `ref`) whether `ref` resolves, via
