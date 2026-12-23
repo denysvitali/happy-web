@@ -10,6 +10,9 @@ import { normalizeApiPath, tracer, type SpanContext } from "../trace/tracer";
  * slow link mid-download (a 200-message page can be ~1 MB). */
 export const DEFAULT_HTTP_TIMEOUT_MS = 20_000;
 
+/** `retryAfterMs` for message reads: the server answers them in milliseconds. */
+export const READ_RETRY_AFTER_MS = 5_000;
+
 /** Requests to one origin share a connection, so on a slow link an answer waits
  * behind the ones ahead of it. Bytes for any request therefore count as
  * progress for all of them: giving up on a queued answer and asking again only
@@ -54,6 +57,12 @@ export interface RequestOptions {
   query?: Record<string, string | number | boolean | undefined>;
   signal?: AbortSignal | undefined;
   timeoutMs?: number | undefined;
+  /** Silence allowed on every attempt but the last. Idempotent reads only: a
+   * lost answer is asked for again soon, and the last attempt still has the
+   * patience a slow link needs. */
+  retryAfterMs?: number | undefined;
+  /** Lets the request outlive the page (browsers cap such bodies at 64 KiB). */
+  keepalive?: boolean | undefined;
   traceParent?: SpanContext | undefined;
   /** Extra attempts after a timeout, network error or 502/503/504. Default: 1 for
    * GET (idempotent), 0 otherwise. */
@@ -101,7 +110,8 @@ export async function requestJson(baseUrl: string, path: string, opts: RequestOp
   let left = opts.retries ?? (method === "GET" ? 1 : 0);
   for (;;) {
     try {
-      return await attempt(baseUrl, path, method, opts);
+      const timeoutMs = left > 0 && opts.retryAfterMs ? opts.retryAfterMs : (opts.timeoutMs ?? DEFAULT_HTTP_TIMEOUT_MS);
+      return await attempt(baseUrl, path, method, opts, timeoutMs);
     } catch (err) {
       if (left <= 0 || opts.signal?.aborted || !isTransient(err)) throw err;
       left--;
@@ -110,13 +120,12 @@ export async function requestJson(baseUrl: string, path: string, opts: RequestOp
   }
 }
 
-async function attempt(baseUrl: string, path: string, method: string, opts: RequestOptions): Promise<unknown> {
+async function attempt(baseUrl: string, path: string, method: string, opts: RequestOptions, timeoutMs: number): Promise<unknown> {
   const url = new URL(path, baseUrl);
   for (const [k, v] of Object.entries(opts.query ?? {})) {
     if (v !== undefined) url.searchParams.set(k, String(v));
   }
   const normalizedPath = normalizeApiPath(url.pathname);
-  const timeoutMs = opts.timeoutMs ?? DEFAULT_HTTP_TIMEOUT_MS;
   const span = tracer.startSpan(`${method} ${normalizedPath}`, {
     kind: "client",
     parent: opts.traceParent,
@@ -168,6 +177,7 @@ async function attempt(baseUrl: string, path: string, method: string, opts: Requ
       headers,
       body: opts.body === undefined ? null : JSON.stringify(opts.body),
       signal: ctrl.signal,
+      keepalive: opts.keepalive ?? false,
       credentials: "omit",
       // The server answers `Cache-Control: no-store`. Never ask for it here:
       // any other cache mode makes Chromium skip its CORS preflight cache too,

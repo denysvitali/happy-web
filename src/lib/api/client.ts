@@ -1,6 +1,6 @@
 import { z } from "zod/mini";
 import type { SpanContext } from "../trace/tracer";
-import { HttpError, requestJson, type RequestOptions } from "./http";
+import { HttpError, READ_RETRY_AFTER_MS, requestJson, type RequestOptions } from "./http";
 import {
   accountSettingsResponse,
   activeSessionsResponse,
@@ -168,7 +168,7 @@ export class ApiClient {
   async getMessages(sessionId: string, afterSeq: number, limit = 200, signal?: AbortSignal, traceParent?: SpanContext): Promise<MessagePage> {
     const query = { sessionId, afterSeq: Math.max(0, afterSeq), limit, maxBytes: MESSAGE_PAGE_BYTES };
     // An open chat waits for this: never make it find out about an old server.
-    const res = this.queryKnown ? await this.query(messagesQueryResponse, "messages", { queries: [query] }, { signal, traceParent }) : null;
+    const res = this.queryKnown ? await this.query(messagesQueryResponse, "messages", { queries: [query] }, { signal, traceParent, retryAfterMs: READ_RETRY_AFTER_MS }) : null;
     const page = res?.results[0];
     if (page?.status === 200) return page;
     // Not known to have the route, or a failed page: the GET retries it or says why.
@@ -176,6 +176,7 @@ export class ApiClient {
       query: { after_seq: Math.max(0, afterSeq), limit, max_bytes: MESSAGE_PAGE_BYTES },
       signal,
       traceParent,
+      retryAfterMs: READ_RETRY_AFTER_MS,
     });
   }
 
@@ -186,7 +187,7 @@ export class ApiClient {
     while (todo.length) {
       const batch = todo.slice(0, QUERY_BATCH);
       const body = { queries: batch.map(({ sessionId, afterSeq, limit }) => ({ sessionId, afterSeq, limit, maxBytes: MESSAGE_PAGE_BYTES })) };
-      const res = await this.query(messagesQueryResponse, "messages", body);
+      const res = await this.query(messagesQueryResponse, "messages", body, { retryAfterMs: READ_RETRY_AFTER_MS });
       if (!res) break;
       // The server skips what no longer fits its answer; the first always does.
       const skipped = batch.filter((_, i) => i > 0 && res.results[i]?.skipped);
@@ -252,10 +253,10 @@ export class ApiClient {
    * winning entry from the 409 body: a deleted key keeps its version but
    * answers GET with 404, so callers must retry from this, not a re-read.
    */
-  async putKv(key: string, value: string, version: number): Promise<KvWrite> {
+  async putKv(key: string, value: string, version: number, opts: Pick<RequestOptions, "keepalive"> = {}): Promise<KvWrite> {
     try {
       const res = kvMutateResponse.parse(
-        await requestJson(this.baseUrl, "/v1/kv", { method: "POST", token: this.token, body: { mutations: [{ key, value, version }] } }),
+        await requestJson(this.baseUrl, "/v1/kv", { ...opts, method: "POST", token: this.token, body: { mutations: [{ key, value, version }] } }),
       );
       return { ok: true, version: res.results?.find((r) => r.key === key)?.version ?? version + 1 };
     } catch (err) {

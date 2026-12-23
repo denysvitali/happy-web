@@ -169,6 +169,39 @@ describe("requestJson", () => {
     expect(calls).toBe(2);
   });
 
+  it("asks again soon for a lost read, then waits the full timeout", async () => {
+    const started: number[] = [];
+    const t0 = Date.now();
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((_url: URL, init?: RequestInit) => {
+        started.push(Date.now() - t0);
+        return new Promise<Response>((_resolve, reject) => {
+          init?.signal?.addEventListener("abort", () => reject(new DOMException("aborted", "AbortError")));
+        });
+      }),
+    );
+    const err = requestJson("https://h.example", "/v3/query/messages", { method: "POST", body: {}, retries: 1, retryAfterMs: 5_000 }).catch((e: unknown) => e);
+    await vi.advanceTimersByTimeAsync(5_750);
+    expect(started).toHaveLength(2);
+    expect(started[1]).toBeLessThanOrEqual(5_750);
+    let done = false;
+    void err.then(() => (done = true));
+    await vi.advanceTimersByTimeAsync(19_000);
+    expect(done).toBe(false); // a slow link's last attempt is not cut short
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(await err).toBeInstanceOf(TimeoutError);
+
+    // A write is never sent twice, nor given up on early.
+    started.length = 0;
+    const write = requestJson("https://h.example", "/v1/x", { body: {}, retryAfterMs: 5_000 }).catch((e: unknown) => e);
+    await vi.advanceTimersByTimeAsync(19_000);
+    expect(started).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(await write).toBeInstanceOf(TimeoutError);
+    expect(started).toHaveLength(1);
+  });
+
   it("retries a GET once on 503 but never a POST", async () => {
     const fetchMock = vi.fn(async () => new Response("{}", { status: 503 }));
     vi.stubGlobal("fetch", fetchMock);
