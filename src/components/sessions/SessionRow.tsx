@@ -57,7 +57,6 @@ export const SessionRow = memo(function SessionRow({ view, depth, inProject, bad
   const actions = useSessionActions();
   const meta = metaLine(v, { inProject });
   const subline = v.statusLine || meta;
-  const gitTag = v.gitDirty > 0 || v.gitAhead > 0 ? [v.gitDirty > 0 ? `+${v.gitDirty}` : "", v.gitAhead > 0 ? `↑${v.gitAhead}` : ""].filter(Boolean).join(" ") : "";
   // Blocked on an approval is not "thinking", whatever the ephemeral says.
   const thinking = v.status === "thinking" && !v.attention;
   return (
@@ -116,7 +115,6 @@ export const SessionRow = memo(function SessionRow({ view, depth, inProject, bad
               <span className={classes.rowMeta} title={subline} data-summary={v.statusLine ? true : undefined}>
                 {v.attention?.text || subline || " "}
               </span>
-              {gitTag && <span className={classes.gitTag} title={`${v.gitDirty} uncommitted, ${v.gitAhead} unpushed`}>{gitTag}</span>}
               {v.attention?.kind === "approval" && <AttentionBadge count={v.pending} />}
               <PodBadge pod={v.pod} />
               <UnreadBadge label={v.unread} />
