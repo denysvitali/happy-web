@@ -169,7 +169,11 @@ export class ChatStore {
           this.meta.set({ loading: older, firstSeq: this.tail + 1 });
           if (older) void this.backfill();
         } else if (this.meta.get().error) {
-          this.meta.update((m) => ({ ...m, error: undefined }));
+          // A backfill that failed left a hole at the top: resume it.
+          const { loading, firstSeq } = this.meta.get();
+          const resume = !loading && firstSeq - 1 > (this.start ?? 0);
+          this.meta.update((m) => ({ ...m, loading: loading || resume, error: undefined }));
+          if (resume) void this.backfill();
         }
       });
     });
@@ -186,7 +190,8 @@ export class ChatStore {
   }
 
   /** One CHUNK of the initial window per serialized step, so catch-ups and
-   * sends interleave with it. A failure stops it; "Load earlier" remains. */
+   * sends interleave with it. A failure stops it until the next catch-up or
+   * "Load earlier". */
   private backfill(): Promise<void> {
     return this.serial(async () => {
       const first = this.meta.get().firstSeq;

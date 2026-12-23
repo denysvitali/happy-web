@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { tracer } from "../trace/tracer";
-import { HttpError, requestJson, TimeoutError } from "./http";
+import { HttpError, MAX_QUEUED_MS, requestJson, TimeoutError } from "./http";
 
 describe("requestJson", () => {
   beforeEach(() => {
@@ -110,6 +110,45 @@ describe("requestJson", () => {
     const caught = p.catch((e: unknown) => e);
     await vi.advanceTimersByTimeAsync(6_000);
     expect(await caught).toBeInstanceOf(TimeoutError);
+  });
+
+  /** `/big` downloads one chunk every 4 s; anything else never answers. */
+  function sharedLink(chunks: number) {
+    const big = slowBody(["[1", ...Array<string>(chunks - 2).fill(",1"), "]"], 4_000);
+    const hung = (_url: URL, init?: RequestInit) =>
+      new Promise<Response>((_resolve, reject) => {
+        init?.signal?.addEventListener("abort", () => reject(new DOMException("aborted", "AbortError")));
+      });
+    vi.stubGlobal("fetch", (url: URL, init?: RequestInit) => (url.pathname === "/big" ? big : hung)(url, init));
+  }
+
+  it("does not give up on an answer queued behind another download", async () => {
+    sharedLink(5);
+    const big = requestJson("https://h.example", "/big", { timeoutMs: 5_000 });
+    let failed = false;
+    const queued = requestJson("https://h.example", "/small", { timeoutMs: 5_000, retries: 0 }).catch((e: unknown) => {
+      failed = true;
+      return e;
+    });
+    const elsewhere = requestJson("https://other.example", "/small", { timeoutMs: 5_000, retries: 0 }).catch((e: unknown) => e);
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(await elsewhere).toBeInstanceOf(TimeoutError);
+    await vi.advanceTimersByTimeAsync(16_000);
+    await big;
+    expect(failed).toBe(false);
+    // The link is silent now, so the usual timeout applies again.
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(await queued).toBeInstanceOf(TimeoutError);
+  });
+
+  it("gives up on a lost request even while others keep downloading", async () => {
+    sharedLink(60);
+    const big = requestJson("https://h.example", "/big", { timeoutMs: 5_000 });
+    const lost = requestJson("https://h.example", "/small", { timeoutMs: 5_000, retries: 0 }).catch((e: unknown) => e);
+    await vi.advanceTimersByTimeAsync(MAX_QUEUED_MS);
+    expect(await lost).toBeInstanceOf(TimeoutError);
+    await vi.advanceTimersByTimeAsync(240_000);
+    await big;
   });
 
   it("retries a GET once after a timeout (rollout routed it to a dying pod)", async () => {

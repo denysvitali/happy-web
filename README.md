@@ -176,7 +176,8 @@ handshake stalls past its deadline (2.5 s, doubling per consecutive stall up to 
 iOS opened before its network/VPN woke never recovers, so it is replaced, not waited out). Burst wake
 events coalesce only onto a handshake actually in flight; a wake while socket.io waits out its
 backoff (iOS fails every dial instantly while the app is hidden) dials at once. HTTP calls carry a 20 s client timeout so
-half-open HTTP/2 connections fail fast and retry instead of wedging session sync.
+half-open HTTP/2 connections fail fast and retry instead of wedging session sync. It bounds silence on
+the whole connection: an answer queued behind another download is not given up and asked for again.
 
 **Tracing** (`src/lib/trace/tracer.ts`): every API request injects a W3C `traceparent`
 header so `happy-server` links backend spans to the browser action. Set

@@ -10,6 +10,20 @@ import { normalizeApiPath, tracer, type SpanContext } from "../trace/tracer";
  * slow link mid-download (a 200-message page can be ~1 MB). */
 export const DEFAULT_HTTP_TIMEOUT_MS = 20_000;
 
+/** Requests to one origin share a connection, so on a slow link an answer waits
+ * behind the ones ahead of it. Bytes for any request therefore count as
+ * progress for all of them: giving up on a queued answer and asking again only
+ * makes the queue longer. This caps how long a request may live on the others'
+ * progress alone, in case its own backend is gone. */
+export const MAX_QUEUED_MS = 120_000;
+
+/** Per origin: tells each request in flight that the connection is alive. */
+const inFlight = new Map<string, Set<() => void>>();
+
+function connectionProgress(origin: string): void {
+  for (const alive of inFlight.get(origin) ?? []) alive();
+}
+
 export class HttpError extends Error {
   constructor(
     readonly status: number,
@@ -128,9 +142,12 @@ async function attempt(baseUrl: string, path: string, method: string, opts: Requ
     else opts.signal.addEventListener("abort", onCallerAbort, { once: true });
   }
   let timer: ReturnType<typeof setTimeout> | undefined;
+  let lastOwn = Date.now();
   // Re-armed on every body chunk, so only a stalled transfer times out.
   const arm = () => {
     if (timeoutMs <= 0) return;
+    const queued = Date.now() - lastOwn;
+    if (queued > 0 && queued + timeoutMs > MAX_QUEUED_MS) return;
     clearTimeout(timer);
     timer = setTimeout(() => {
       timedOut = true;
@@ -138,6 +155,12 @@ async function attempt(baseUrl: string, path: string, method: string, opts: Requ
     }, timeoutMs);
   };
   arm();
+  const progress = () => {
+    lastOwn = Date.now();
+    connectionProgress(url.origin);
+  };
+  const peers = inFlight.get(url.origin) ?? new Set();
+  inFlight.set(url.origin, peers.add(arm));
 
   try {
     const res = await fetch(url, {
@@ -152,6 +175,7 @@ async function attempt(baseUrl: string, path: string, method: string, opts: Requ
       cache: "default",
       referrerPolicy: "no-referrer",
     });
+    progress();
     span.setAttribute("http.response.status_code", res.status);
     if (!res.ok) {
       let detail = "";
@@ -167,7 +191,7 @@ async function attempt(baseUrl: string, path: string, method: string, opts: Requ
       span.recordError(err);
       throw err;
     }
-    const out = res.status === 204 ? null : (JSON.parse(await readBody(res, arm)) as unknown);
+    const out = res.status === 204 ? null : (JSON.parse(await readBody(res, progress)) as unknown);
     span.setOk();
     return out;
   } catch (err) {
@@ -181,6 +205,7 @@ async function attempt(baseUrl: string, path: string, method: string, opts: Requ
     throw err;
   } finally {
     clearTimeout(timer);
+    peers.delete(arm);
     opts.signal?.removeEventListener("abort", onCallerAbort);
     span.end();
   }

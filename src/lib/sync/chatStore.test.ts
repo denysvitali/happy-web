@@ -149,7 +149,7 @@ describe("ChatStore", () => {
     expect(seqs(store)).toEqual(range(1, 400));
   });
 
-  it("a failed backfill stops loading and leaves Load earlier to the user", async () => {
+  it("Load earlier fills in after a failed backfill", async () => {
     const { api } = fakeApi(100, 100, [2]);
     const store = new ChatStore("s", api, cipher, noImages);
     await store.open(100);
@@ -160,6 +160,19 @@ describe("ChatStore", () => {
     await store.loadOlder();
     expect(seqs(store)).toEqual(range(1, 100));
     expect(store.meta.get().firstSeq).toBe(1);
+  });
+
+  it("catch-up resumes a backfill that failed", async () => {
+    const { api } = fakeApi(100, 100, [2]);
+    const store = new ChatStore("s", api, cipher, noImages);
+    await store.open(100);
+    await settle(store);
+    expect(store.meta.get()).toMatchObject({ loading: false, firstSeq: 71 });
+
+    await store.catchUp();
+    await settle(store);
+    expect(seqs(store)).toEqual(range(1, 100));
+    expect(store.meta.get()).toEqual({ loading: false, firstSeq: 1 });
   });
 
   it("loadOlder gathers split pages and prepends them at once", async () => {
