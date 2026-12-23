@@ -226,6 +226,40 @@ test("sandbox links open session files only on click", async ({ page }) => {
   await expect(dialog).toContainText("file not found");
 });
 
+test("reopening a file re-reads it only when its contents changed", async ({ page }) => {
+  let text = "first run";
+  let reads = 0;
+  const mock = createMockWithReply("[Notes](sandbox:/tmp/notes.txt)");
+  await mock.install(page, {
+    rpc: {
+      bash: (p) => {
+        const ok = (stdout: string) => ({ success: true, stdout, stderr: "", exitCode: 0 });
+        // The text stands in for its checksum.
+        if ((p as { command: string }).command.includes("wc -c")) return text ? ok(`${text.length}\n${text}\n`) : { success: false, stdout: "", stderr: "", exitCode: 1 };
+        reads++;
+        return ok(btoa(text));
+      },
+    },
+  });
+  await linkAndOpen(page, mock);
+  await page.goto("/#/s/s2");
+  const dialog = page.getByRole("dialog");
+  const reopen = async (content: string) => {
+    await page.getByRole("button", { name: "Notes" }).click();
+    await expect(dialog).toContainText(content);
+    await page.keyboard.press("Escape");
+    await expect(dialog).toBeHidden();
+  };
+  await reopen("first run");
+  await reopen("first run");
+  expect(reads).toBe(1);
+  text = "other run"; // same length
+  await reopen("other run");
+  expect(reads).toBe(2);
+  text = "";
+  await reopen("file not found");
+});
+
 test("Mermaid diagrams render as local images with source, invalid fences stay code", async ({ page }) => {
   const violations = watchCsp(page);
   const mock = createMockWithReply([
@@ -289,6 +323,6 @@ test("Home and Inbox resolve images from the same session and explain unavailabl
   await expect(page.getByAltText("Session screenshot")).toBeVisible();
   await page.goto("/#/inbox/s3/i-drift");
   await expect(page.getByText("Session screenshot · viewable while the session runs")).toBeVisible();
-  expect(mock.rpcCalls.filter((call) => call.method.endsWith(":bash")).map((call) => call.method)).toEqual(["r4:bash", "r4:bash"]);
+  expect(mock.rpcCalls.filter((call) => call.method.endsWith(":bash")).map((call) => call.method)).toEqual(["r4:bash", "r4:bash", "r4:bash"]); // check, read, re-check
   expect(violations).toEqual([]);
 });

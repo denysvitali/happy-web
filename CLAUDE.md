@@ -219,6 +219,7 @@ Server wins over Flutter; record every discrepancy in README.md.
 - When a visual helps, use Markdown images with an absolute session path
   (`![Updated charging dashboard](sandbox:/tmp/charging.png)`) or a fenced
   `mermaid` block. The browser reads images from the running session and
-  renders diagrams locally via `pele/lazy` as SVG images.
+  renders diagrams locally via `pele/lazy` as SVG images. File previews (images, links, Read
+  cards) check the file's checksum on every mount (`checkFile`) and re-read only a changed one.
 - Image attachments follow happy_flutter: user content becomes a block array with base64
   `image` blocks (≤1568px, ≤3.4 MB base64); Har/OpenCode are text-only.

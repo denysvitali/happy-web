@@ -1,5 +1,9 @@
+import { spawnSync } from "node:child_process";
+import { mkdtempSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { absPath, CHUNK_BYTES, chunkCommand, browsePath, listOutsideDirectory, sessionRelative, DOWNLOAD_LIMIT, fetchAnyFile, fetchFile, MEMORY_DOWNLOAD_LIMIT, SPOOL_FROM, sweepSpool, formatSize, imageType, retryTransient, makeDir, parentPath, removePath, UPLOAD_CHUNK, uploadFile, validName, type FileRpc } from "./files";
+import { absPath, CHUNK_BYTES, chunkCommand, browsePath, listOutsideDirectory, sessionRelative, DOWNLOAD_LIMIT, checkFile, fetchAnyFile, fetchFile, MEMORY_DOWNLOAD_LIMIT, SPOOL_FROM, sweepSpool, formatSize, imageType, retryTransient, makeDir, parentPath, removePath, UPLOAD_CHUNK, uploadFile, validName, type FileRpc } from "./files";
 
 const b64 = (bytes: Uint8Array) => btoa(String.fromCharCode(...bytes));
 
@@ -247,10 +251,39 @@ describe("fetchAnyFile", () => {
   it("never uses the cwd-confined readFile", async () => {
     const f = bytes(1000);
     const d = daemon(f);
-    const blob = await fetchAnyFile(d.rpc, "/home/u/.gemini/x.png", 10_000);
+    const blob = await fetchAnyFile(d.rpc, "/home/u/.gemini/x.png", (await checkFile(d.rpc, "/home/u/.gemini/x.png", 10_000)).size);
     expect(new Uint8Array(await blob.arrayBuffer())).toEqual(f);
     expect(d.calls).toEqual(["size /home/u/.gemini/x.png", "chunk 0 /home/u/.gemini/x.png"]);
-    await expect(fetchAnyFile(d.rpc, "/x", 999)).rejects.toThrow(/too big/);
+    await expect(checkFile(d.rpc, "/x", 999)).rejects.toThrow(/too big/);
+  });
+});
+
+describe("checkFile", () => {
+  const sh = (command: string, stdin: string) => {
+    const r = spawnSync("sh", ["-c", command], { input: stdin, encoding: "utf8" });
+    return Promise.resolve({ success: r.status === 0, stdout: r.stdout, stderr: r.stderr, error: "", exitCode: r.status ?? 1, stdoutTruncated: false });
+  };
+  const rpc: FileRpc = { bash: sh, writeFile: () => Promise.reject(new Error("unused")) };
+
+  it("versions by content, even at the same size and mtime", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "happy-check-"));
+    try {
+      const path = join(dir, "a $b.txt");
+      const write = (text: string) => {
+        writeFileSync(path, text);
+        utimesSync(path, 1, 1);
+        return checkFile(rpc, path, 10);
+      };
+      const first = await write("one");
+      expect(first.size).toBe(3);
+      expect(await write("one")).toEqual(first);
+      expect((await write("two")).version).not.toBe(first.version);
+      expect((await write("")).size).toBe(0);
+      await expect(write("x".repeat(11))).rejects.toThrow(/too big/);
+      await expect(checkFile(rpc, join(dir, "gone"), 10)).rejects.toThrow(/not found/);
+    } finally {
+      rmSync(dir, { recursive: true });
+    }
   });
 });
 

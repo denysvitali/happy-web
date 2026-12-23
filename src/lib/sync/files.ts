@@ -184,14 +184,23 @@ export async function fetchFile(rpc: FileRpc, path: string, size: number, onProg
   return fetchChunks(rpc, path, size, spool ?? memorySink(size), onProgress, signal);
 }
 
+/** Size and content checksum of any file, without transferring it: an equal
+ * `version` means bytes already fetched are still current. `cksum` because
+ * POSIX has it (macOS lacks `md5sum`); files over `limit` aren't summed. */
+export async function checkFile(rpc: FileRpc, path: string, limit: number): Promise<{ size: number; version: string }> {
+  const r = await rpc.bash(`IFS= read -r f && [ -f "$f" ] && n=$(wc -c < "$f") && echo "$n" && { [ "$n" -gt ${limit} ] || cksum < "$f"; }`, `${path}\n`);
+  const version = r.stdout.trim();
+  const size = Number(version.split("\n", 1)[0]);
+  if (!r.success || !version || !Number.isFinite(size)) throw new FileError("file not found");
+  if (size > limit) throw new FileError(`too big to preview (${formatSize(size)})`);
+  return { size, version };
+}
+
 /** Reads any file the session's user can, cwd or not: `readFile` and
  * `listDirectory` are confined to the session's cwd, `bash` (run from it) is
- * not. For what the agent itself read, e.g. Antigravity's brain dir. */
-export async function fetchAnyFile(rpc: FileRpc, path: string, limit: number, signal?: AbortSignal): Promise<Blob> {
-  const r = await rpc.bash('IFS= read -r f && [ -f "$f" ] && wc -c < "$f"', `${path}\n`);
-  const size = Number(r.stdout.trim());
-  if (!r.success || !r.stdout.trim() || !Number.isFinite(size)) throw new FileError("file not found");
-  if (size > limit) throw new FileError(`too big to preview (${formatSize(size)})`);
+ * not. For what the agent itself read, e.g. Antigravity's brain dir.
+ * `size` comes from a `checkFile` just before. */
+export async function fetchAnyFile(rpc: FileRpc, path: string, size: number, signal?: AbortSignal): Promise<Blob> {
   if (size === 0) return new Blob([]);
   return fetchChunks(rpc, path, size, memorySink(size), undefined, signal);
 }
