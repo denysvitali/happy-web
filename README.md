@@ -149,12 +149,14 @@ document they can't read or whose `v` is newer. happy_flutter does not use it ye
 
 A mark costs ~43 bytes, nearly all of it the session's random id, so the document grows with
 the session list and hardly compresses. A second key of the same format, `read-state-recent`,
-is for marks the big document lacks. Clients read both and merge them; an unreadable
-recent entry is ignored. **Nothing writes it yet**, because tabs opened before this reader
-existed see only `read-state`. Once those are gone, writers can put changed marks in
-`read-state-recent` alone and fold it into `read-state` when it passes a few KB: first write
-the merged `read-state`, then drop from the recent entry only what that write contained, both
-version-checked, so no mark is ever in neither.
+holds the marks the big document lacks, plus `since` (ms, when the oldest of them got there).
+Clients read both and merge them. A write puts all of those marks in the recent entry (~1 KB); once
+they pass 8 KB or `since` is 15 minutes old, the merged `read-state` is written instead, and the
+next recent write leaves out what it contained. Both are version-checked and a mark leaves the
+recent entry only after an accepted `read-state` has it, so none is ever in neither. Tabs that
+predate the recent entry see marks when they are folded. A hidden tab sends its marks with
+`keepalive`, which the big document is too large for (64 KiB limit). An unreadable recent entry
+is ignored and marks go straight to `read-state`.
 
 **Session list sync** (`src/lib/sync/listCache.ts`): the lite `GET /v2/sessions?omit=lastMessage,agentState`
 plus `GET /v2/sessions/active` (full rows of live sessions: pending approvals, last-message
@@ -172,10 +174,12 @@ A socket that slept or switched networks still reads "connected" until the engin
 (`visibilitychange`, `pageshow`, `resume`, `focus`), the network changes (`online`,
 `navigator.connection`), or nothing arrived for 20 s — redialing immediately on a fresh
 socket (`forceNew`) if already past 55 s quiet, if a probe goes unanswered, or if a
-handshake stalls past its deadline (2.5 s, doubling per consecutive stall up to 10 s; a dial
-iOS opened before its network/VPN woke never recovers, so it is replaced, not waited out). Burst wake
-events coalesce only onto a handshake actually in flight; a wake while socket.io waits out its
-backoff (iOS fails every dial instantly while the app is hidden) dials at once. HTTP calls carry a 20 s client timeout so
+handshake stalls past its deadline (2.5 s, then 5 s, every fourth 10 s for very slow links; a dial
+iOS opened before its network/VPN woke never recovers, so it is replaced, not waited out). `Realtime`
+is the only dialer (socket.io's own reconnection is off): failed dials back off with jitter up to 3 s,
+10 s while the browser reports offline, 30 s while hidden (phones fail every dial of a hidden page).
+A wake resets the backoff and dials at once, or joins a handshake that just started.
+HTTP calls carry a 20 s client timeout (message reads ask again after 5 s of silence, once) so
 half-open HTTP/2 connections fail fast and retry instead of wedging session sync. It bounds silence on
 the whole connection: an answer queued behind another download is not given up and asked for again.
 

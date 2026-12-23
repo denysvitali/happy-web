@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { ApiClient, KvWrite } from "../api/client";
 import { decodeBase64, encodeBase64 } from "../crypto/base64";
 import { decryptLegacyJson, encryptLegacyJson } from "../crypto/primitives";
-import { differs, mergeReadDocs, isReadKey, newerEntry, parseReadDoc, pruneReadDoc, READ_KV_KEY, READ_RECENT_KV_KEY, ReadSync, RECENT_WAIT_MS, SEEN_SYNC_MS, TRIAGE_SYNC_MS, type ReadDoc } from "./readSync";
+import { differs, FOLD_AFTER_MS, mergeReadDocs, isReadKey, newerEntry, parseReadDoc, pruneReadDoc, READ_KV_KEY, READ_RECENT_KV_KEY, ReadSync, RECENT_WAIT_MS, SEEN_SYNC_MS, TRIAGE_SYNC_MS, type ReadDoc } from "./readSync";
 
 const secret = new Uint8Array(32).fill(7);
 const seal = (v: unknown) => encodeBase64(encryptLegacyJson(v, secret));
@@ -40,20 +40,42 @@ describe("read-state model", () => {
   });
 });
 
-function fakeKv(initial?: { value: string; version: number }, recent?: { value: string; version: number }) {
-  let entry = initial ?? null;
+interface Entry {
+  value: string;
+  version: number;
+}
+
+function fakeKv(initial?: Entry, recentEntry?: Entry) {
+  const entries = new Map<string, Entry>();
+  if (initial) entries.set(READ_KV_KEY, initial);
+  if (recentEntry) entries.set(READ_RECENT_KV_KEY, recentEntry);
+  /** Accepted writes of each entry, without the recent one's `since`. */
   const puts: unknown[] = [];
+  const recentPuts: unknown[] = [];
+  const sizes: number[] = [];
   const api = {
-    getKv: vi.fn(async (key: string) => (key === READ_RECENT_KV_KEY ? (recent ?? null) : entry)),
-    putKv: vi.fn(async (key: string, value: string, version: number): Promise<KvWrite> => {
-      expect(key).toBe(READ_KV_KEY);
+    getKv: vi.fn(async (key: string) => entries.get(key) ?? null),
+    putKv: vi.fn(async (key: string, value: string, version: number, _opts?: { keepalive?: boolean }): Promise<KvWrite> => {
+      const entry = entries.get(key);
       if ((entry?.version ?? -1) !== version) return { ok: false, value: entry?.value ?? null, version: entry?.version ?? -1 };
-      entry = { value, version: version + 1 };
-      puts.push(open(value));
-      return { ok: true, version: entry.version };
+      entries.set(key, { value, version: version + 1 });
+      sizes.push(value.length);
+      const { since: _since, ...doc } = open(value) as Record<string, unknown>;
+      (key === READ_KV_KEY ? puts : recentPuts).push(doc);
+      return { ok: true, version: version + 1 };
     }),
   };
-  return { api: api as unknown as ApiClient, puts, set: (v: unknown, version: number) => (entry = { value: seal(v), version }) };
+  const read = (key: string) => (entries.has(key) ? parseReadDoc(open(entries.get(key)!.value))! : { seen: {}, inbox: {} });
+  return {
+    api: api as unknown as ApiClient,
+    putKv: api.putKv,
+    puts,
+    recentPuts,
+    sizes,
+    set: (v: unknown, version: number, key = READ_KV_KEY) => entries.set(key, { value: seal(v), version }),
+    big: () => read(READ_KV_KEY),
+    all: () => mergeReadDocs(read(READ_KV_KEY), read(READ_RECENT_KV_KEY)),
+  };
 }
 
 function sync(api: ApiClient, local: ReadDoc) {
@@ -74,9 +96,10 @@ describe("ReadSync", () => {
     await s.ready;
     expect(applied).toEqual([{ seen: { a: 3 }, inbox: {} }]);
     await s.flush();
-    expect(kv.puts).toEqual([{ v: 1, seen: { a: 3, b: 1 }, inbox: {} }]);
+    expect(kv.recentPuts).toEqual([{ v: 1, seen: { b: 1 }, inbox: {} }]);
     await s.flush();
-    expect(kv.puts).toHaveLength(1);
+    expect(kv.recentPuts).toHaveLength(1);
+    expect(kv.puts).toEqual([]);
     s.stop();
   });
 
@@ -84,9 +107,9 @@ describe("ReadSync", () => {
     const kv = fakeKv();
     const { s } = sync(kv.api, { seen: { a: 1 }, inbox: {} });
     await s.load();
-    kv.set({ v: 1, seen: { z: 9 }, inbox: {} }, 0);
+    kv.set({ v: 1, seen: { z: 9 }, inbox: {} }, 0, READ_RECENT_KV_KEY);
     await s.flush();
-    expect(kv.puts).toEqual([{ v: 1, seen: { a: 1, z: 9 }, inbox: {} }]);
+    expect(kv.recentPuts).toEqual([{ v: 1, seen: { a: 1, z: 9 }, inbox: {} }]);
     s.stop();
   });
 
@@ -110,10 +133,12 @@ describe("ReadSync", () => {
     // Already shared through the recent entry: no reason to send the big one.
     await s.flush();
     expect(kv.puts).toEqual([]);
-    // A mark of our own goes into the entry every version reads, with the recent ones.
+    expect(kv.recentPuts).toEqual([]);
+    // A mark of our own joins the others there.
     local.seen.b = 8;
     await s.flush();
-    expect(kv.puts).toEqual([{ v: 1, seen: { a: 9, b: 8 }, inbox: { "a/1": { done: true, at: 6 } } }]);
+    expect(kv.puts).toEqual([]);
+    expect(kv.recentPuts).toEqual([{ v: 1, seen: { a: 9, b: 8 }, inbox: { "a/1": { done: true, at: 6 } } }]);
     s.stop();
   });
 
@@ -196,7 +221,7 @@ describe("ReadSync", () => {
       expect(tries).toBe(how === "fails" ? 3 : 1);
       expect(applied).toEqual([{ seen: { a: 5 }, inbox: {} }]);
       await s.flush();
-      expect(kv.puts.at(-1)).toEqual({ v: 1, seen: { a: 6 }, inbox: {} });
+      expect(kv.recentPuts.at(-1)).toEqual({ v: 1, seen: { a: 6 }, inbox: {} });
       s.stop();
     } finally {
       vi.useRealTimers();
@@ -215,7 +240,7 @@ describe("ReadSync", () => {
       await vi.waitFor(() => expect(idle).toHaveLength(1));
       expect([applied.length, ready]).toEqual([0, false]);
       await s.flush(); // the page is hidden before the browser was ever idle
-      expect(kv.puts).toEqual([{ v: 1, seen: { a: 2 }, inbox: {} }]);
+      expect(kv.recentPuts).toEqual([{ v: 1, seen: { a: 2 }, inbox: {} }]);
       await loading;
       expect(ready).toBe(true);
       idle[0]!(); // too late to matter
@@ -256,17 +281,93 @@ describe("ReadSync", () => {
         s.schedule();
         await vi.advanceTimersByTimeAsync(3_000);
       }
-      expect(kv.puts).toHaveLength(1);
+      expect(kv.recentPuts).toHaveLength(1);
       local.seen.a = 99;
       s.schedule();
       await vi.advanceTimersByTimeAsync(TRIAGE_SYNC_MS);
-      expect(kv.puts).toHaveLength(1);
+      expect(kv.recentPuts).toHaveLength(1);
       s.schedule(TRIAGE_SYNC_MS);
       await vi.advanceTimersByTimeAsync(TRIAGE_SYNC_MS);
-      expect(kv.puts).toHaveLength(2);
+      expect(kv.recentPuts).toHaveLength(2);
       s.stop();
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  describe("with a long session list", () => {
+    const many = Object.fromEntries(Array.from({ length: 2_000 }, (_, i) => [`session-${i}-0123456789abcdef`, 1]));
+    const loaded = async (recent?: Entry) => {
+      const kv = fakeKv({ value: seal({ v: 1, seen: many, inbox: {} }), version: 1 }, recent);
+      const local: ReadDoc = { seen: { ...many }, inbox: {} };
+      const { s } = sync(kv.api, local);
+      await s.load();
+      return { kv, local, s };
+    };
+
+    it("sends a new mark alone, not the whole document", async () => {
+      const { kv, local, s } = await loaded();
+      local.seen["session-7-0123456789abcdef"] = 2;
+      await s.flush();
+      expect(kv.puts).toEqual([]);
+      expect(kv.sizes).toHaveLength(1);
+      expect(kv.sizes[0]).toBeLessThan(500);
+      s.stop();
+    });
+
+    it("folds into the big entry once enough marks wait, then starts the recent one afresh", async () => {
+      const { kv, local, s } = await loaded();
+      for (const id of Object.keys(many).slice(0, 500)) local.seen[id] = 2;
+      await s.flush();
+      expect([kv.puts.length, kv.recentPuts.length]).toEqual([1, 0]);
+      expect(kv.big().seen).toEqual(local.seen);
+      local.seen.fresh = 1;
+      await s.flush();
+      expect(kv.recentPuts).toEqual([{ v: 1, seen: { fresh: 1 }, inbox: {} }]);
+      s.stop();
+    });
+
+    it("folds marks that waited too long, for tabs that read only the big entry", async () => {
+      const old = { v: 1, seen: { waiting: 4 }, inbox: {}, since: Date.now() - FOLD_AFTER_MS };
+      const { kv, s } = await loaded({ value: seal(old), version: 3 });
+      await s.flush();
+      expect(kv.big().seen.waiting).toBe(4);
+      await s.flush();
+      expect(kv.puts).toHaveLength(1);
+      s.stop();
+    });
+
+    it("on hide, sends the marks alone in a request that outlives the tab", async () => {
+      const { kv, local, s } = await loaded();
+      for (const id of Object.keys(many).slice(0, 500)) local.seen[id] = 2;
+      await s.flush(true);
+      expect(kv.puts).toEqual([]);
+      expect(kv.putKv.mock.calls[0]![3]).toEqual({ keepalive: true });
+      expect(kv.sizes[0]).toBeLessThan(64 * 1024);
+      expect(kv.all().seen).toEqual(local.seen);
+      s.stop();
+    });
+  });
+
+  it("loses no mark when browsers write and fold at the same time", async () => {
+    const kv = fakeKv({ value: seal({ v: 1, seen: { a: 1 }, inbox: {} }), version: 1 });
+    const locals: ReadDoc[] = [0, 1, 2].map(() => ({ seen: {}, inbox: {} }));
+    const tabs = locals.map((local) => sync(kv.api, local).s);
+    await Promise.all(tabs.map((t) => t.load()));
+    const want: Record<string, number> = { a: 1 };
+    for (let round = 0; round < 12; round++) {
+      locals.forEach((local, tab) => {
+        // One tab marks a lot at once, which folds; the others a little.
+        for (let i = 0; i < (round % 3 === tab ? 300 : 1); i++) {
+          const id = `t${tab}-r${round}-${i}-0123456789abcdef`;
+          local.seen[id] = want[id] = round + 1;
+        }
+      });
+      await Promise.all(tabs.map((t, i) => t.flush((round + i) % 4 === 0)));
+      expect(kv.all().seen).toEqual(want);
+    }
+    expect(kv.puts.length).toBeGreaterThan(0);
+    expect(kv.recentPuts.length).toBeGreaterThan(0);
+    tabs.forEach((t) => t.stop());
   });
 });

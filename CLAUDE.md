@@ -203,8 +203,8 @@ Server wins over Flutter; record every discrepancy in README.md.
 - Unread badges: `src/lib/sync/unread.ts` keeps each session's seen seq and counts
   main-thread agent replies only. Seen marks and Inbox triage are cached in localStorage and
   synced across browsers by `readSync.ts` (KV `read-state`, merge-only; format in README;
-  each write re-sends the whole ~90 KB doc, so seen marks batch for 30s, triage 2s, hiding flushes).
-  `read-state-recent` is merged when read but not written yet: that waits until no old tabs are left (README).
+  seen marks batch for 30s, triage 2s, hiding flushes). New marks go to the small `read-state-recent`
+  and are folded into the ~100 KB `read-state` now and then; a mark must never be in neither (README).
   A fresh browser counts only after that doc loads, or its "all seen" baseline would clear
   every other browser's badges.
 - Session menu "After restart…" (`lib/sync/startupResume.ts`): the per-session opt-in to be

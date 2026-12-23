@@ -4,9 +4,9 @@
 // coordination, so a lost write race just merges and retries:
 // - `seen` takes the max per session,
 // - `inbox` keeps the entry with the newest `at` per message (last writer wins).
-// A second entry of the same shape, `read-state-recent`, is merged on top. It is
-// for marks newer than the big one, so that a write can be 1 KB, not 100. It is
-// only read so far: writing it waits until no open tab predates this reader
+// A second entry of the same shape, `read-state-recent`, is merged on top. It
+// holds the marks the big one lacks, so that a write is 1 KB, not 100. Now and
+// then they are folded into the big entry, the only one old tabs read
 // (README "Read state").
 // localStorage stays the per-browser cache; this only carries it across.
 import type { ApiClient } from "../api/client";
@@ -23,12 +23,18 @@ export const isReadKey = (key: string) => key === READ_KV_KEY || key === READ_RE
 /** Inbox entries kept in the document, newest `at` first. */
 const MAX_INBOX = 2000;
 const MAX_ATTEMPTS = 5;
-/** Seen marks move on every agent reply in an open chat, and each write re-uploads
- * the whole ~90 KB document (then fans out to every browser), so they ride along at
- * most this often; hiding the tab flushes at once. */
+/** Seen marks move on every agent reply in an open chat, and each write fans out
+ * to every browser, so they ride along at most this often; hiding the tab
+ * flushes at once. */
 export const SEEN_SYNC_MS = 30_000;
 /** Inbox triage is a deliberate action other devices should show soon. */
 export const TRIAGE_SYNC_MS = 2_000;
+/** Marks wait in the recent entry at most this long (tabs that predate it see
+ * them only then) or until it holds this much JSON; then the big one is written. */
+export const FOLD_AFTER_MS = 15 * 60_000;
+export const RECENT_MAX_CHARS = 8_000;
+/** Browsers cap the bodies of requests that outlive the page at 64 KiB in all. */
+const KEEPALIVE_MAX_CHARS = 48_000;
 /** How long the first load waits for a failing or stuck `read-state-recent`. */
 export const RECENT_WAIT_MS = 10_000;
 const RECENT_RETRY_MS = 1_000;
@@ -85,6 +91,15 @@ export function pruneReadDoc(d: ReadDoc, keep: ((sessionId: string) => boolean) 
   return { seen, inbox: Object.fromEntries(entries) };
 }
 
+/** The entries of `next` that `base` lacks. */
+function lacking(next: ReadDoc, base: ReadDoc): ReadDoc {
+  return {
+    seen: Object.fromEntries(Object.entries(next.seen).filter(([id, seq]) => seq > (base.seen[id] ?? -1))),
+    inbox: Object.fromEntries(Object.entries(next.inbox).filter(([k, s]) => newerEntry(base.inbox[k], s))),
+  };
+}
+const isEmpty = (d: ReadDoc) => !Object.keys(d.seen).length && !Object.keys(d.inbox).length;
+
 /** Whether `next` holds anything `base` lacks. */
 export function differs(next: ReadDoc, base: ReadDoc): boolean {
   return (
@@ -109,6 +124,10 @@ export class ReadSync {
   private recentVersion = -1;
   /** False until loaded, and for good on a newer or unreadable `read-state`. */
   private writable = false;
+  /** False while the recent entry can't be read; marks then go to the big one. */
+  private recentWritable = true;
+  /** When the oldest mark still waiting in the recent entry got there (ms); 0: none known. */
+  private recentSince = 0;
   private timer: ReturnType<typeof setTimeout> | undefined;
   private due = Infinity;
   private chain: Promise<unknown> = Promise.resolve();
@@ -167,7 +186,7 @@ export class ReadSync {
     for (let left = 3; left > 0; left--) {
       try {
         const e = await this.api.getKv(READ_RECENT_KV_KEY);
-        if (e && e.version >= this.recentVersion) this.adoptRecent(e.value, e.version);
+        if (e && e.version > this.recentVersion) this.adoptRecent(e.value, e.version);
         return;
       } catch {
         if (left > 1) await new Promise((r) => setTimeout(r, RECENT_RETRY_MS));
@@ -194,13 +213,15 @@ export class ReadSync {
     this.timer = setTimeout(() => void this.flush(), withinMs);
   }
 
-  /** Writes now (the tab is being hidden). */
-  flush(): Promise<void> {
+  /** Writes now. `hiding`: the tab may close any moment, so send little and let
+   * the request outlive it. (The marks are in localStorage too, and the next
+   * load shares what a lost write had.) */
+  flush(hiding = false): Promise<void> {
     clearTimeout(this.timer);
     this.timer = undefined;
     this.due = Infinity;
     this.open?.(); // without it nothing may be written
-    const run = this.chain.then(() => this.write());
+    const run = this.chain.then(() => this.write(hiding));
     this.chain = run.catch(() => undefined);
     return run.catch(() => undefined);
   }
@@ -212,9 +233,12 @@ export class ReadSync {
   }
 
   /** null: unreadable, or written by a newer version. */
-  private decode(value: string | null): ReadDoc | null {
+  private decode(value: string | null): (ReadDoc & { since: number }) | null {
     try {
-      return value ? parseReadDoc(decryptLegacyJson(decodeBase64(value), this.secret)) : emptyReadDoc();
+      const raw = value ? decryptLegacyJson(decodeBase64(value), this.secret) : null;
+      const doc = parseReadDoc(raw);
+      const since = (raw as { since?: unknown } | null)?.since;
+      return doc && { ...doc, since: typeof since === "number" ? since : 0 };
     } catch {
       return null;
     }
@@ -225,17 +249,18 @@ export class ReadSync {
     this.version = version;
     this.writable = doc !== null; // never overwrite a document we can't read
     if (!doc) return;
-    this.base = doc;
-    this.adopted(doc);
+    this.base = { seen: doc.seen, inbox: doc.inbox };
+    this.adopted(this.base);
   }
 
-  /** Never written here, so one we can't read only goes unused. */
   private adoptRecent(value: string | null, version: number): void {
     this.recentVersion = version;
     const doc = this.decode(value);
+    this.recentWritable = doc !== null;
     if (!doc) return;
-    this.recent = doc;
-    this.adopted(doc);
+    this.recent = { seen: doc.seen, inbox: doc.inbox };
+    this.recentSince = doc.since;
+    this.adopted(this.recent);
   }
 
   private adopted(doc: ReadDoc): void {
@@ -245,6 +270,12 @@ export class ReadSync {
 
   private share(): void {
     if (this.hasNews()) this.schedule(TRIAGE_SYNC_MS);
+    else if (this.foldDue()) this.schedule();
+  }
+
+  /** Whether marks have waited in the recent entry for too long. */
+  private foldDue(): boolean {
+    return this.recentSince > 0 && Date.now() - this.recentSince >= FOLD_AFTER_MS && !isEmpty(lacking(this.recent, this.base));
   }
 
   /** Whether this browser knows something neither entry has. Asked on every
@@ -270,14 +301,37 @@ export class ReadSync {
     return pruneReadDoc(mergeReadDocs(this.remote(), this.hooks.local()), this.hooks.keep());
   }
 
-  private async write(): Promise<void> {
+  private seal(doc: object): string {
+    return encodeBase64(encryptLegacyJson({ v: READ_VERSION, ...doc }, this.secret));
+  }
+
+  /** Both writes are version-checked, and a mark leaves the recent entry only
+   * once a big one that was accepted has it: no mark is ever in neither. */
+  private async write(hiding: boolean): Promise<void> {
     for (let i = 0; i < MAX_ATTEMPTS && this.writable; i++) {
-      if (!this.hasNews()) return;
+      const due = !hiding && this.foldDue();
+      if (!this.hasNews() && !due) return;
       const next = this.next();
+      const delta = lacking(next, this.base);
       // An Inbox entry past the cap is news, but not kept.
-      if (!differs(next, this.remote())) return;
-      const value = encodeBase64(encryptLegacyJson({ v: READ_VERSION, ...next }, this.secret));
-      const res = await this.api.putKv(READ_KV_KEY, value, this.version);
+      if (isEmpty(delta) || (!due && !differs(next, this.remote()))) return;
+      const size = JSON.stringify(delta).length;
+      const small = hiding ? size * 1.4 < KEEPALIVE_MAX_CHARS : size <= RECENT_MAX_CHARS && !due;
+      if (this.recentWritable && small) {
+        const since = (!isEmpty(lacking(this.recent, this.base)) && this.recentSince) || Date.now();
+        const res = await this.api.putKv(READ_RECENT_KV_KEY, this.seal({ ...delta, since }), this.recentVersion, { keepalive: hiding });
+        if (!res.ok) {
+          this.adoptRecent(res.value, res.version);
+          continue;
+        }
+        if (res.version > this.recentVersion) {
+          this.recent = delta;
+          this.recentSince = since;
+          this.recentVersion = res.version;
+        }
+        return;
+      }
+      const res = await this.api.putKv(READ_KV_KEY, this.seal(next), this.version);
       if (res.ok) {
         if (res.version > this.version) {
           this.base = next;

@@ -52,9 +52,16 @@ function server() {
 type Private = {
   onUpdate(b: UpdateBody): Promise<void>;
   saveList(): void;
-  reads: { load(): Promise<void>; flush(): Promise<void> };
+  reads: { load(): Promise<void>; flush(): Promise<void>; recentSince: number };
   listCache: { load(): Promise<unknown>; loadEarly(f: (b: Uint8Array) => string[]): Promise<{ rows: SessionRow[] } | null> };
 };
+
+/** Writes the marks, then folds them into the entry `readState` reads. */
+async function writeMarks(reads: Private["reads"]) {
+  await reads.flush();
+  reads.recentSince = 1; // they have waited long enough
+  await reads.flush();
+}
 
 function open(s: ReturnType<typeof server>) {
   const qc = new QueryClient();
@@ -107,7 +114,7 @@ describe("a partial list", () => {
     await h.priv.reads.load();
     h.account.unread.markSeen("s0", 5);
     h.account.inbox.setDone("s1/m1", true);
-    await h.priv.reads.flush();
+    await writeMarks(h.priv.reads);
     expect(s.readState().seen).toEqual({ ...seen, s0: 5 });
     expect(Object.keys(s.readState().inbox).sort()).toEqual(["s1/m1", "s301/m301"]);
     // Nor does the whole list, which has them all; only a deleted session's go.
@@ -115,7 +122,7 @@ describe("a partial list", () => {
     s.rows.splice(200, 1);
     h.qc.setQueryData(sessionsKey, h.list()!.filter((x) => x.id !== "s200"));
     h.account.unread.markSeen("s1", 5);
-    await h.priv.reads.flush();
+    await writeMarks(h.priv.reads);
     expect(Object.keys(s.readState().seen).sort()).toEqual(all.filter((id) => id !== "s200").sort());
   });
 

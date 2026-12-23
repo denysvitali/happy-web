@@ -680,7 +680,7 @@ export class Account {
       this.recordLifecycle("hidden");
       this.seenSave.flush();
       this.saveList();
-      return void this.reads.flush();
+      return void this.reads.flush(true);
     }
     this.recordLifecycle("visible");
     this.realtime.nudge({ reason: "visible" });
