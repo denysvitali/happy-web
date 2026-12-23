@@ -1,5 +1,6 @@
 import { expect, test } from "@playwright/test";
-import { createMock, createMockWithReply, linkAndOpen, watchCsp } from "./mock";
+import { statSync } from "node:fs";
+import { BIG_FILE_SIZE, createMock, createMockWithReply, linkAndOpen, watchCsp } from "./mock";
 
 // Read on an image file returns a base64 image block; it must show as a
 // picture, and Claude Code's "[Image: …]" note records must not render.
@@ -258,6 +259,34 @@ test("reopening a file re-reads it only when its contents changed", async ({ pag
   expect(reads).toBe(2);
   text = "";
   await reopen("file not found");
+});
+
+test("a linked file too big to preview downloads with progress, even after closing", async ({ page }) => {
+  test.setTimeout(120_000);
+  const violations = watchCsp(page);
+  const mock = createMockWithReply("[Firmware](sandbox:/home/denys/src/app/dist/firmware.bin) ![Huge](sandbox:/tmp/huge.png)");
+  await mock.install(page, {
+    rpc: {
+      // Everything but the oversized picture comes from the default files.
+      "s2:bash": (p) => ((p as { stdin: string }).stdin === "/tmp/huge.png\n" ? { success: true, stdout: "400000000\n", stderr: "", exitCode: 0 } : mock.bash(p)),
+    },
+  });
+  await linkAndOpen(page, mock);
+  await page.goto("/#/s/s2");
+  await expect(page.getByText("Huge · Too big to preview (381 MB)")).toBeVisible();
+  await page.getByRole("button", { name: "Firmware" }).click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog).toContainText("128 MB");
+  await expect(dialog).toContainText("Preview unavailable");
+  const read = () => mock.rpcCalls.filter((c) => (c.params as { command?: string }).command?.includes("skip=")).length;
+  expect(read()).toBe(0);
+  const download = page.waitForEvent("download", { timeout: 60_000 });
+  await dialog.getByRole("button", { name: "Download file" }).click();
+  await expect(dialog.getByRole("button", { name: /^Downloading \d+% · Cancel$/ })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(dialog).toBeHidden();
+  expect(statSync(await (await download).path()).size).toBe(BIG_FILE_SIZE);
+  expect(violations).toEqual([]);
 });
 
 test("Mermaid diagrams render as local images with source, invalid fences stay code", async ({ page }) => {

@@ -32,7 +32,7 @@ test("files: browse from the session menu, download, oversize", async ({ page })
   await dialog.getByRole("button", { name: "Close", exact: true }).click();
   await expect(dialog).toBeHidden();
 
-  // Over the limit: a toast, no RPC.
+  // Over the limit: a toast.
   await page.getByRole("button", { name: /^trace\.zip/ }).click();
   await expect(page.getByText(/can't be downloaded/)).toBeVisible();
 
@@ -154,7 +154,8 @@ test("files: browse above the session up to / and download read-only files", asy
   await mock.install(page, {
     rpc: {
       bash: (params) => {
-        const { stdin } = params as { stdin: string };
+        const { command, stdin } = params as { command: string; stdin: string };
+        if (command.includes("stat -L")) return { success: true, stdout: "5 1 then" };
         const data: Record<string, string> = {
           "/home/denys/src": "d 0 0 app\0",
           "/home/denys": "d 0 0 src\0",

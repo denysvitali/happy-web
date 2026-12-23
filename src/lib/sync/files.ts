@@ -61,6 +61,8 @@ const UPLOAD_PARALLEL = 3;
 
 /** Images bigger than this download instead of opening in the viewer. */
 export const PREVIEW_LIMIT = 64 * 1024 * 1024;
+/** Other files linked in a chat show as text up to this size. */
+export const TEXT_PREVIEW_LIMIT = 1024 * 1024;
 const IMAGE_TYPES: Record<string, string> = {
   png: "image/png",
   jpg: "image/jpeg",
@@ -135,6 +137,7 @@ export function chunkCommand(index: number): string {
 const decode = (b64: string) => decodeBase64(b64) as Uint8Array<ArrayBuffer>;
 
 export class FileError extends Error {}
+const CHANGED = "the file changed while downloading";
 
 /** The file RPC can't list outside the cwd. Follow links for browsing only.
  * NUL separates entries so whitespace in names can't create extra rows. */
@@ -159,41 +162,65 @@ export async function listOutsideDirectory(bash: FileRpc["bash"], dir: string): 
   return entries.sort((a, b) => Number(b.type === "directory") - Number(a.type === "directory") || a.name.localeCompare(b.name));
 }
 
+/** A file as it is right now, never as a listing remembers it. */
+interface FileStat {
+  size: number;
+  /** Size, inode and mtime: differs once the file is written or replaced. */
+  stamp: string;
+}
+
+/** Cheap at any size, unlike `checkFile`. GNU and BusyBox `stat`, else BSD's. */
+async function statFile(rpc: FileRpc, path: string): Promise<FileStat> {
+  const r = await rpc.bash(`IFS= read -r f && [ -f "$f" ] && { stat -L -c '%s %i %y' "$f" 2>/dev/null || stat -L -f '%z %i %Fm' "$f"; }`, `${path}\n`);
+  const stamp = r.stdout.trim();
+  const size = Number(stamp.split(" ", 1)[0]);
+  if (!r.success || !stamp || !Number.isFinite(size)) throw new FileError("file not found");
+  if (size > DOWNLOAD_LIMIT) throw new FileError(`files over ${formatSize(DOWNLOAD_LIMIT)} can't be downloaded`);
+  return { size, stamp };
+}
+
+type Progress = (done: number, size: number) => void;
+
 /** Downloads `path` and hands it to the browser as `name`. From SPOOL_FROM
  * it streams into the browser's download manager (streamDownload.ts) where
- * it can, else it is assembled by `fetchFile` and saved as a Blob. */
-export async function downloadFile(rpc: FileRpc, path: string, name: string, size: number, onProgress?: (done: number) => void, signal?: AbortSignal): Promise<void> {
-  if (size > DOWNLOAD_LIMIT) throw new FileError(`files over ${formatSize(DOWNLOAD_LIMIT)} can't be downloaded`);
-  const stream = size >= SPOOL_FROM ? await streamSink(name, size) : undefined;
-  if (stream) return fetchChunks(rpc, path, size, stream, onProgress, signal);
-  const blob = await fetchFile(rpc, path, size, onProgress, signal);
+ * it can, else it is assembled in memory or OPFS and saved as a Blob. */
+export async function downloadFile(rpc: FileRpc, path: string, name: string, onProgress?: Progress, signal?: AbortSignal): Promise<void> {
+  const file = await retryTransient(() => statFile(rpc, path), signal);
+  if (signal?.aborted) return;
+  const stream = file.size >= SPOOL_FROM ? await streamSink(name, file.size) : undefined;
+  if (stream) return fetchChunks(rpc, path, file, stream, onProgress, signal);
+  const blob = await fetchBlob(rpc, path, file, onProgress, signal);
   if (!signal?.aborted) saveBlob(blob, name);
 }
 
-export async function fetchFile(rpc: FileRpc, path: string, size: number, onProgress?: (done: number) => void, signal?: AbortSignal): Promise<Blob> {
-  if (size > DOWNLOAD_LIMIT) throw new FileError(`files over ${formatSize(DOWNLOAD_LIMIT)} can't be downloaded`);
+export async function fetchFile(rpc: FileRpc, path: string, onProgress?: Progress, signal?: AbortSignal): Promise<Blob> {
+  return fetchBlob(rpc, path, await statFile(rpc, path), onProgress, signal);
+}
+
+async function fetchBlob(rpc: FileRpc, path: string, file: FileStat, onProgress?: Progress, signal?: AbortSignal): Promise<Blob> {
+  const { size } = file;
   if (rpc.readFile && size <= READ_FILE_LIMIT) {
     const r = await rpc.readFile(path);
     if (!r.success) throw new FileError(r.error || "read failed");
     const bytes = decode(r.content);
-    onProgress?.(bytes.length);
+    onProgress?.(bytes.length, bytes.length);
     return new Blob([bytes]);
   }
   const spool = size >= SPOOL_FROM ? await spoolSink(size) : undefined;
   if (!spool && size > MEMORY_DOWNLOAD_LIMIT) throw new FileError(`this browser can't save files over ${formatSize(MEMORY_DOWNLOAD_LIMIT)}`);
-  return fetchChunks(rpc, path, size, spool ?? memorySink(size), onProgress, signal);
+  return fetchChunks(rpc, path, file, spool ?? memorySink(size), onProgress, signal);
 }
 
 /** Size and content checksum of any file, without transferring it: an equal
  * `version` means bytes already fetched are still current. `cksum` because
- * POSIX has it (macOS lacks `md5sum`); files over `limit` aren't summed. */
-export async function checkFile(rpc: FileRpc, path: string, limit: number): Promise<{ size: number; version: string }> {
+ * POSIX has it (macOS lacks `md5sum`). Files over `limit` aren't summed and
+ * have no `version`. */
+export async function checkFile(rpc: FileRpc, path: string, limit: number): Promise<{ size: number; version?: string }> {
   const r = await rpc.bash(`IFS= read -r f && [ -f "$f" ] && n=$(wc -c < "$f") && echo "$n" && { [ "$n" -gt ${limit} ] || cksum < "$f"; }`, `${path}\n`);
   const version = r.stdout.trim();
   const size = Number(version.split("\n", 1)[0]);
   if (!r.success || !version || !Number.isFinite(size)) throw new FileError("file not found");
-  if (size > limit) throw new FileError(`too big to preview (${formatSize(size)})`);
-  return { size, version };
+  return size > limit ? { size } : { size, version };
 }
 
 /** Reads any file the session's user can, cwd or not: `readFile` and
@@ -202,7 +229,7 @@ export async function checkFile(rpc: FileRpc, path: string, limit: number): Prom
  * `size` comes from a `checkFile` just before. */
 export async function fetchAnyFile(rpc: FileRpc, path: string, size: number, signal?: AbortSignal): Promise<Blob> {
   if (size === 0) return new Blob([]);
-  return fetchChunks(rpc, path, size, memorySink(size), undefined, signal);
+  return fetchChunks(rpc, path, { size }, memorySink(size), undefined, signal);
 }
 
 /** Where downloaded chunks go; `write` resolving is the backpressure. */
@@ -368,7 +395,9 @@ function chunkReader(rpc: FileRpc, path: string): (index: number) => Promise<Uin
     });
 }
 
-async function fetchChunks<T>(rpc: FileRpc, path: string, size: number, sink: Sink<T>, onProgress?: (done: number) => void, signal?: AbortSignal): Promise<T> {
+/** With a `stamp`, fails unless the file is still the same one at the end: its
+ * chunks could otherwise mix two versions, or stop short of a longer one. */
+async function fetchChunks<T>(rpc: FileRpc, path: string, { size, stamp }: { size: number; stamp?: string }, sink: Sink<T>, onProgress?: Progress, signal?: AbortSignal): Promise<T> {
   const count = Math.ceil(size / CHUNK_BYTES);
   const read = chunkReader(rpc, path);
   let next = 0;
@@ -383,10 +412,10 @@ async function fetchChunks<T>(rpc: FileRpc, path: string, size: number, sink: Si
     if (took < FAST_CHUNK_MS) limit = Math.min(limit + 1, PARALLEL.max);
     else if (took > SLOW_CHUNK_MS) limit = Math.max(limit - 1, PARALLEL.min);
     const want = i === count - 1 ? size - i * CHUNK_BYTES : CHUNK_BYTES;
-    if (bytes.length !== want) throw new FileError("the file changed while downloading");
+    if (bytes.length !== want) throw new FileError(CHANGED);
     await sink.write(i, bytes);
     done += want;
-    onProgress?.(done);
+    onProgress?.(done, size);
   };
   // Resolves once nothing runs any more, so no write lands after the temp
   // file is gone. A chunk counts as running until the sink took it, which
@@ -416,6 +445,7 @@ async function fetchChunks<T>(rpc: FileRpc, path: string, size: number, sink: Si
   });
   try {
     if (failure) throw failure.error;
+    if (stamp && (await retryTransient(() => statFile(rpc, path), signal)).stamp !== stamp) throw new FileError(CHANGED);
     return await sink.finish();
   } catch (e) {
     await sink.discard();
@@ -436,11 +466,13 @@ export function uploadChunkCommand(index: number): string {
 const EXISTS = 17;
 const SHORT = 18;
 
-/** Moves the finished temp file (stdin line 1) to its name (line 2). */
-export function commitCommand(size: number, replace: boolean): string {
+/** Moves the finished temp file (stdin line 1) to its name (line 2). `again`:
+ * an earlier try got no answer, so it may have moved the file already. */
+export function commitCommand(size: number, replace: boolean, again = false): string {
   // A directory is never replaced (mv would move the file into it).
   const free = replace ? '[ ! -d "$d" ]' : '[ ! -e "$d" ]';
-  return `IFS= read -r t && IFS= read -r d && { [ "$(wc -c < "$t")" -eq ${size} ] || { rm -f "$t"; exit ${SHORT}; }; } && { ${free} || { rm -f "$t"; exit ${EXISTS}; }; } && mv -f "$t" "$d"`;
+  const moved = again ? `{ [ -e "$t" ] || { [ -f "$d" ] && [ "$(wc -c < "$d")" -eq ${size} ] && exit 0; exit ${SHORT}; }; } && ` : "";
+  return `IFS= read -r t && IFS= read -r d && ${moved}{ [ "$(wc -c < "$t")" -eq ${size} ] || { rm -f "$t"; exit ${SHORT}; }; } && { ${free} || { rm -f "$t"; exit ${EXISTS}; }; } && mv -f "$t" "$d"`;
 }
 
 async function base64Of(blob: Blob): Promise<string> {
@@ -475,7 +507,8 @@ export async function uploadFile(
   let done = 0;
   const chunk = async (i: number) => {
     const data = await base64Of(file.slice(i * UPLOAD_CHUNK, (i + 1) * UPLOAD_CHUNK));
-    const r = await rpc.bash(uploadChunkCommand(i), `${tmp}\n${data}`);
+    // Safe to repeat: a chunk always lands at the same offset.
+    const r = await retryTransient(() => rpc.bash(uploadChunkCommand(i), `${tmp}\n${data}`), signal);
     if (!r.success) throw new FileError(r.error || r.stderr || "write failed");
     done += Math.min(UPLOAD_CHUNK, size - i * UPLOAD_CHUNK);
     onProgress?.(done);
@@ -495,7 +528,12 @@ export async function uploadFile(
   try {
     await Promise.all(Array.from({ length: Math.min(UPLOAD_PARALLEL, count) }, worker));
     if (signal?.aborted) throw new FileError("cancelled");
-    const r = await rpc.bash(commitCommand(size, replace), `${tmp}\n${dest}\n`);
+    let again = false;
+    const r = await retryTransient(() => {
+      const command = commitCommand(size, replace, again);
+      again = true;
+      return rpc.bash(command, `${tmp}\n${dest}\n`);
+    }, signal);
     if (r.exitCode === EXISTS) throw new FileError("a file with that name already exists");
     if (r.exitCode === SHORT) throw new FileError("the upload arrived incomplete");
     if (!r.success) throw new FileError(r.error || r.stderr || "write failed");

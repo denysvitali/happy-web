@@ -21,7 +21,7 @@ import { EmptyState } from "@/ui/EmptyState";
 import { IconButton } from "@/ui/IconButton";
 import { ListRow, ListSection, ListSkeleton } from "@/ui/List";
 import { SearchField } from "@/ui/SearchField";
-import { toggleDownload, useDownloads } from "@/components/files/downloads";
+import { percent, toggleDownload, useDownloads } from "@/components/files/downloads";
 import agent from "./agent.module.css";
 import classes from "./files.module.css";
 
@@ -109,7 +109,7 @@ export function FilesScreen() {
 
   /** Opens the viewer on `e`, paging through the folder's (filtered) images. */
   const view = (e: FileEntry) => {
-    const images = entries.filter(viewable).map((i) => ({ name: i.name, path: absPath(dir, i.name), size: i.size }));
+    const images = entries.filter(viewable).map((i) => ({ name: i.name, path: absPath(dir, i.name) }));
     setViewer({ images, start: Math.max(0, images.findIndex((i) => i.name === e.name)) });
   };
 
@@ -355,7 +355,7 @@ export function FilesScreen() {
               <EmptyState icon={<FolderX />} title="Couldn't list this folder" message={list.error.message} />
             </>
           ) : (
-            <ListSection variant="inset" footer={inSession ? `Up to ${formatSize(DOWNLOAD_LIMIT)} per file. Drop files here to upload them to this folder.` : "Read-only outside the session working directory."}>
+            <ListSection variant="inset" footer={inSession ? `Drop files here to upload them to this folder: up to ${formatSize(UPLOAD_LIMIT)} each. Downloads: up to ${formatSize(DOWNLOAD_LIMIT)}.` : "Read-only outside the session working directory."}>
               {up}
               {entries.map((e) => {
                 const path = absPath(dir, e.name);
@@ -365,7 +365,7 @@ export function FilesScreen() {
                   return <ListRow key={e.name} title={e.name} subtitle={when} leading={<Folder size={18} className={classes.folder} />} chevron accessory={rowMenu(e)} onClick={() => toDir(path)} />;
                 if (e.type !== "file") return <ListRow key={e.name} title={e.name} subtitle="Not a regular file" leading={<File size={18} className={classes.icon} />} accessory={rowMenu(e)} dimmed />;
                 const size = e.size;
-                const pct = t && size ? Math.floor((t.done / size) * 100) : 0;
+                const pct = t ? percent(t) : 0;
                 const image = viewable(e);
                 return (
                   <ListRow

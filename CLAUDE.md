@@ -144,7 +144,8 @@ Server wins over Flutter; record every discrepancy in README.md.
   relative links and `listDirectory`/`readFile`. Outside it, absolute links browse read-only
   via `bash` (GNU find for listings and the same download chunks even for small files).
   Images (≤64 MB) open in the chat lightbox (`components/files/ImageViewer.tsx`, pages through the
-  folder's images, fetched on view); other files download. Always send absolute paths. `readFile` caps at 1 MiB, so bigger downloads stream as 768 KiB
+  folder's images, fetched on view); other files download. Always send absolute paths.
+  Reads take the size from the file (`statFile`), never from the listing, and fail if it changes meanwhile. `readFile` caps at 1 MiB, so bigger downloads stream as 768 KiB
   `dd | base64` chunks over `bash` (path via stdin, never in the command), up to 8 GiB,
   or `readFileRange` where the session's `rpc-capabilities` lists it; 2 to 8 run at once;
   from 128 MiB they stream through `public/download-sw.js` (scoped to `dl/`, no caching; `streamDownload.ts`)
@@ -152,8 +153,8 @@ Server wins over Flutter; record every discrepancy in README.md.
   (quota-bound, swept after 15 min), else RAM (512 MiB cap).
   Downloads belong to `components/files/downloads.ts`, not the page: they survive navigation, retry
   transient RPC drops (`retryTransient`), and hold a screen wake lock while big ones run.
-  Uploads (button or drop, into the open folder): `writeFile` up to 3 MiB, else parallel
-  `dd seek` chunks into a hidden temp file, size-checked and `mv`'d into place; existing
+  Uploads (button or drop, into the open folder, ≤512 MiB): `writeFile` up to 3 MiB, else parallel
+  `dd seek` chunks (retried like downloads) into a hidden temp file, size-checked and `mv`'d into place; existing
   names need a Replace confirm, directories are never replaced.
   "New directory" (`mkdir`) and the row menu's Delete (`rm -rf`, confirmed) also go over
   `bash` with the path on stdin; `removePath` refuses `/` and relative paths.
@@ -220,6 +221,7 @@ Server wins over Flutter; record every discrepancy in README.md.
   (`![Updated charging dashboard](sandbox:/tmp/charging.png)`) or a fenced
   `mermaid` block. The browser reads images from the running session and
   renders diagrams locally via `pele/lazy` as SVG images. File previews (images, links, Read
-  cards) check the file's checksum on every mount (`checkFile`) and re-read only a changed one.
+  cards) check the file's checksum on every mount (`checkFile`) and re-read only a changed one;
+  a link's Download goes through `components/files/downloads.ts`, whatever the size.
 - Image attachments follow happy_flutter: user content becomes a block array with base64
   `image` blocks (≤1568px, ≤3.4 MB base64); Har/OpenCode are text-only.

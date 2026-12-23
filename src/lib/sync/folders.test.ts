@@ -136,7 +136,7 @@ describe("folder sync", async () => {
     kv.conflicts = 2;
     let id = "";
     const done = sync.update((d) => {
-      id = createFolder(d, "Ops", null, null, "f0000000000000001");
+      id = createFolder(d, "Ops team", null, null, "f0000000000000001");
     });
     expect(Object.keys(sync.state.get().doc.folders)).toEqual(["f0000000000000001"]);
     await done;
@@ -146,8 +146,9 @@ describe("folder sync", async () => {
     // The daemon's way in: its machine key opens the folder key.
     const wrap = (await decryptDataKeyJson(decodeBase64(env.keys.machines[vectors.machineId]!), await importAesKey(machineKey))) as { k: string };
     const doc = (await decryptDataKeyJson(decodeBase64(env.data), await importAesKey(decodeBase64(wrap.k)))) as FolderDoc;
-    expect(doc.folders.f0000000000000001).toEqual({ name: "Ops", parent: null, anchor: null });
-    expect(new TextDecoder().decode(decodeBase64(kv.value!))).not.toContain("Ops");
+    expect(doc.folders.f0000000000000001).toEqual({ name: "Ops team", parent: null, anchor: null });
+    // The space matters: base64 has none, so ciphertext can't contain the name by chance.
+    expect(new TextDecoder().decode(decodeBase64(kv.value!))).not.toContain("Ops team");
   });
 
   it("rejects invalid edits synchronously and never overwrites an unreadable document", async () => {
@@ -193,7 +194,7 @@ describe("folder sync", async () => {
       const kv = new FakeKv();
       const sync = open(kv);
       await sync.load();
-      await sync.update((d) => void createFolder(d, "Work", null));
+      await sync.update((d) => void createFolder(d, "Work stuff", null));
       await vi.waitFor(async () => expect((await stored())?.version).toBe(0));
       return kv;
     }
@@ -201,13 +202,13 @@ describe("folder sync", async () => {
     it("shows the cached folders until the server answers, keeping only ciphertext", async () => {
       const kv = await cached();
       const raw = (await stored())!.value;
-      expect(new TextDecoder().decode(decodeBase64(raw))).not.toContain("Work");
+      expect(new TextDecoder().decode(decodeBase64(raw))).not.toContain("Work stuff");
       let answer = () => {};
       const get = kv.getKv;
       kv.getKv = async () => (await new Promise<void>((r) => (answer = r)), get());
       const sync = open(kv);
       const loading = sync.load();
-      await vi.waitFor(() => expect(names(sync)).toEqual(["Work"]));
+      await vi.waitFor(() => expect(names(sync)).toEqual(["Work stuff"]));
       expect(sync.state.get().status).toBe("loading");
       answer();
       await loading;
@@ -220,10 +221,10 @@ describe("folder sync", async () => {
       const sync = open(kv);
       await sync.load();
       expect(sync.state.get().status).toBe("error");
-      expect(names(sync)).toEqual(["Work"]);
+      expect(names(sync)).toEqual(["Work stuff"]);
       await expect(sync.update((d) => void createFolder(d, "New", null))).rejects.toThrow("offline");
       expect(kv.putKv).not.toHaveBeenCalled();
-      expect(names(sync)).toEqual(["Work"]);
+      expect(names(sync)).toEqual(["Work stuff"]);
     });
 
     it("bases an edit made before the answer on the server's document, not the cached one", async () => {
@@ -239,7 +240,7 @@ describe("folder sync", async () => {
       await load;
       const check = open(kv);
       await check.load();
-      expect(names(check)).toEqual(["Elsewhere", "Mine", "Work"]);
+      expect(names(check)).toEqual(["Elsewhere", "Mine", "Work stuff"]);
     });
 
     it("ignores another account's or server's copy", async () => {

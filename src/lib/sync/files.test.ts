@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -7,8 +7,13 @@ import { absPath, CHUNK_BYTES, chunkCommand, browsePath, listOutsideDirectory, s
 
 const b64 = (bytes: Uint8Array) => btoa(String.fromCharCode(...bytes));
 
-/** A fake daemon serving `file` through readFile and the dd chunk command. */
-function daemon(file: Uint8Array, opts: { truncate?: boolean } = {}) {
+const ok = (stdout: string) => ({ success: true, stdout, stderr: "", error: "", exitCode: 0, stdoutTruncated: false });
+/** The size and identity a download asks for before and after its chunks. */
+const isStat = (command: string) => command.includes("stat -L");
+
+/** A fake daemon serving `file` through readFile and the dd chunk command;
+ * `stat` replaces what it says about the file. Stats aren't in `calls`. */
+function daemon(file: Uint8Array, opts: { truncate?: boolean; stat?: () => string } = {}) {
   const calls: string[] = [];
   const rpc: FileRpc = {
     readFile: async () => {
@@ -17,6 +22,7 @@ function daemon(file: Uint8Array, opts: { truncate?: boolean } = {}) {
     },
     writeFile: async () => ({ success: true, error: "" }),
     bash: async (command, stdin) => {
+      if (isStat(command)) return ok(opts.stat?.() ?? `${file.length} 1 then\n`);
       if (command.includes("wc -c")) {
         calls.push(`size ${stdin.trim()}`);
         return { success: true, stdout: `${file.length}\n`, stderr: "", error: "", exitCode: 0, stdoutTruncated: false };
@@ -30,6 +36,24 @@ function daemon(file: Uint8Array, opts: { truncate?: boolean } = {}) {
     },
   };
   return { rpc, calls };
+}
+
+/** The real thing: commands run by this machine's `sh`. */
+const shell: FileRpc = {
+  writeFile: () => Promise.reject(new Error("unused")),
+  bash: async (command, stdin) => {
+    const r = spawnSync("sh", ["-c", command], { input: stdin, encoding: "utf8", maxBuffer: 8 * 1024 * 1024 });
+    return { ...ok(r.stdout), success: r.status === 0, stderr: r.stderr, exitCode: r.status ?? 1 };
+  },
+};
+
+async function inTemp(run: (dir: string) => Promise<void>) {
+  const dir = mkdtempSync(join(tmpdir(), "happy-files-"));
+  try {
+    await run(dir);
+  } finally {
+    rmSync(dir, { recursive: true });
+  }
 }
 
 /** toEqual walks a multi-MB array element by element, for seconds. */
@@ -87,7 +111,7 @@ describe("fetchFile", () => {
   it("reads small files in one confined readFile", async () => {
     const f = bytes(1000);
     const d = daemon(f);
-    const blob = await fetchFile(d.rpc, "/r/a.txt", f.length);
+    const blob = await fetchFile(d.rpc, "/r/a.txt");
     expect(new Uint8Array(await blob.arrayBuffer())).toEqual(f);
     expect(d.calls).toEqual(["readFile"]);
   });
@@ -96,24 +120,44 @@ describe("fetchFile", () => {
     const f = bytes(CHUNK_BYTES * 5 + 123);
     const d = daemon(f);
     const progress: number[] = [];
-    const blob = await fetchFile(d.rpc, "/r/app.apk", f.length, (n) => progress.push(n));
+    const blob = await fetchFile(d.rpc, "/r/app.apk", (n) => progress.push(n));
     expect(same(await blob.arrayBuffer(), f)).toBe(true);
     expect(d.calls).toHaveLength(6);
     expect(d.calls.every((c) => c.endsWith("/r/app.apk"))).toBe(true);
     expect(progress.at(-1)).toBe(f.length);
   });
 
-  it("fails when the file changed size, or a chunk was truncated", async () => {
+  it("fails when the file changes meanwhile, or a chunk was truncated", async () => {
     const f = bytes(CHUNK_BYTES * 2 + 5);
-    await expect(fetchFile(daemon(f).rpc, "/r/x", f.length + 10)).rejects.toThrow(/changed/);
-    await expect(fetchFile(daemon(f, { truncate: true }).rpc, "/r/x", f.length)).rejects.toThrow(/cap/);
+    await expect(fetchFile(daemon(f, { stat: () => `${f.length + 10} 1 then` }).rpc, "/r/x")).rejects.toThrow(/changed/);
+    await expect(fetchFile(daemon(f, { truncate: true }).rpc, "/r/x")).rejects.toThrow(/cap/);
+    // Every chunk is full, so only the second look shows that it grew.
+    const whole = bytes(CHUNK_BYTES * 2);
+    const stats = [`${whole.length} 1 then`, `${whole.length + 9} 1 now`];
+    await expect(fetchFile(daemon(whole, { stat: () => stats.shift()! }).rpc, "/r/x")).rejects.toThrow(/changed/);
+  });
+
+  it("reads real files at their current size, through links, and notices a rewrite", async () => {
+    await inTemp(async (dir) => {
+      const path = join(dir, "a $b.bin");
+      const link = join(dir, "link");
+      symlinkSync(path, link);
+      for (const f of [bytes(CHUNK_BYTES + 7), bytes(CHUNK_BYTES * 2 + 1), bytes(0)]) {
+        writeFileSync(path, f);
+        expect(same(await (await fetchFile(shell, link)).arrayBuffer(), f)).toBe(true);
+      }
+      writeFileSync(path, bytes(CHUNK_BYTES * 2));
+      const rewriting: FileRpc = { ...shell, bash: (c, stdin) => (c.includes("skip=1") && writeFileSync(path, bytes(CHUNK_BYTES * 2)), shell.bash(c, stdin)) };
+      await expect(fetchFile(rewriting, path)).rejects.toThrow(/changed/);
+      await expect(fetchFile(shell, join(dir, "gone"))).rejects.toThrow(/not found/);
+    });
   });
 
   it("refuses files over the limit and stops when cancelled", async () => {
-    await expect(fetchFile(daemon(bytes(1)).rpc, "/r/x", DOWNLOAD_LIMIT + 1)).rejects.toThrow(/over/);
+    await expect(fetchFile(daemon(bytes(1), { stat: () => `${DOWNLOAD_LIMIT + 1} 1 then` }).rpc, "/r/x")).rejects.toThrow(/over/);
     const a = new AbortController();
     a.abort();
-    await expect(fetchFile(daemon(bytes(CHUNK_BYTES * 3)).rpc, "/r/x", CHUNK_BYTES * 3, undefined, a.signal)).rejects.toThrow(/cancelled/);
+    await expect(fetchFile(daemon(bytes(CHUNK_BYTES * 3)).rpc, "/r/x", undefined, a.signal)).rejects.toThrow(/cancelled/);
   });
 });
 
@@ -140,7 +184,7 @@ function agentOf(file: Uint8Array, methods: string[] | "none", opts: { refuse?: 
 
 describe("chunk reads", () => {
   const f = bytes(CHUNK_BYTES * 12 + 99);
-  const get = async (rpc: FileRpc) => same(await (await fetchFile(rpc, "/r/x", f.length)).arrayBuffer(), f);
+  const get = async (rpc: FileRpc) => same(await (await fetchFile(rpc, "/r/x")).arrayBuffer(), f);
 
   it("use readFileRange once the session says it has it", async () => {
     const a = agentOf(f, ["bash", "readFileRange"]);
@@ -175,7 +219,7 @@ describe("chunk reads", () => {
       const bash = a.rpc.bash;
       let drop = true;
       a.rpc.bash = async (c, stdin) => {
-        if (drop) {
+        if (drop && !isStat(c)) {
           drop = false;
           throw Object.assign(new Error("gone"), { code: "handler_offline" });
         }
@@ -229,14 +273,15 @@ describe("chunk reads", () => {
       const chunk = btoa("\0".repeat(CHUNK_BYTES));
       const rpc: FileRpc = {
         ...d.rpc,
-        bash: async () => {
+        bash: async (command) => {
+          if (isStat(command)) return ok(`${CHUNK_BYTES * 40} 1 then`);
           seen.push(++running);
           await new Promise((r) => setTimeout(r, ms));
           running--;
           return { success: true, stdout: chunk, stderr: "", error: "", exitCode: 0, stdoutTruncated: false };
         },
       };
-      const done = fetchFile(rpc, "/r/x", CHUNK_BYTES * 40);
+      const done = fetchFile(rpc, "/r/x");
       await vi.advanceTimersByTimeAsync(ms * 40);
       expect((await done).size).toBe(CHUNK_BYTES * 40);
       expect(Math.max(...seen)).toBe(Math.max(4, want));
@@ -254,36 +299,27 @@ describe("fetchAnyFile", () => {
     const blob = await fetchAnyFile(d.rpc, "/home/u/.gemini/x.png", (await checkFile(d.rpc, "/home/u/.gemini/x.png", 10_000)).size);
     expect(new Uint8Array(await blob.arrayBuffer())).toEqual(f);
     expect(d.calls).toEqual(["size /home/u/.gemini/x.png", "chunk 0 /home/u/.gemini/x.png"]);
-    await expect(checkFile(d.rpc, "/x", 999)).rejects.toThrow(/too big/);
+    expect(await checkFile(d.rpc, "/x", 999)).toEqual({ size: 1000 });
   });
 });
 
 describe("checkFile", () => {
-  const sh = (command: string, stdin: string) => {
-    const r = spawnSync("sh", ["-c", command], { input: stdin, encoding: "utf8" });
-    return Promise.resolve({ success: r.status === 0, stdout: r.stdout, stderr: r.stderr, error: "", exitCode: r.status ?? 1, stdoutTruncated: false });
-  };
-  const rpc: FileRpc = { bash: sh, writeFile: () => Promise.reject(new Error("unused")) };
-
   it("versions by content, even at the same size and mtime", async () => {
-    const dir = mkdtempSync(join(tmpdir(), "happy-check-"));
-    try {
+    await inTemp(async (dir) => {
       const path = join(dir, "a $b.txt");
       const write = (text: string) => {
         writeFileSync(path, text);
         utimesSync(path, 1, 1);
-        return checkFile(rpc, path, 10);
+        return checkFile(shell, path, 10);
       };
       const first = await write("one");
       expect(first.size).toBe(3);
       expect(await write("one")).toEqual(first);
       expect((await write("two")).version).not.toBe(first.version);
       expect((await write("")).size).toBe(0);
-      await expect(write("x".repeat(11))).rejects.toThrow(/too big/);
-      await expect(checkFile(rpc, join(dir, "gone"), 10)).rejects.toThrow(/not found/);
-    } finally {
-      rmSync(dir, { recursive: true });
-    }
+      expect(await write("x".repeat(11))).toEqual({ size: 11 }); // too big to sum
+      await expect(checkFile(shell, join(dir, "gone"), 10)).rejects.toThrow(/not found/);
+    });
   });
 });
 
@@ -357,6 +393,42 @@ describe("uploadFile", () => {
     expect([...f.files.keys()]).toEqual(["/r/big.bin"]);
   });
 
+  it.each(["before", "after"])("survives calls that drop %s the machine ran them", async (when) => {
+    vi.useFakeTimers({ toFake: ["setTimeout"] });
+    try {
+      await inTemp(async (dir) => {
+        const seen = new Set<string>();
+        const flaky: FileRpc = {
+          ...shell,
+          bash: async (command, stdin) => {
+            // The first try of every step loses its connection.
+            const step = command.includes("mv -f") ? "commit" : command;
+            const first = !seen.has(step);
+            seen.add(step);
+            if (!first || when === "after") {
+              const r = await shell.bash(command, stdin);
+              if (!first) return r;
+            }
+            throw Object.assign(new Error("dropped"), { code: "timeout" });
+          },
+        };
+        const data = bytes(UPLOAD_CHUNK + 5);
+        const done = uploadFile(flaky, new Blob([data]), join(dir, "a $b.bin"));
+        let settled = false;
+        void done.catch(() => undefined).finally(() => (settled = true));
+        while (!settled) {
+          await vi.advanceTimersByTimeAsync(1000);
+          await new Promise((r) => setImmediate(r));
+        }
+        await done;
+        expect(readdirSync(dir)).toEqual(["a $b.bin"]);
+        expect(same(readFileSync(join(dir, "a $b.bin")), data)).toBe(true);
+      });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("only accepts single path segments", () => {
     expect(validName("app.apk")).toBe(true);
     expect(validName("..")).toBe(false);
@@ -414,6 +486,7 @@ function bigDaemon(size: number, failAt = -1): FileRpc {
     readFile: async () => ({ success: false, content: "", error: "unused" }),
     writeFile: async () => ({ success: true, error: "" }),
     bash: async (command) => {
+      if (isStat(command)) return ok(`${size} 1 then`);
       const i = Number(/skip=(\d+)/.exec(command)![1]);
       if (i === failAt) return { success: false, stdout: "", stderr: "", error: "boom", exitCode: 1, stdoutTruncated: false };
       return { success: true, stdout: i === count - 1 ? last : full, stderr: "", error: "", exitCode: 0, stdoutTruncated: false };
@@ -457,7 +530,7 @@ describe("big downloads", () => {
   it("spool into an OPFS temp file at each chunk's offset", async () => {
     const files = fakeOpfs();
     const size = SPOOL_FROM + 5;
-    const blob = await fetchFile(bigDaemon(size), "/r/foo.bin", size);
+    const blob = await fetchFile(bigDaemon(size), "/r/foo.bin");
     expect(await blob.text()).toMatch(/^spooled /);
     const [f] = [...files.values()];
     expect(f!.closed).toBe(true);
@@ -469,18 +542,18 @@ describe("big downloads", () => {
 
   it("delete the temp file when a chunk fails", async () => {
     const files = fakeOpfs();
-    await expect(fetchFile(bigDaemon(SPOOL_FROM, 7), "/r/foo.bin", SPOOL_FROM)).rejects.toThrow(/boom/);
+    await expect(fetchFile(bigDaemon(SPOOL_FROM, 7), "/r/foo.bin")).rejects.toThrow(/boom/);
     expect(files.size).toBe(0);
   });
 
   it("check the browser's storage quota first", async () => {
     fakeOpfs(SPOOL_FROM - 1);
-    await expect(fetchFile(bigDaemon(SPOOL_FROM), "/r/foo.bin", SPOOL_FROM)).rejects.toThrow(/not enough browser storage/);
+    await expect(fetchFile(bigDaemon(SPOOL_FROM), "/r/foo.bin")).rejects.toThrow(/not enough browser storage/);
   });
 
   it("without OPFS, are refused over the in-memory cap", async () => {
     vi.stubGlobal("navigator", {});
-    await expect(fetchFile(bigDaemon(1), "/r/foo.bin", MEMORY_DOWNLOAD_LIMIT + 1)).rejects.toThrow(/this browser can't save files over 512 MB/);
+    await expect(fetchFile(bigDaemon(MEMORY_DOWNLOAD_LIMIT + 1), "/r/foo.bin")).rejects.toThrow(/this browser can't save files over 512 MB/);
   });
 
   it("sweep only stale spooled files", async () => {

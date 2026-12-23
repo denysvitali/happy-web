@@ -3,10 +3,11 @@
 // readFile reaches outside the session's cwd, where agy keeps its scratch).
 // It shows the file as it is now, which may differ from what the agent saw:
 // every mount checks the file's checksum, and only a changed one is re-read.
-import { Button, Modal } from "@mantine/core";
+import { Button, Group, Modal, Text } from "@mantine/core";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { lazy, Suspense, use, useRef, useState, type ReactNode } from "react";
-import { checkFile, fetchAnyFile, imageType, PREVIEW_LIMIT, saveBlob, type FileRpc } from "@/lib/sync/files";
+import { percent, toggleDownload, useDownloads } from "@/components/files/downloads";
+import { checkFile, fetchAnyFile, formatSize, imageType, PREVIEW_LIMIT, TEXT_PREVIEW_LIMIT, type FileRpc } from "@/lib/sync/files";
 import { ImageStrip } from "../images";
 import { ImageSession } from "./agent-session";
 import classes from "../chat.module.css";
@@ -16,7 +17,7 @@ const Lightbox = lazy(() => import("../lightbox"));
 function previewRpc({ account, session }: ImageSession): FileRpc {
   const sessionId = session.id;
   return {
-    readFile: (p) => account.readFile(sessionId, p),
+    // No `readFile`: it stops at the session's cwd.
     bash: (c, stdin) => account.bash(sessionId, c, stdin),
     writeFile: () => Promise.reject(new Error("read-only")),
     agent: { key: `${sessionId}:${session.meta.lifecycleStateSince}`, call: (method, params, ms) => account.rpcJson(sessionId, method, params, ms) },
@@ -24,11 +25,12 @@ function previewRpc({ account, session }: ImageSession): FileRpc {
 }
 
 interface Preview {
-  /** `checkFile` version of the file these bytes came from. */
-  version: string;
+  size: number;
+  /** `checkFile` version of the file this came from; none if it is too big
+   * to preview, so nothing was fetched. */
+  version?: string;
   /** Images, as a data URL. */
   src?: string;
-  blob?: Blob;
   text?: string;
 }
 
@@ -59,18 +61,16 @@ function usePreview(files: ImageSession, path: string, replyKey?: string) {
     retry: false,
     queryFn: async ({ signal }): Promise<Preview> => {
       const rpc = previewRpc(files);
-      const { size, version } = await checkFile(rpc, path, PREVIEW_LIMIT);
+      const { size, version } = await checkFile(rpc, path, image ? PREVIEW_LIMIT : TEXT_PREVIEW_LIMIT);
+      if (!version) return { size };
       // Another reply may already hold these very bytes.
       const same = client.getQueriesData<Preview>({ queryKey: fileKey }).find(([, p]) => p?.version === version)?.[1];
       if (same) return same;
       const blob = await fetchAnyFile(rpc, path, size, signal);
-      if (image) return { version, src: await dataUrl(new Blob([blob], { type: mime })) };
+      if (image) return { size, version, src: await dataUrl(new Blob([blob], { type: mime })) };
       // Only render small UTF-8 files as plain text, never as HTML.
-      if (blob.size <= 1024 * 1024) {
-        const text = await blob.text();
-        if (!text.includes("\0") && !text.includes("\uFFFD")) return { version, blob, text };
-      }
-      return { version, blob };
+      const text = await blob.text();
+      return text.includes("\0") || text.includes("\uFFFD") ? { size, version } : { size, version, text };
     },
   });
   return { query, name, online, image };
@@ -84,6 +84,7 @@ function Fetched({ path, inline, ...files }: Props & ImageSession) {
   if (q.data?.src) return <ImageStrip images={[q.data.src]} inline={inline && { alt: label, name, onError: () => setBroken(q.data?.src) }} />;
   if (!online) return <span className={classes.dim}>{label} · viewable while the session runs</span>;
   if (q.isError) return <span className={classes.dim}>{label} · Couldn't load image: {q.error.message}</span>;
+  if (q.data) return <span className={classes.dim}>{label} · Too big to preview ({formatSize(q.data.size)})</span>;
   return <span className={classes.dim}>{label} · Loading image…</span>;
 }
 
@@ -121,11 +122,11 @@ function FilePreview({ files, path, replyKey, onClosed }: LinkProps & { files: I
   const { query, name, online, image } = usePreview(files, path, replyKey);
   const [opened, setOpened] = useState(true);
   const modal = { opened, onClose: () => setOpened(false), onClosed };
-  // Nothing until the check is back: never the old file, nor a "Download" of it.
+  const transfer = useDownloads(files.session.id).get(path);
+  // Nothing until the check is back: never the old file.
   const { data, error } = query.isFetching ? { data: undefined, error: null } : query;
-  const blob = data?.blob;
   const problem = error?.message ?? (!online && !data ? "File available while the session runs." : null);
-  if (image && !problem) {
+  if (image && !problem && (!data || data.src)) {
     return (
       <Suspense fallback={null}>
         <Lightbox {...modal} images={[data?.src ?? ""]} names={[name]} index={0} onIndex={() => {}} />
@@ -134,10 +135,15 @@ function FilePreview({ files, path, replyKey, onClosed }: LinkProps & { files: I
   }
   return (
     <Modal opened={opened} onClose={modal.onClose} onExitTransitionEnd={onClosed} returnFocus={false} title={name} size="lg" centered>
-      {blob && !problem ? (
+      {data && !problem ? (
         <>
-          <Button variant="light" size="xs" onClick={() => saveBlob(blob, name)}>Download file</Button>
-          {data?.text === undefined ? <p>Preview unavailable.</p> : <pre className={classes.fileText}>{data.text || "Empty file"}</pre>}
+          <Group gap="sm">
+            <Button variant="light" size="xs" disabled={!online} onClick={() => toggleDownload(previewRpc(files), files.session.id, path, name, data.size)}>
+              {transfer ? `Downloading ${percent(transfer)}% · Cancel` : "Download file"}
+            </Button>
+            <Text size="xs" c="dimmed">{formatSize(data.size)}</Text>
+          </Group>
+          {data.text === undefined ? <p>Preview unavailable.</p> : <pre className={classes.fileText}>{data.text || "Empty file"}</pre>}
         </>
       ) : problem ?? "Loading file…"}
     </Modal>

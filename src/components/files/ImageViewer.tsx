@@ -11,7 +11,6 @@ export interface ViewerImage {
   name: string;
   /** Absolute path. */
   path: string;
-  size: number;
 }
 
 export default function ImageViewer({ rpc, images, start, onClosed }: { rpc: FileRpc; images: readonly ViewerImage[]; start: number; onClosed: () => void }) {
@@ -31,7 +30,7 @@ export default function ImageViewer({ rpc, images, start, onClosed }: { rpc: Fil
   useEffect(() => {
     if (!current || have) return;
     const abort = new AbortController();
-    fetchFile(rpc, current.path, current.size, undefined, abort.signal).then(
+    fetchFile(rpc, current.path, undefined, abort.signal).then(
       (blob) => {
         if (abort.signal.aborted) return;
         const url = URL.createObjectURL(new Blob([blob], { type: imageType(current.name) ?? "" }));

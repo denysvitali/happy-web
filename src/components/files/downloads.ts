@@ -13,6 +13,8 @@ export interface Download {
   abort: AbortController;
 }
 
+export const percent = (d: Download) => (d.size ? Math.floor((d.done / d.size) * 100) : 0);
+
 let all: ReadonlyMap<string, Download> = new Map();
 const listeners = new Set<() => void>();
 const key = (sessionId: string, path: string) => `${sessionId}\n${path}`;
@@ -35,14 +37,15 @@ export function useDownloads(sessionId: string): ReadonlyMap<string, Download> {
   return new Map([...snapshot].filter(([k]) => k.startsWith(prefix)).map(([k, d]) => [k.slice(prefix.length), d]));
 }
 
-/** Starts downloading `path`, or cancels it if it is already running. */
+/** Starts downloading `path`, or cancels it if it is already running. `size`
+ * is only a first guess for the progress: the file may have changed since. */
 export function toggleDownload(rpc: FileRpc, sessionId: string, path: string, name: string, size: number): void {
   const k = key(sessionId, path);
   const running = all.get(k);
   if (running) return running.abort.abort();
   const abort = new AbortController();
   set(k, { done: 0, size, abort });
-  downloadFile(rpc, path, name, size, (done) => set(k, { done, size, abort }), abort.signal)
+  downloadFile(rpc, path, name, (done, size) => set(k, { done, size, abort }), abort.signal)
     .catch((err: unknown) => {
       if (!abort.signal.aborted) notifications.show({ color: "red", title: `Couldn't download ${name}`, message: err instanceof Error ? err.message : String(err) });
     })

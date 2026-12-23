@@ -432,11 +432,19 @@ export function createMock() {
     },
     readFile: (p) => ({ success: true, content: (p as { path: string }).path.endsWith(".png") ? DEMO_IMAGE : btoa("<!doctype html><title>app</title>") }),
     writeFile: () => ({ success: true, hash: "0".repeat(64) }),
-    // The download paths' `wc -c` and `dd skip=N` chunk commands (path on stdin) over MOCK_FILES.
+    // The download paths' `stat`, `wc -c` and `dd skip=N` chunk commands (path on stdin) over
+    // MOCK_FILES; `stat` also knows what `listDirectory` lists.
     bash: (p) => {
       const { command, stdin } = p as { command: string; stdin?: string };
-      const file = MOCK_FILES[(stdin ?? "").trim()];
+      const path = (stdin ?? "").trim();
+      const file = MOCK_FILES[path];
       const ok = (stdout: string) => ({ success: true, stdout, stderr: "", exitCode: 0 });
+      if (command.includes("stat -L")) {
+        const slash = path.lastIndexOf("/");
+        const { entries } = defaultRpc.listDirectory!({ path: path.slice(0, slash) }) as { entries?: { name: string; size: number }[] };
+        const size = file?.size ?? entries?.find((e) => e.name === path.slice(slash + 1))?.size;
+        if (size !== undefined) return ok(`${size} 1 then\n`);
+      }
       if (!file) return command.includes("read -r f") ? { success: false, stdout: "", stderr: "no such file", exitCode: 1 } : ok("");
       if (command.includes("wc -c")) return ok(`${file.size}\n`);
       const skip = /skip=(\d+)/.exec(command);
@@ -519,7 +527,7 @@ export function createMock() {
     if (!up) await Promise.all([...links].map((l) => l.close()));
   }
 
-  return { install, sent, rpcCalls, archives, approvals, socketAuth: () => socketAuth, setSocketUp, enc, dec, sessions, machines, messages, secret, kv, settings };
+  return { install, bash: defaultRpc.bash!, sent, rpcCalls, archives, approvals, socketAuth: () => socketAuth, setSocketUp, enc, dec, sessions, machines, messages, secret, kv, settings };
 }
 
 export function createMockWithReply(fullText: string) {

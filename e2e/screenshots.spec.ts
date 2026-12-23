@@ -37,6 +37,18 @@ for (const vp of VIEWPORTS) {
       expect(violations).toEqual([]);
     });
 
+    test("linked file", async ({ page }) => {
+      const mock = createMockWithReply("The build is ready: [firmware.bin](sandbox:/home/denys/src/app/dist/firmware.bin)");
+      await mock.install(page);
+      await linkAndOpen(page, mock);
+      await page.goto("/#/s/s2");
+      await page.getByRole("button", { name: "firmware.bin" }).click();
+      await expect(page.getByRole("dialog")).toContainText("Preview unavailable");
+      await shot(page, "linked-file");
+      await page.emulateMedia({ colorScheme: "dark" });
+      await shot(page, "linked-file-dark");
+    });
+
     test("Daybreak access", async ({ page }) => {
       const violations = watchCsp(page);
       const mock = createMock();
