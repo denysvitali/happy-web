@@ -24,9 +24,15 @@ export interface NudgeOptions {
   force?: boolean | undefined;
 }
 
-/** Backoff for fresh redials when socket.io gives up or a handshake stalls. */
-const RETRY_MIN_MS = 500;
-const RETRY_MAX_MS = 10_000;
+/** Backoff between failed dials (±50% jitter). This class is the only dialer:
+ * socket.io's own reconnection is off, or two backoffs would run side by side. */
+const RETRY_MIN_MS = 300;
+/** The user is looking at the app: never make them wait long. */
+const RETRY_MAX_MS = 3_000;
+/** The browser says there is no network. It can be wrong (VPN-only routes), so keep trying. */
+const RETRY_OFFLINE_MAX_MS = 10_000;
+/** Nobody is looking, and phones fail every dial of a hidden page. Showing the tab dials at once. */
+const RETRY_HIDDEN_MAX_MS = 30_000;
 /** A socket that slept or changed networks still reads "connected" until the
  * engine's ping timeout (server: 15 s interval + 45 s grace = 60 s). Instead,
  * when nothing arrived for QUIET_MS (the server pings every 15 s) or the tab
@@ -42,14 +48,13 @@ const WATCHDOG_MS = 5_000;
  * under a second, even over Tailscale on a phone; one still pending after
  * DIAL_STALL_MIN_MS is almost always one iOS opened before its network/VPN
  * came back from sleep, and it never recovers. So it is replaced at once by a
- * fresh dial, and patience doubles per consecutive stall (slow links still
- * get through) up to DIAL_STALL_MAX_MS. socket.io's own timeout sits above
- * that so this deadline always decides. */
+ * fresh dial with twice the patience, up to DIAL_STALL_USUAL_MS: whatever is
+ * left of it when the network returns is time the user waits. Every fourth dial
+ * gets DIAL_STALL_MAX_MS, so very slow links still get through. socket.io's own
+ * timeout sits above that so this deadline always decides. */
 const DIAL_STALL_MIN_MS = 2_500;
+const DIAL_STALL_USUAL_MS = 5_000;
 const DIAL_STALL_MAX_MS = 10_000;
-/** If a disconnected socket hasn't dialed or progressed in this long while
- * visible, tear it down and dial a fresh instance. */
-const CONNECT_STUCK_MS = 10_000;
 /** How long a call made during startup waits for the first connect. */
 const FIRST_CONNECT_MS = 10_000;
 /** Coalesce burst wake events (visibilitychange + focus + pageshow) so a
@@ -79,6 +84,11 @@ function browserOnline(): boolean {
   return globalThis.navigator?.onLine ?? true;
 }
 
+function retryCapMs(): number {
+  if (browserVisibility() === "hidden") return RETRY_HIDDEN_MAX_MS;
+  return browserOnline() ? RETRY_MAX_MS : RETRY_OFFLINE_MAX_MS;
+}
+
 export class Realtime {
   private socket: Socket | null = null;
   private started = false;
@@ -95,10 +105,8 @@ export class Realtime {
   private watchdog: ReturnType<typeof setInterval> | undefined;
   /** Last packet or engine ping from the server while connected. */
   private heardAt = 0;
-  /** When the current connection/reconnect attempt started. */
-  private dialStartedAt = 0;
-  /** When the handshake now in flight started; 0 while none is (e.g. socket.io
-   * is waiting out its backoff after a failed dial). Only these are coalesced. */
+  /** When the handshake now in flight started; 0 while none is (e.g. the
+   * backoff after a failed dial runs). Only these are coalesced. */
   private handshakeAt = 0;
   private probing = false;
   private dialSpan: Span | null = null;
@@ -131,8 +139,9 @@ export class Realtime {
   nudge(opts: NudgeOptions = {}): void {
     if (!this.started) return;
     const reason = opts.reason ?? "nudge";
-    // A wake or network change is a fresh start: the next dial gets short patience again.
+    // A wake or network change is a fresh start: short backoff and patience again.
     this.stalls = 0;
+    this.retryMs = RETRY_MIN_MS;
     const socket = this.socket;
     if (!socket) {
       this.openSocket(reason);
@@ -147,44 +156,26 @@ export class Realtime {
       }
       return;
     }
-    // Disconnected: reset manual backoff so recovery is immediate.
-    this.retryMs = RETRY_MIN_MS;
     if (this.retryTimer !== undefined) {
       this.redial(`${reason}_retry`);
       return;
     }
-    // Coalesce only onto a handshake actually in flight. A wake while socket.io
-    // sits in backoff (iOS fails every dial instantly while the app is hidden,
-    // pushing its delay to ~3-4 s) must dial now, not wait for that timer.
+    // Coalesce only onto a handshake actually in flight, and hold it to the
+    // fresh patience: it may have been dialed with the long one of earlier stalls.
     if (!opts.force && this.handshakeAt > 0 && Date.now() - this.handshakeAt < DIAL_GRACE_MS) {
       this.reconnectSpan?.addEvent("nudge.coalesced", { "happy.ws.reason": reason });
+      this.armConnectDeadline(this.socketGen);
       return;
     }
     this.redial(`${reason}_down`);
   }
 
+  /** Checks a quiet connection. A lost one always has a dial or a retry pending. */
   private tickWatchdog(): void {
-    if (!this.started || globalThis.document?.visibilityState === "hidden") return;
-    const socket = this.socket;
-    if (!socket) {
-      this.openSocket("watchdog_missing");
-      return;
-    }
-    if (socket.connected) {
-      const quiet = this.quietMs();
-      if (quiet >= STALE_MS) {
-        this.redial("watchdog_stale");
-      } else if (quiet > QUIET_MS) {
-        void this.probe("watchdog");
-      }
-      return;
-    }
-    // Disconnected while visible: recover if no manual retry is armed and the
-    // socket has made no progress past CONNECT_STUCK_MS (e.g. timer frozen
-    // during sleep or a silent engine close).
-    if (this.retryTimer === undefined && Date.now() - this.dialStartedAt >= CONNECT_STUCK_MS) {
-      this.redial("watchdog_stuck");
-    }
+    if (!this.socket?.connected || browserVisibility() === "hidden") return;
+    const quiet = this.quietMs();
+    if (quiet >= STALE_MS) this.redial("watchdog_stale");
+    else if (quiet > QUIET_MS) void this.probe("watchdog");
   }
 
   private async probe(trigger: string): Promise<void> {
@@ -239,12 +230,11 @@ export class Realtime {
   }
 
   private openSocket(reason: string): void {
-    this.teardownSocket("redial");
+    this.teardownSocket();
     const sg = ++this.socketGen;
     this.probeGen++;
     this.probing = false;
-    this.dialStartedAt = Date.now();
-    this.handshakeAt = this.dialStartedAt;
+    this.handshakeAt = Date.now();
     this.handlers.onStatus("connecting");
     this.startDialSpan(reason, sg);
 
@@ -263,10 +253,7 @@ export class Realtime {
       },
       transports: ["websocket"],
       forceNew: true,
-      reconnection: true,
-      reconnectionDelay: 300,
-      reconnectionDelayMax: 3_000,
-      randomizationFactor: 0.5,
+      reconnection: false,
       timeout: DIAL_STALL_MAX_MS + 2_000,
     });
     this.socket = socket;
@@ -281,15 +268,6 @@ export class Realtime {
       if (this.socketGen !== sg) return;
       this.dialSpan?.addEvent("engine.open");
     });
-    socket.io?.on?.("reconnect_attempt", (attempt: unknown) => {
-      if (this.socketGen !== sg) return;
-      this.dialStartedAt = Date.now();
-      this.handshakeAt = this.dialStartedAt;
-      this.endDialSpanError("retry_superseded");
-      this.startDialSpan("reconnect_attempt", sg, typeof attempt === "number" ? attempt : undefined);
-      this.armConnectDeadline(sg);
-    });
-
     socket.on("connect", () => {
       if (this.socketGen !== sg) return;
       clearTimeout(this.connectDeadline);
@@ -310,16 +288,13 @@ export class Realtime {
       this.releaseWaiting();
     });
 
-    // socket.io gives up for good after a server-side disconnect or a
-    // middleware rejection (`socket.active` false), e.g. a server rollout;
-    // left alone the tab stays disconnected while HTTP keeps working.
     socket.on("disconnect", (disconnectReason?: unknown) => {
       if (this.socketGen !== sg) return;
       this.probeGen++;
       this.probing = false;
       const why = typeof disconnectReason === "string" && disconnectReason ? disconnectReason : "disconnect";
       this.beginReconnectSpan(why);
-      this.reconnectSpan?.addEvent("socket.disconnect", { "happy.ws.disconnect_reason": why, "happy.ws.active": socket.active });
+      this.reconnectSpan?.addEvent("socket.disconnect", { "happy.ws.disconnect_reason": why });
       this.retry(sg, why);
     });
     // Happy can reject the bearer after Socket.IO has emitted connect.
@@ -332,7 +307,7 @@ export class Realtime {
       const msg = err instanceof Error ? err.message : typeof err === "string" ? err : "connect_error";
       this.beginReconnectSpan("connect_error");
       this.endDialSpanError(msg);
-      this.reconnectSpan?.addEvent("socket.connect_error", { "error.message": msg.slice(0, 120), "happy.ws.active": socket.active });
+      this.reconnectSpan?.addEvent("socket.connect_error", { "error.message": msg.slice(0, 120) });
       this.retry(sg, "connect_error");
     });
     socket.on("update", (raw: unknown) => {
@@ -352,7 +327,7 @@ export class Realtime {
 
   private armConnectDeadline(sg: number): void {
     clearTimeout(this.connectDeadline);
-    const patienceMs = Math.min(DIAL_STALL_MIN_MS * 2 ** this.stalls, DIAL_STALL_MAX_MS);
+    const patienceMs = this.stalls % 4 === 3 ? DIAL_STALL_MAX_MS : Math.min(DIAL_STALL_MIN_MS * 2 ** this.stalls, DIAL_STALL_USUAL_MS);
     this.connectDeadline = setTimeout(() => {
       this.connectDeadline = undefined;
       if (!this.started || this.socketGen !== sg) return;
@@ -366,9 +341,14 @@ export class Realtime {
         "happy.ws.browser_online": browserOnline(),
         "happy.ws.visibility": browserVisibility(),
       });
-      // A stalled dial never recovers; replace it now (the growing deadline bounds the rate).
+      if (browserVisibility() === "hidden") {
+        this.teardownSocket();
+        this.retry(sg, "dial_stalled");
+        return;
+      }
+      // A stalled dial never recovers; replace it now (the deadline bounds the rate).
       this.redial("dial_stalled");
-    }, patienceMs);
+    }, Math.max(0, this.handshakeAt + patienceMs - Date.now()));
   }
 
   private retry(sg: number, reason: string): void {
@@ -377,21 +357,10 @@ export class Realtime {
     this.connectDeadline = undefined;
     this.handshakeAt = 0;
     this.handlers.onStatus("connecting");
-    const socket = this.socket;
-    if (!socket) return;
-    if (socket.active) {
-      // socket.io's own reconnection is running; keep dialStartedAt fresh so
-      // the watchdog only steps in if socket.io itself stalls.
-      this.dialStartedAt = Date.now();
-      return;
-    }
-    this.scheduleFreshRetry(reason);
-  }
-
-  private scheduleFreshRetry(reason: string): void {
     clearTimeout(this.retryTimer);
-    const delay = Math.round(this.retryMs * (0.5 + Math.random()));
-    this.retryMs = Math.min(this.retryMs * 2, RETRY_MAX_MS);
+    const cap = retryCapMs();
+    const delay = Math.round(Math.min(this.retryMs, cap) * (0.5 + Math.random()));
+    this.retryMs = Math.min(this.retryMs * 2, cap);
     this.reconnectSpan?.addEvent("retry.scheduled", { "happy.ws.delay_ms": delay, "happy.ws.reason": reason });
     this.retryTimer = setTimeout(() => {
       this.retryTimer = undefined;
@@ -400,12 +369,12 @@ export class Realtime {
     }, delay);
   }
 
-  private teardownSocket(abortReason: string): void {
+  private teardownSocket(): void {
     clearTimeout(this.retryTimer);
     this.retryTimer = undefined;
     clearTimeout(this.connectDeadline);
     this.connectDeadline = undefined;
-    this.endDialSpanError(abortReason);
+    this.endDialSpanSuperseded();
     const prev = this.socket;
     this.socket = null;
     if (prev) {
@@ -442,7 +411,7 @@ export class Realtime {
     this.reconnectAttempts = 0;
   }
 
-  private startDialSpan(reason: string, sg: number, ioAttempt?: number): void {
+  private startDialSpan(reason: string, sg: number): void {
     this.reconnectAttempts++;
     this.dialSpan = tracer.startSpan("websocket.dial", {
       kind: "client",
@@ -451,7 +420,7 @@ export class Realtime {
         "happy.component": "realtime",
         "happy.ws.reason": reason,
         "happy.ws.generation": sg,
-        "happy.ws.attempt": ioAttempt ?? this.reconnectAttempts,
+        "happy.ws.attempt": this.reconnectAttempts,
         "happy.ws.connected_once": this.connectedOnce,
         "happy.ws.browser_online": browserOnline(),
         "happy.ws.visibility": browserVisibility(),
@@ -462,6 +431,14 @@ export class Realtime {
   private endDialSpanOk(): void {
     if (!this.dialSpan) return;
     this.dialSpan.setOk();
+    this.dialSpan.end();
+    this.dialSpan = null;
+  }
+
+  /** Replaced on purpose (a forced wake, stop): not a failed dial. */
+  private endDialSpanSuperseded(): void {
+    if (!this.dialSpan) return;
+    this.dialSpan.setAttribute("happy.outcome", "superseded");
     this.dialSpan.end();
     this.dialSpan = null;
   }
@@ -480,7 +457,7 @@ export class Realtime {
     this.probing = false;
     clearInterval(this.watchdog);
     this.watchdog = undefined;
-    this.teardownSocket("stopped");
+    this.teardownSocket();
     this.releaseWaiting();
     if (this.reconnectSpan) {
       this.reconnectSpan.recordError(new Error("stopped"));

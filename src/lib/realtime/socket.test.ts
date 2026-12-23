@@ -115,17 +115,77 @@ describe("Realtime reconnects", () => {
     expect(s.disconnect).toHaveBeenCalled();
   });
 
-  it("leaves socket.io's own reconnection alone while it makes progress", () => {
+  const failDial = () => fake.latest.fire("connect_error", new Error("websocket error"));
+  /** Runs until the next dial starts; returns how long that took. */
+  const untilNextDial = () => {
+    const n = fake.sockets.length;
+    const from = Date.now();
+    while (fake.sockets.length === n) vi.advanceTimersByTime(50);
+    return Date.now() - from;
+  };
+
+  it("is the only dialer: never two dials at once, capped and jittered in the foreground", () => {
     const { s } = start();
+    expect(s.opts.reconnection).toBe(false);
     connect(s);
     s.connected = false;
     s.fire("disconnect", "transport close");
-    vi.advanceTimersByTime(3_000);
-    expect(fake.sockets).toHaveLength(1);
-    // socket.io reconnects on its own
-    connect(s);
-    vi.advanceTimersByTime(15_000);
-    expect(fake.sockets).toHaveLength(1);
+    const waits: number[] = [];
+    for (let i = 0; i < 12; i++) {
+      waits.push(untilNextDial());
+      expect(fake.sockets.slice(0, -1).every((x) => x.disconnect.mock.calls.length > 0)).toBe(true);
+      failDial();
+    }
+    expect(waits[0]).toBeLessThanOrEqual(500);
+    expect(Math.max(...waits)).toBeLessThanOrEqual(4_550);
+    expect(new Set(waits.slice(5)).size).toBeGreaterThan(1);
+  });
+
+  it("dials rarely while hidden, and at once when shown again", () => {
+    const visibility = { visibilityState: "hidden" };
+    vi.stubGlobal("document", visibility);
+    try {
+      const { rt } = start();
+      for (let i = 0; i < 12; i++) {
+        failDial();
+        untilNextDial();
+      }
+      failDial();
+      expect(untilNextDial()).toBeGreaterThanOrEqual(15_000);
+      // A stalled dial waits its turn too, and is closed meanwhile.
+      const stalled = fake.latest;
+      vi.advanceTimersByTime(10_000);
+      expect(stalled.disconnect).toHaveBeenCalled();
+      expect(fake.latest).toBe(stalled);
+      visibility.visibilityState = "visible";
+      rt.nudge({ reason: "visible" });
+      expect(fake.latest).not.toBe(stalled);
+      // The long backoff is forgotten.
+      failDial();
+      expect(untilNextDial()).toBeLessThanOrEqual(500);
+      rt.stop();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("a wake holds the dial it joins to the short patience", () => {
+    const { rt } = start();
+    vi.advanceTimersByTime(12_500); // three stalls: this dial may take 10 s
+    expect(fake.sockets).toHaveLength(4);
+    vi.advanceTimersByTime(1_000);
+    rt.nudge({ reason: "visible" });
+    expect(fake.sockets).toHaveLength(4);
+    vi.advanceTimersByTime(1_500);
+    expect(fake.sockets).toHaveLength(5);
+  });
+
+  it("does not count a dial replaced on purpose as failed", () => {
+    const { rt } = start();
+    rt.nudge({ reason: "online", force: true });
+    const dial = tracer.recentSpans().find((sp) => sp.name === "websocket.dial");
+    expect(dial?.attributes["happy.outcome"]).toBe("superseded");
+    expect(dial?.status.code).not.toBe("error");
   });
 
   it("recovers when Engine.IO opens and keeps pinging but Socket.IO CONNECT never acks", () => {
@@ -147,10 +207,12 @@ describe("Realtime reconnects", () => {
     expect(fake.sockets).toHaveLength(2);
     vi.advanceTimersByTime(1);
     expect(fake.sockets).toHaveLength(3); // stall 2: 5 s
-    vi.advanceTimersByTime(10_000);
-    expect(fake.sockets).toHaveLength(4); // stall 3: capped at 10 s
-    vi.advanceTimersByTime(10_000);
-    expect(fake.sockets).toHaveLength(5);
+    vi.advanceTimersByTime(5_000);
+    expect(fake.sockets).toHaveLength(4); // stall 3: the usual cap
+    vi.advanceTimersByTime(9_999);
+    expect(fake.sockets).toHaveLength(4);
+    vi.advanceTimersByTime(1);
+    expect(fake.sockets).toHaveLength(5); // stall 4: 10 s, for very slow links
     expect(s.disconnect).toHaveBeenCalled();
     // A wake restores short patience for the next dial.
     rt.nudge({ reason: "visible", force: true });
@@ -161,19 +223,10 @@ describe("Realtime reconnects", () => {
     connect(fake.latest);
     fake.latest.connected = false;
     fake.latest.fire("disconnect", "transport close");
-    fake.latest.io.fire("reconnect_attempt", 1);
-    vi.advanceTimersByTime(2_500);
+    untilNextDial();
     expect(fake.sockets).toHaveLength(8);
-  });
-
-  it("watchdog recovers a socket stuck disconnected with no retry firing", () => {
-    const { s } = start();
-    connect(s);
-    s.connected = false;
-    // socket.active stays true, simulating socket.io failing to fire reconnect_attempt after OS sleep.
-    s.fire("disconnect", "transport close");
-    vi.advanceTimersByTime(10_000);
-    expect(fake.sockets).toHaveLength(2);
+    vi.advanceTimersByTime(2_500);
+    expect(fake.sockets).toHaveLength(9);
   });
 
   it("nudge redials immediately when past the server's ping timeout without waiting for a probe", () => {
@@ -193,13 +246,9 @@ describe("Realtime reconnects", () => {
     expect(fake.latest).not.toBe(s2);
   });
 
-  it("a wake dials at once while socket.io waits out its backoff after a failed dial", () => {
-    const { rt, s } = start();
-    connect(s);
-    s.connected = false;
-    s.fire("disconnect", "transport close"); // app hidden; socket.io keeps retrying
-    s.io.fire("reconnect_attempt", 1);
-    s.fire("connect_error", new Error("websocket error")); // iOS fails it instantly
+  it("a wake dials at once while the backoff after a failed dial runs", () => {
+    const { rt } = start();
+    failDial(); // iOS fails every dial of a hidden app instantly
     vi.advanceTimersByTime(100);
     rt.nudge({ reason: "visible" });
     expect(fake.sockets).toHaveLength(2);
@@ -228,14 +277,16 @@ describe("Realtime reconnects", () => {
     // Engine detects ping timeout on next tick and fires disconnect -> reconnects cleanly.
     s.connected = false;
     s.fire("disconnect", "ping timeout");
-    connect(s);
+    untilNextDial();
+    const fresh = fake.latest;
+    connect(fresh);
     // Now the stale probe from before the disconnect rejects.
     rejectProbe(new Error("operation has timed out"));
     await Promise.resolve();
     await Promise.resolve();
     // The healthy reconnected socket must NOT have been torn down.
-    expect(fake.sockets).toHaveLength(1);
-    expect(s.disconnect).not.toHaveBeenCalled();
+    expect(fake.latest).toBe(fresh);
+    expect(fresh.disconnect).not.toHaveBeenCalled();
   });
 
   it("nudge keeps a connected socket that answers the probe", async () => {
