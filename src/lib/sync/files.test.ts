@@ -3,6 +3,7 @@ import { mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, utimesSync
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { MAX_DECODED_JSON_BYTES } from "@/lib/crypto/primitives";
 import { absPath, CHUNK_BYTES, chunkCommand, browsePath, listOutsideDirectory, sessionRelative, DOWNLOAD_LIMIT, checkFile, fetchAnyFile, fetchFile, MEMORY_DOWNLOAD_LIMIT, SPOOL_FROM, sweepSpool, formatSize, imageType, retryTransient, makeDir, parentPath, removePath, UPLOAD_CHUNK, uploadFile, validName, type FileRpc } from "./files";
 
 const b64 = (bytes: Uint8Array) => btoa(String.fromCharCode(...bytes));
@@ -392,6 +393,22 @@ describe("uploadFile", () => {
     await expect(uploadFile(f.rpc, new Blob([bytes(UPLOAD_CHUNK + 1)]), "/r/x.bin", { signal: a.signal })).rejects.toThrow(/cancelled/);
     expect([...f.files.keys()]).toEqual(["/r/big.bin"]);
   });
+
+  it("keeps every request under the daemon's cap, even with the longest path", async () => {
+    const f = fs();
+    const sizes: number[] = [];
+    const seen = (params: unknown) => void sizes.push(new TextEncoder().encode(JSON.stringify(params)).length);
+    const rpc: FileRpc = {
+      ...f.rpc,
+      bash: (command, stdin) => (seen({ command, stdin, timeout: 60_000 }), f.rpc.bash(command, stdin)),
+      writeFile: (path, content, mustBeNew) => (seen({ path, content, expectedHash: "" }), f.rpc.writeFile(path, content, mustBeNew)),
+    };
+    const path = `/${"\u{1f4c1}/".repeat(4096 / 5)}`; // PATH_MAX bytes
+    await uploadFile(rpc, new Blob([bytes(UPLOAD_CHUNK)]), `${path}small`);
+    await uploadFile(rpc, new Blob([bytes(UPLOAD_CHUNK + 1)]), `${path}big`);
+    expect(sizes.length).toBeGreaterThan(3);
+    expect(Math.max(...sizes)).toBeLessThan(MAX_DECODED_JSON_BYTES);
+  }, 20_000);
 
   it.each(["before", "after"])("survives calls that drop %s the machine ran them", async (when) => {
     vi.useFakeTimers({ toFake: ["setTimeout"] });

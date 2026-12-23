@@ -1,11 +1,11 @@
 // File-browser downloads, owned by the module rather than the page, so a
 // multi-GB download keeps going while the user reads another chat. The files
 // screen shows progress from here; the browser's own download UI shows the
-// streamed ones too. A screen wake lock is held while any big one runs, since
-// a phone that turns its screen off freezes the tab and starves the stream.
+// streamed ones too.
 import { notifications } from "@mantine/notifications";
 import { useSyncExternalStore } from "react";
 import { downloadFile, SPOOL_FROM, type FileRpc } from "@/lib/sync/files";
+import { keepAwake } from "./wakeLock";
 
 export interface Download {
   done: number;
@@ -13,7 +13,7 @@ export interface Download {
   abort: AbortController;
 }
 
-export const percent = (d: Download) => (d.size ? Math.floor((d.done / d.size) * 100) : 0);
+export const percent = (d: { done: number; size: number }) => (d.size ? Math.floor((d.done / d.size) * 100) : 0);
 
 let all: ReadonlyMap<string, Download> = new Map();
 const listeners = new Set<() => void>();
@@ -25,7 +25,7 @@ function set(k: string, d: Download | undefined) {
   else next.delete(k);
   all = next;
   listeners.forEach((l) => l());
-  void syncWakeLock();
+  keepAwake("downloads", [...all.values()].some((d) => d.size >= SPOOL_FROM));
 }
 
 const subscribe = (l: () => void) => (listeners.add(l), () => listeners.delete(l));
@@ -51,29 +51,3 @@ export function toggleDownload(rpc: FileRpc, sessionId: string, path: string, na
     })
     .finally(() => set(k, undefined));
 }
-
-let lock: WakeLockSentinel | undefined;
-let locking = false;
-
-/** Holds a screen wake lock while a big download runs; the browser drops it
- * whenever the page is hidden, so it is re-taken on return. */
-async function syncWakeLock(): Promise<void> {
-  const want = [...all.values()].some((d) => d.size >= SPOOL_FROM);
-  if (!want) {
-    const l = lock;
-    lock = undefined;
-    await l?.release().catch(() => undefined);
-    return;
-  }
-  if ((lock && !lock.released) || locking || document.visibilityState !== "visible" || !("wakeLock" in navigator)) return;
-  locking = true;
-  try {
-    lock = await navigator.wakeLock.request("screen");
-  } catch {
-    // denied (battery saver) or unsupported: downloads still run
-  } finally {
-    locking = false;
-  }
-}
-
-if (typeof document !== "undefined") document.addEventListener("visibilitychange", () => void syncWakeLock());

@@ -68,6 +68,59 @@ test("files: upload several, asking before replacing", async ({ page }) => {
   expect(violations).toEqual([]);
 });
 
+test("files: an upload keeps going after leaving the files page, and closing the tab asks first", async ({ page }) => {
+  const violations = watchCsp(page);
+  const mock = createMock();
+  const held: (() => void)[] = [];
+  let hold = true;
+  await mock.install(page, {
+    rpc: {
+      // Chunks after the first wait until the test lets them through.
+      bash: async (p) => {
+        const { command } = p as { command: string };
+        if (hold && /seek=[1-9]/.test(command)) await new Promise<void>((r) => held.push(r));
+        return mock.bash(p);
+      },
+    },
+  });
+  await linkAndOpen(page, mock);
+  await page.goto("/#/s/s1/files");
+  await expect(page.getByRole("button", { name: /^README\.md/ })).toBeVisible();
+  const big = { name: "app.apk", mimeType: "application/octet-stream", buffer: Buffer.alloc(5 * 1024 * 1024) }; // two chunks
+  const next = { name: "next.txt", mimeType: "text/plain", buffer: Buffer.from("next") };
+  await page.locator('input[type="file"]').setInputFiles([big, next]);
+  await expect(page.getByText("59% of 5 MB")).toBeVisible();
+
+  // A waiting file leaves the list as soon as it is cancelled.
+  await page.getByRole("button", { name: "Cancel uploading next.txt" }).click();
+  await expect(page.getByText("next.txt")).toBeHidden();
+
+  await page.getByRole("link", { name: "Back to the chat" }).click();
+  await expect(page).not.toHaveURL(/files/);
+  const asked = page.waitForEvent("dialog");
+  await page.close({ runBeforeUnload: true });
+  const dialog = await asked;
+  expect(dialog.type()).toBe("beforeunload");
+  await dialog.dismiss();
+
+  // Back on the page it is still there; picking it again doesn't start it twice.
+  await page.goto("/#/s/s1/files");
+  await expect(page.getByText("59% of 5 MB")).toBeVisible();
+  await page.locator('input[type="file"]').setInputFiles([big]);
+  await expect(page.getByText("app.apk (already uploading)")).toBeVisible();
+  await page.getByRole("link", { name: "Back to the chat" }).click();
+  await expect(page).not.toHaveURL(/files/);
+
+  hold = false;
+  held.forEach((r) => r());
+  await expect(page.getByText("Uploaded 1 file to app")).toBeVisible();
+  const commands = mock.rpcCalls.filter((c) => c.method === "s1:bash").map((c) => (c.params as { command: string }).command);
+  expect(commands.filter((c) => c.includes("seek="))).toHaveLength(2);
+  expect(commands.filter((c) => c.includes("mv -f"))).toHaveLength(1);
+  expect(mock.rpcCalls.some((c) => c.method === "s1:writeFile")).toBe(false);
+  expect(violations).toEqual([]);
+});
+
 test("files: create and delete folders", async ({ page }) => {
   const violations = watchCsp(page);
   const mock = createMock();

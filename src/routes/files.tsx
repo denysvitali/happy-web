@@ -14,7 +14,7 @@ import chat from "@/components/chat/chat.module.css";
 import { RenameForm } from "@/components/sessions/RenameForm";
 import { sessionTitle } from "@/lib/sync/decode";
 import type { ViewerImage } from "@/components/files/ImageViewer";
-import { absPath, browsePath, canBrowseFiles, listOutsideDirectory, DOWNLOAD_LIMIT, formatSize, imageType, makeDir, parentPath, PREVIEW_LIMIT, removePath, sweepSpool, sessionRelative, UPLOAD_LIMIT, uploadFile, validName, type FileEntry, type FileRpc } from "@/lib/sync/files";
+import { absPath, browsePath, canBrowseFiles, listOutsideDirectory, DOWNLOAD_LIMIT, formatSize, imageType, makeDir, parentPath, PREVIEW_LIMIT, removePath, sweepSpool, sessionRelative, UPLOAD_LIMIT, validName, type FileEntry, type FileRpc } from "@/lib/sync/files";
 import { formatAgo } from "@/lib/sync/sessionList";
 import { CopyButton } from "@/ui/CopyButton";
 import { EmptyState } from "@/ui/EmptyState";
@@ -22,21 +22,9 @@ import { IconButton } from "@/ui/IconButton";
 import { ListRow, ListSection, ListSkeleton } from "@/ui/List";
 import { SearchField } from "@/ui/SearchField";
 import { percent, toggleDownload, useDownloads } from "@/components/files/downloads";
+import { cancelUpload, startUploads, useUploads } from "@/components/files/uploads";
 import agent from "./agent.module.css";
 import classes from "./files.module.css";
-
-interface Transfer {
-  done: number;
-  abort: AbortController;
-}
-
-interface Upload extends Transfer {
-  id: string;
-  name: string;
-  /** Absolute destination folder. */
-  dir: string;
-  size: number;
-}
 
 const ImageViewer = lazy(() => import("@/components/files/ImageViewer"));
 
@@ -69,18 +57,12 @@ export function FilesScreen() {
   const filter = filterState.dir === dir ? filterState.q : "";
   const setFilter = (q: string) => setFilterState({ dir, q });
   const transfers = useDownloads(sessionId);
-  const [uploads, setUploads] = useState<readonly Upload[]>([]);
+  const uploads = useUploads(sessionId);
   const [dragging, setDragging] = useState(false);
   const [viewer, setViewer] = useState<{ images: ViewerImage[]; start: number } | null>(null);
   const picker = useRef<HTMLInputElement>(null);
   const qc = useQueryClient();
-  // Leaving the page cancels running uploads; downloads carry on (downloads.ts).
-  const aborts = useRef(new Set<AbortController>());
-  useEffect(() => {
-    const all = aborts.current;
-    void sweepSpool();
-    return () => all.forEach((a) => a.abort());
-  }, []);
+  useEffect(() => void sweepSpool(), []);
 
   const since = session?.meta.lifecycleStateSince;
   const rpc: FileRpc = useMemo(
@@ -113,36 +95,8 @@ export function FilesScreen() {
     setViewer({ images, start: Math.max(0, images.findIndex((i) => i.name === e.name)) });
   };
 
-  const patchUpload = (id: string, patch: Partial<Upload> | null) =>
-    setUploads((list) => (patch ? list.map((u) => (u.id === id ? { ...u, ...patch } : u)) : list.filter((u) => u.id !== id)));
-
-  /** Uploads one batch, a file at a time; `replace` names may overwrite. */
-  const runUploads = async (files: readonly File[], target: string, replace: ReadonlySet<string>) => {
-    const batch: { file: File; u: Upload }[] = files.map((file) => {
-      const abort = new AbortController();
-      aborts.current.add(abort);
-      return { file, u: { id: crypto.randomUUID(), name: file.name, dir: target, size: file.size, done: 0, abort } };
-    });
-    setUploads((list) => [...list, ...batch.map((b) => b.u)]);
-    let ok = 0;
-    for (const { file, u } of batch) {
-      try {
-        if (u.abort.signal.aborted) continue;
-        await uploadFile(rpc, file, absPath(target, file.name), { replace: replace.has(file.name), signal: u.abort.signal, onProgress: (done) => patchUpload(u.id, { done }) });
-        ok++;
-      } catch (err) {
-        if (!u.abort.signal.aborted) notifications.show({ color: "red", title: `Couldn't upload ${u.name}`, message: message(err) });
-      } finally {
-        aborts.current.delete(u.abort);
-        patchUpload(u.id, null);
-        void qc.invalidateQueries({ queryKey: ["files", sessionId, target] });
-      }
-    }
-    if (ok) notifications.show({ message: `Uploaded ${plural(ok, "file")} to ${target.split("/").pop() || target}`, autoClose: 2500 });
-  };
-
   /** Checks names, sizes and clashes with the open folder, then uploads. */
-  const startUploads = (picked: readonly File[], folders = 0) => {
+  const upload = (picked: readonly File[], folders = 0) => {
     const target = dir;
     const existing = new Map((list.data ?? []).map((e) => [e.name, e.type]));
     const skipped: string[] = [];
@@ -150,13 +104,15 @@ export function FilesScreen() {
     const files = picked.filter((f) => {
       if (!validName(f.name)) return skipped.push(`${f.name} (unsupported name)`), false;
       if (f.size > UPLOAD_LIMIT) return skipped.push(`${f.name} (over ${formatSize(UPLOAD_LIMIT)})`), false;
+      if (uploads.some((u) => u.dir === target && u.name === f.name)) return skipped.push(`${f.name} (already uploading)`), false;
       if (existing.has(f.name) && existing.get(f.name) !== "file") return skipped.push(`${f.name} (a folder has that name)`), false;
       return true;
     });
     if (skipped.length) notifications.show({ color: "orange", title: `Skipped ${plural(skipped.length, "item")}`, message: skipped.join(", ") });
     if (!files.length) return;
     const clashes = files.filter((f) => existing.has(f.name)).map((f) => f.name);
-    if (!clashes.length) return void runUploads(files, target, new Set());
+    const start = (chosen: readonly File[], replace: readonly string[]) => void startUploads(rpc, sessionId, chosen, target, new Set(replace));
+    if (!clashes.length) return start(files, []);
     modals.openConfirmModal({
       title: clashes.length === 1 ? `Replace ${clashes[0]}?` : `Replace ${clashes.length} existing files?`,
       children: (
@@ -166,10 +122,10 @@ export function FilesScreen() {
       ),
       labels: { confirm: "Replace", cancel: clashes.length === files.length ? "Cancel" : "Skip them" },
       confirmProps: { color: "red" },
-      onConfirm: () => void runUploads(files, target, new Set(clashes)),
+      onConfirm: () => start(files, clashes),
       onCancel: () => {
         const rest = files.filter((f) => !clashes.includes(f.name));
-        if (rest.length) void runUploads(rest, target, new Set());
+        if (rest.length) start(rest, []);
       },
     });
   };
@@ -263,7 +219,7 @@ export function FilesScreen() {
       e.preventDefault();
       setDragging(false);
       const { files, folders } = droppedFiles(e);
-      if (inSession) startUploads(files, folders);
+      if (inSession) upload(files, folders);
     },
   };
 
@@ -294,7 +250,7 @@ export function FilesScreen() {
             onChange={(e) => {
               const files = [...(e.currentTarget.files ?? [])];
               e.currentTarget.value = "";
-              startUploads(files);
+              upload(files);
             }}
           />
         </>
@@ -330,15 +286,14 @@ export function FilesScreen() {
           {uploads.length > 0 && (
             <ListSection variant="inset" header={<h2 className={classes.label}>Uploading</h2>}>
               {uploads.map((u) => {
-                const pct = u.size ? Math.floor((u.done / u.size) * 100) : 0;
                 const where = u.dir === dir ? "" : ` to ${u.dir}`;
                 return (
                   <ListRow
                     key={u.id}
                     title={u.name}
-                    subtitle={`${pct}% of ${formatSize(u.size)}${where}`}
+                    subtitle={`${percent(u)}% of ${formatSize(u.size)}${where}`}
                     leading={<Upload size={18} className={classes.folder} />}
-                    accessory={<IconButton size="sm" label={`Cancel uploading ${u.name}`} icon={<X size={14} />} onClick={() => u.abort.abort()} />}
+                    accessory={<IconButton size="sm" label={`Cancel uploading ${u.name}`} icon={<X size={14} />} onClick={() => cancelUpload(u)} />}
                   />
                 );
               })}

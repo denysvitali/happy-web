@@ -445,6 +445,7 @@ export function createMock() {
         const size = file?.size ?? entries?.find((e) => e.name === path.slice(slash + 1))?.size;
         if (size !== undefined) return ok(`${size} 1 then\n`);
       }
+      if (command.includes("seek=")) return ok(""); // an upload chunk
       if (!file) return command.includes("read -r f") ? { success: false, stdout: "", stderr: "no such file", exitCode: 1 } : ok("");
       if (command.includes("wc -c")) return ok(`${file.size}\n`);
       const skip = /skip=(\d+)/.exec(command);

@@ -53,9 +53,10 @@ export const MEMORY_DOWNLOAD_LIMIT = 512 * 1024 * 1024;
 const PARALLEL = { min: 2, start: 4, max: 8 };
 const FAST_CHUNK_MS = 1_000;
 const SLOW_CHUNK_MS = 2_000;
-/** Upload chunk: ~5.6 MB once base64'd and encrypted, well under the
- * server's 16 MiB WebSocket frame. Files up to this size use `writeFile`. */
-export const UPLOAD_CHUNK = 3 * 1024 * 1024;
+/** Upload chunk; files up to this size use `writeFile`. The daemon refuses a
+ * request that decrypts to over 4 MiB (cryptoutil.maxDecodedJSONBytes): as
+ * base64 this leaves 64 KiB of that for the path, command and JSON around it. */
+export const UPLOAD_CHUNK = (3 * 1024 - 48) * 1024;
 export const UPLOAD_LIMIT = 512 * 1024 * 1024;
 const UPLOAD_PARALLEL = 3;
 

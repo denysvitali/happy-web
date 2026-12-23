@@ -151,10 +151,11 @@ Server wins over Flutter; record every discrepancy in README.md.
   from 128 MiB they stream through `public/download-sw.js` (scoped to `dl/`, no caching; `streamDownload.ts`)
   into the browser's download manager (no quota, one copy); Safari or no start in 15 s: an OPFS temp file
   (quota-bound, swept after 15 min), else RAM (512 MiB cap).
-  Downloads belong to `components/files/downloads.ts`, not the page: they survive navigation, retry
-  transient RPC drops (`retryTransient`), and hold a screen wake lock while big ones run.
-  Uploads (button or drop, into the open folder, ≤512 MiB): `writeFile` up to 3 MiB, else parallel
-  `dd seek` chunks (retried like downloads) into a hidden temp file, size-checked and `mv`'d into place; existing
+  Transfers belong to `components/files/downloads.ts` and `uploads.ts`, not the page: they survive navigation,
+  retry transient RPC drops (`retryTransient`), and hold a screen wake lock (`wakeLock.ts`) while big ones run.
+  Closing the tab ends uploads (it asks first), and so does forgetting the device.
+  Uploads (button or drop, into the open folder, ≤512 MiB): `writeFile` up to `UPLOAD_CHUNK` (~2.95 MiB: the daemon
+  refuses requests that decrypt to over 4 MiB), else parallel `dd seek` chunks into a hidden temp file, size-checked and `mv`'d into place; existing
   names need a Replace confirm, directories are never replaced.
   "New directory" (`mkdir`) and the row menu's Delete (`rm -rf`, confirmed) also go over
   `bash` with the path on stdin; `removePath` refuses `/` and relative paths.
