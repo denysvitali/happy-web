@@ -96,6 +96,11 @@ for (const vp of VIEWPORTS) {
       const violations = watchCsp(page);
       const mock = createFleetMock();
       mock.sessions.find((s) => s.id === "k1")!.agentState = null;
+      // Three projects without news for days; one has unread mail that asks nothing (a dot, not a number).
+      const from = mock.sessions.find((s) => s.id === "n2")!;
+      const ago = Date.now() - 6 * 24 * 60 * 60_000;
+      for (const name of ["alpha", "beta", "gamma"])
+        mock.sessions.push({ ...from, id: name, updatedAt: ago, metadata: mock.enc({ path: `/workspace/${name}`, repoUrl: `https://github.com/acme/${name}`, flavor: "claude", summary: { text: `Old work on ${name}` }, ...(name === "beta" && { inbox: [{ id: "i1", kind: "goal_reached", subject: "Beta is out", body: "", createdAt: ago }] }) }) });
       await page.addInitScript(([k, v]) => localStorage.setItem(k, v), FLEET_SEEN);
       await mock.install(page, { folders: FLEET_FOLDERS, thinking: FLEET_THINKING });
       await linkAndOpen(page, mock);

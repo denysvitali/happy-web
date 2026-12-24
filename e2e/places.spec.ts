@@ -127,6 +127,32 @@ for (const [name, size] of [["phone", { width: 390, height: 844 }], ["desktop", 
     });
   });
 
+test("projects without news for days fold into one section", async ({ page }) => {
+  const mock = createFleetMock();
+  const ago = Date.now() - 6 * 24 * 60 * 60_000;
+  const from = mock.sessions.find((s) => s.id === "n2")!;
+  for (const name of ["alpha", "beta", "gamma"])
+    mock.sessions.push({ ...from, id: name, updatedAt: ago, metadata: mock.enc({ path: `/workspace/${name}`, repoUrl: `https://github.com/acme/${name}`, flavor: "claude", summary: { text: `Old work on ${name}` } }) });
+  await mock.install(page);
+  await linkAndOpen(page, mock);
+  const quiet = list(page).getByRole("button", { name: /^Quiet for days\s*3/ });
+  await list(page).evaluate((el) => el.scrollTo(0, el.scrollHeight));
+  await expect(quiet).toHaveAttribute("aria-expanded", "false");
+  await expect(project(page, "alpha")).toHaveCount(0);
+  // From the menu it opens and comes to the top; a chat opened in it stays put.
+  await sessions(page).click();
+  await page.getByRole("menuitem", { name: /^Quiet for days/ }).click();
+  await expect(quiet).toHaveAttribute("aria-expanded", "true");
+  const row = list(page).getByRole("link", { name: /^Old work on beta/ });
+  await expect(row).toBeInViewport();
+  await page.waitForTimeout(300);
+  const before = (await row.boundingBox())!.y;
+  await row.click();
+  await expect(page).toHaveURL(/#\/s\/beta/);
+  await page.waitForTimeout(300);
+  expect((await row.boundingBox())!.y).toBe(before);
+});
+
 test("phone: 44px targets above the safe area; the selection bar takes the bar's place", async ({ page }) => {
   await page.setViewportSize({ width: 320, height: 640 });
   await open(page);

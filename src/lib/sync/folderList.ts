@@ -29,6 +29,9 @@ export interface FolderListOptions {
   grouping?: Grouping;
   /** Projects the user closed, by section key. */
   closed?: ReadonlySet<string>;
+  /** Projects with no news since then (ms) fold into one section, open or not. */
+  quietBefore?: number;
+  quietOpen?: boolean;
   /** Keep archived sessions in their folders and under their parents (default: they move to the Archive section). */
   archivedInFolders?: boolean;
   /** Show empty folders (default: true for direct callers; SessionList hides them unless toggled). */
@@ -66,6 +69,10 @@ export interface RollUp { approvals: number; unread: string; running: number }
 export function rollUp(views: readonly SessionView[]): RollUp {
   return { approvals: views.reduce((n, v) => n + v.pending, 0), unread: sumUnread(views), running: views.filter((v) => fleetState(v) === "working").length };
 }
+
+/** Fewer quiet projects than this stay where they are: a fold would save next to nothing. */
+const QUIET_MIN = 3;
+export const QUIET_KEY = "quiet";
 
 export function folderRows(views: readonly SessionView[], doc: FolderDoc, f: SessionFilter, opts: FolderListOptions): ListRow[] {
   const filtering = !!f.agent || !!f.runtime;
@@ -254,14 +261,23 @@ export function folderRows(views: readonly SessionView[], doc: FolderDoc, f: Ses
   }
   // Unfiled trees in the chosen sections; like the plain list, approvals and
   // the archive stay pinned when grouping by project.
-  const sections: { key: string; label: string; group?: SessionGroup; project?: string; list: SessionView[] }[] = [];
+  interface Section { key: string; label: string; group?: SessionGroup; project?: string; list: SessionView[] }
+  const sections: Section[] = [];
   const status = (g: SessionGroup) => ({ key: g, label: GROUP_LABEL[g], group: g, list: groups[g] });
   if (opts.grouping === "project") {
     const byProject = new Map<string, SessionView[]>();
     for (const v of [...groups.active, ...groups.recent]) push(byProject, v.project, v);
     const projects = [...byProject.entries()].map(([project, list]) => ({ project, list: list.sort(byTree) }));
     projects.sort((a, b) => treeRank(b.list[0]!) - treeRank(a.list[0]!) || a.project.localeCompare(b.project));
-    sections.push(status("attention"), ...projects.map(({ project, list }) => ({ key: `p:${project}`, label: projectName(project), project, list })), status("archived"));
+    // The open chat counts as news only while the fold is closed, so opening one in there moves nothing.
+    const isQuiet = (v: SessionView) => v.lastActivity < (opts.quietBefore ?? 0) && !v.unread && v.group !== "attention" && fleetState(v) !== "working" && (!!opts.quietOpen || v.id !== opts.activeId);
+    const quiet = filtering ? [] : projects.filter((p) => p.list.every((v) => statsOfTree(v).members.every(isQuiet)));
+    const folds = quiet.length >= QUIET_MIN && quiet.length < projects.length;
+    const rest = new Set(folds ? quiet : []);
+    const byName = ({ project, list }: (typeof projects)[number]): Section => ({ key: `p:${project}`, label: projectName(project), project, list });
+    sections.push(status("attention"), ...projects.filter((p) => !rest.has(p)).map(byName));
+    if (folds) sections.push({ key: QUIET_KEY, label: "Quiet for days", list: quiet.flatMap((p) => p.list) }, ...(opts.quietOpen ? quiet.map(byName) : []));
+    sections.push(status("archived"));
   } else {
     sections.push(...GROUP_ORDER.map(status));
   }
@@ -269,11 +285,13 @@ export function folderRows(views: readonly SessionView[], doc: FolderDoc, f: Ses
     const { list } = sec;
     if (list.length === 0) continue;
     // Projects and the archive can be closed, so they answer for all they would hide.
-    const collapsible = sec.group === "archived" || sec.project !== undefined;
-    const open = sec.group === "archived" ? opts.archivedOpen : !opts.closed?.has(sec.key);
+    const quiet = sec.key === QUIET_KEY;
+    const collapsible = quiet || sec.group === "archived" || sec.project !== undefined;
+    const open = quiet ? !!opts.quietOpen : sec.group === "archived" ? opts.archivedOpen : !opts.closed?.has(sec.key);
     const members = list.flatMap((v) => statsOfTree(v).members);
     out.push({ type: "header", key: sec.key, label: sec.label, group: sec.group, project: sec.project, count: collapsible ? members.length : list.length, collapsible, open, members });
-    if (open) for (const v of list.sort(byTree)) emitSession(v, 0, { inProject: sec.project !== undefined });
+    // The quiet projects follow as sections of their own.
+    if (open && !quiet) for (const v of list.sort(byTree)) emitSession(v, 0, { inProject: sec.project !== undefined });
   }
   return out;
 }

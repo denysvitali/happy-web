@@ -135,6 +135,8 @@ Server wins over Flutter; record every discrepancy in README.md.
   The section being read keeps its own header row pinned (`pins`: `sticky` with a negative `top`, transform unchanged).
   Folder and header rows carry `members`, all they would hide; badges sum those live (`rollUp`: approvals, running, unread).
   The selection is only ever what the list shows: whatever hides a row drops it.
+  Three or more projects without news for 3 days (by calendar day, so nothing moves under the reader) fold into
+  "Quiet for days" (`QUIET_KEY`), unless nothing else would be left.
 - Fleets (`lib/sync/fleet.ts`, `sessions/FleetStrip.tsx`): a session's children fold into a strip under it (a mark
   each, then as many counts as fit), closed by default; those needing the user (3 at most) and the open chat stay
   listed. Archived ones are only counted unless listed "in their folders". `folderRows` builds them, with or without folders.

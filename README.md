@@ -39,7 +39,8 @@ On a phone, a bar at the bottom holds Home, Sessions, Inbox, Search and New. In 
 sidebar, Home, Sessions and Search sit in a row under the title. Tap **Sessions** while the
 list is open for a menu: the two views below, then every folder and project to jump to, and
 "Collapse all". A project closes from its header; closed, it still shows what waits or runs
-inside. Everything else (grouping, filters, archived sessions, "New folder…", "Catch me up") is in the
+inside. When three or more projects have had no news for three days, they fold into "Quiet for days"
+below the others. Everything else (grouping, filters, archived sessions, "New folder…", "Catch me up") is in the
 "⋯" menu. While a view is on, the title names it and "Show all" leaves it.
 
 **Needs you** collects approvals, questions and blockers across projects and collapsed

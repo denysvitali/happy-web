@@ -3,10 +3,11 @@
 // "Sessions" is a menu: what needs the user, then every folder and project.
 import { Menu } from "@mantine/core";
 import { Link } from "@tanstack/react-router";
-import { Archive, ArrowUpToLine, Check, ChevronDown, ChevronsDownUp, ChevronsUpDown, ChevronUp, CircleAlert, Folder, House, Inbox, List, MessageCircle, MessagesSquare, Search, SquarePen } from "lucide-react";
+import { Archive, ArrowUpToLine, Check, ChevronDown, ChevronsDownUp, ChevronsUpDown, ChevronUp, CircleAlert, Folder, House, Inbox, List, MessageCircle, MessagesSquare, Moon, Search, SquarePen } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import { useInbox } from "@/components/inbox/useInbox";
 import { ProjectSwatch } from "@/components/status";
+import { QUIET_KEY } from "@/lib/sync/folderList";
 import { inboxLabel, type InboxBadge } from "@/lib/sync/inbox";
 import type { ListRow } from "@/lib/sync/sessionList";
 import { OnDemandMenu } from "@/ui/OnDemandMenu";
@@ -45,7 +46,7 @@ const capped = (n: number) => (n > 99 ? "99+" : n);
 function JumpItem({ row, onJump }: { row: Anchor; onJump: (row: Anchor) => void }) {
   const sums = useRollUp(row.members);
   const folder = row.type === "folder";
-  const icon = folder ? <Folder size={14} className={classes.folder} /> : row.project !== undefined ? <ProjectSwatch project={row.project} /> : row.group === "archived" ? <Archive size={14} /> : row.group === "attention" ? <CircleAlert size={14} className={classes.needs} /> : null;
+  const icon = folder ? <Folder size={14} className={classes.folder} /> : row.project !== undefined ? <ProjectSwatch project={row.project} /> : row.group === "archived" ? <Archive size={14} /> : row.key === QUIET_KEY ? <Moon size={14} /> : row.group === "attention" ? <CircleAlert size={14} className={classes.needs} /> : null;
   return (
     <Menu.Item
       className={classes.item}

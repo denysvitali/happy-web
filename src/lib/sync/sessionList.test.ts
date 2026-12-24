@@ -252,6 +252,32 @@ describe("folder list", () => {
     expect(rows(items, doc, { collapsed: new Set(["fw"]) }).slice(0, 3)).toEqual(["#folders", "[Work 3!]", "#attention"]);
   });
 
+  it("folds projects without news into one section", () => {
+    const none: FolderDoc = { folders: {}, sessions: {} };
+    const DAY = 86_400_000;
+    const at = (id: string, project: string, days: number, o: Partial<SessionItem> = {}, meta: SessionMetadata = {}) =>
+      mk(id, { path: `/${project}`, ...meta }, { active: false, updatedAt: NOW - days * DAY, ...o });
+    const old = [at("b", "b", 5), at("b2", "b", 9), at("c", "c", 6), at("d", "d", 7)];
+    const list = (items: SessionItem[], opts: Partial<FolderListOptions> = {}, unread = new Map<string, string>()) =>
+      folderRows(deriveViews(items, status, machines, NOW, unread), none, {}, { collapsed: new Set(), archivedOpen: false, grouping: "project", quietBefore: NOW - 3 * DAY, ...opts })
+        .map((r) => (r.type === "session" ? r.view.id : r.type === "header" ? `#${r.key} ${r.count}` : r.type));
+    const items = [at("a", "a", 1), ...old];
+    expect(list(items)).toEqual(["#p:/a 1", "a", "#quiet 4"]);
+    // Open, they are listed as ever, right after it.
+    const open = ["#p:/a 1", "a", "#quiet 4", "#p:/b 2", "b", "b2", "#p:/c 1", "c", "#p:/d 1", "d"];
+    expect(list(items, { quietOpen: true })).toEqual(open);
+    // The open chat stays in sight, but opening one in the open fold moves nothing.
+    const more = [...items, at("e", "e", 8)];
+    expect(list(more, { activeId: "c" })).toEqual(["#p:/a 1", "a", "#p:/c 1", "c", "#quiet 4"]);
+    expect(list(items, { quietOpen: true, activeId: "c" })).toEqual(open);
+    // Unread replies are news; so is a child at work under a quiet parent.
+    expect(list(more, {}, new Map([["d", "1"]]))).toEqual(["#p:/a 1", "a", "#p:/d 1", "d", "#quiet 4"]);
+    expect(list([...more, at("kid", "e", 0, {}, { parentSessionId: "e" })])[0]).toBe("#p:/e 2");
+    // Not worth a fold: too few, or nothing else to show.
+    expect(list(items.slice(0, 4))).not.toContain("#quiet 3");
+    expect(list(old)[0]).toBe("#p:/b 2");
+  });
+
   describe("fleets", () => {
     const none: FolderDoc = { folders: {}, sessions: {} };
     const inWork: FolderDoc = { folders: { fw: { name: "Work", parent: null, anchor: null } }, sessions: { p: "fw" } };

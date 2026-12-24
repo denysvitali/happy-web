@@ -11,7 +11,7 @@ import { homeRows } from "@/lib/sync/home";
 import { useCompact } from "@/components/shell/nav";
 import { openNewSession } from "@/components/shell/spawn";
 import { ProjectSwatch } from "@/components/status";
-import { folderRows, hasFolders } from "@/lib/sync/folderList";
+import { folderRows, hasFolders, QUIET_KEY } from "@/lib/sync/folderList";
 import type { Filing } from "@/lib/sync/folders";
 import { agentLabel, byRank, facets, matches, queryTokens, flattenSections, groupViews, isLiveSession, isMachineOnline, projectSections, statusSections, withoutArchive, type Grouping, type ListRow, type Runtime, type SessionView } from "@/lib/sync/sessionList";
 import { machinesFor } from "@/lib/sync/spawn";
@@ -137,6 +137,8 @@ export interface ListNavigation {
   step: (delta: number) => void;
 }
 
+const QUIET_AFTER_MS = 3 * 24 * 60 * 60_000;
+
 const HOME_KEY = "happy.sessions.home";
 function initialScope(): Scope {
   try {
@@ -178,6 +180,7 @@ export const SessionList = memo(function SessionList({ ref, error, activeId, onO
   const [runtime, setRuntime] = useState<Runtime | null>(null);
   const [grouping, setGroupingState] = useState<Grouping>(loadGrouping);
   const [archivedOpen, setArchivedOpen] = useState(false);
+  const [quietOpen, setQuietOpen] = useState(false);
   const [archivedMode, setArchivedModeState] = useState(loadArchivedMode);
   const [showEmptyFolders, setShowEmptyFoldersState] = useState(loadShowEmptyFolders);
   const [keepEmptyFolders, setKeepEmptyFolders] = useState<ReadonlySet<string>>(NONE);
@@ -197,6 +200,8 @@ export const SessionList = memo(function SessionList({ ref, error, activeId, onO
   const views = useSessionViews((s) => (readsText ? rowsOf(s).views : rowsOf(s).layout));
   const complete = useSessionViews((s) => s.loaded);
   const now = useSessionViews((s) => (scope === "home" ? s.now : 0));
+  // By the calendar, so projects fall quiet overnight and not under the reader.
+  const quietBefore = useSessionViews((s) => (s.now ? new Date(s.now).setHours(0, 0, 0, 0) - QUIET_AFTER_MS : 0));
   const allMachines = useSessionViews((s) => s.machines);
   const machines = useSessionViews((s) => s.onlineMachines);
   const readViews = useReadViews();
@@ -282,10 +287,10 @@ export const SessionList = memo(function SessionList({ ref, error, activeId, onO
     const known = (all: ListRow[]) => (complete && !hideArchived ? all : withoutArchive(all));
     // With or without folders, so that fleets work the same; search is flat.
     if (!searching)
-      return known(folderRows(views, folders.doc, { agent, runtime }, { collapsed, closed, archivedOpen, grouping, archivedInFolders, showEmptyFolders, keepEmptyFolders, openFleets, activeId }));
+      return known(folderRows(views, folders.doc, { agent, runtime }, { collapsed, closed, archivedOpen, quietBefore, quietOpen, grouping, archivedInFolders, showEmptyFolders, keepEmptyFolders, openFleets, activeId }));
     const grouped = groupViews(views, { query, agent, runtime });
     return known(flattenSections(grouping === "project" ? projectSections(grouped) : statusSections(grouped), { archivedOpen: true }));
-  }, [complete, hideArchived, rowsKnown, scope, home, queues, openFleets, activeId, views, folders.doc, query, agent, runtime, collapsed, closed, archivedOpen, searching, grouping, archivedInFolders, showEmptyFolders, keepEmptyFolders]);
+  }, [complete, hideArchived, rowsKnown, scope, home, queues, openFleets, activeId, views, folders.doc, query, agent, runtime, collapsed, closed, archivedOpen, quietBefore, quietOpen, searching, grouping, archivedInFolders, showEmptyFolders, keepEmptyFolders]);
   const setGrouping = (g: Grouping) => {
     setGroupingState(g);
     try {
@@ -588,6 +593,7 @@ export const SessionList = memo(function SessionList({ ref, error, activeId, onO
     if (!to.open)
       flushSync(() => {
         if (to.type === "folder") toggleFolder(to.id);
+        else if (to.key === QUIET_KEY) setQuietOpen(true);
         else if (to.group === "archived") setArchivedOpen(true);
         else toggleClosed(to.key);
       });
@@ -942,7 +948,7 @@ export const SessionList = memo(function SessionList({ ref, error, activeId, onO
             const r = rows[vi.index]!;
             const rootKey = r.type === "folders" ? "r:" : r.type === "session" && foldered && folderAnchors.has(r.view.id) ? `r:${r.view.id}` : undefined;
             const content = r.type === "header" ? (
-              <GroupHeader row={r} searching={searching} onToggle={() => home ? toggleSection(r.key) : r.project !== undefined ? toggleClosed(r.key) : setArchivedOpen((o) => !o)} onNewSessionInDir={r.project && directoryHosts.has(r.project) ? newSessionIn : undefined} />
+              <GroupHeader row={r} searching={searching} onToggle={() => home ? toggleSection(r.key) : r.project !== undefined ? toggleClosed(r.key) : r.key === QUIET_KEY ? setQuietOpen((o) => !o) : setArchivedOpen((o) => !o)} onNewSessionInDir={r.project && directoryHosts.has(r.project) ? newSessionIn : undefined} />
             ) : r.type === "folders" ? (
               <div className={classes.groupHeader}>
                 <SectionHeader label="Folders" count={r.count} level={3} />
