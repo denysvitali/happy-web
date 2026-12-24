@@ -1,6 +1,7 @@
 // A fleet: a session and everything it spawned, shown as one unit. The parent
 // row carries a strip that sums its members; folding hides only the members
 // that do not need the user (see folderRows).
+import { isBusy } from "./decode";
 import { hashString, projectName, type SessionView } from "./sessionList";
 
 /** Most urgent first; also the order of the strip's marks and of an open fleet. */
@@ -20,7 +21,7 @@ export function fleetState(v: SessionView): FleetState {
   if (v.attention) return "needs";
   const { meta, lifecycle, latestText } = v.item;
   if (v.pod === "failed" || lifecycle === "errored" || meta.lifecycleState === "errored") return "failed";
-  if (v.status === "thinking" || v.pod === "scheduling") return "working";
+  if (isBusy(v.status) || v.pod === "scheduling") return "working";
   const turn = meta.lastTurn;
   if (latestText?.mine && latestText.at > (turn?.updatedAt ?? 0)) return "idle";
   return turn?.text?.trim() ? "done" : "idle";

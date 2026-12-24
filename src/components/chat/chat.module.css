@@ -253,7 +253,7 @@
 }
 /* Status first: it never truncates, the project/machine does. */
 .headerStatus { flex-shrink: 0; font-weight: 600; }
-.headerStatus[data-tone="thinking"] { color: var(--happy-accent); }
+.headerStatus:is([data-tone="thinking"], [data-tone="background"]) { color: var(--happy-accent); }
 .headerStatus[data-tone="active"] { color: var(--happy-green); }
 .headerStatus[data-tone="approval"] { color: color-mix(in srgb, var(--happy-orange) 82%, var(--happy-label)); }
 .headerStatus[data-tone="idle"],

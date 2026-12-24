@@ -131,7 +131,7 @@
 .card[data-kind] .summary { color: var(--happy-label); }
 .card[data-kind="approval"] .summary { font-family: var(--happy-font-mono); }
 .cardFooter { gap: 8px; flex-wrap: wrap; margin-top: auto; }
-.cardFooter [data-status="thinking"] { color: var(--happy-accent); font-weight: 600; }
+.cardFooter :is([data-status="thinking"], [data-status="background"]) { color: var(--happy-accent); font-weight: 600; }
 .cardFooter [data-status="active"] { color: var(--happy-green); font-weight: 600; }
 .ago { font-variant-numeric: tabular-nums; }
 .kind {

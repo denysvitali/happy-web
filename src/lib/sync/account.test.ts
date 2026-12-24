@@ -57,7 +57,7 @@ describe("session list", () => {
     try {
       await Promise.all(events.map((e) => a.priv.onUpdate(e)));
       a.priv.onEphemeral({ type: "alive-batch", sessions: a.list().map((s) => ({ id: s.id, activeAt: 9000, thinking: true })) });
-      for (let i = 0; i < 100; i++) a.priv.onEphemeral({ type: "activity", id: "s3", active: true, activeAt: 9001 + i, thinking: false });
+      for (let i = 0; i < 100; i++) a.priv.onEphemeral({ type: "activity", id: "s3", active: true, activeAt: 9001 + i, thinking: false, background: 2 });
       vi.advanceTimersByTime(1000);
     } finally {
       vi.useRealTimers();
@@ -67,7 +67,7 @@ describe("session list", () => {
     const by = new Map(a.list().map((s) => [s.id, s]));
     expect(by.get("s0")).toMatchObject({ lastSeq: 200, activeAt: 9000, latestText: { text: "text 200" } });
     expect(by.get("s3")).toMatchObject({ lastSeq: 183, activeAt: 9100 });
-    expect(a.account.presence.get().get("s3")).toEqual({ activeAt: 9100, thinking: false });
+    expect(a.account.presence.get().get("s3")).toEqual({ activeAt: 9100, thinking: false, background: 2 });
     expect(a.account.presence.get().get("s4")?.thinking).toBe(true);
   });
 

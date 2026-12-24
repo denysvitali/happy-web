@@ -80,6 +80,7 @@ export function currentEvent(v: SessionView, states: States, now: number, offlin
   }
   if (starting) return { group: "working", key: "", text: notice?.title ?? "Starting" };
   if (v.status === "thinking") return { group: "working", key: "", text: sessionTodos(meta.todos)?.current || live?.text || "Thinking" };
+  if (v.status === "background") return { group: "working", key: "", text: statusLine || "In background" };
   if (goal) {
     // Acknowledging a goal should not resurface the turn that preceded it.
     if (states.get(goal.key)?.done) return;

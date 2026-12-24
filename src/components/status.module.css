@@ -10,7 +10,7 @@
 }
 .dot[data-status="active"],
 .dot[data-status="online"] { --dot: var(--happy-green); }
-.dot[data-status="thinking"] { --dot: var(--happy-accent); animation: pulse 1.6s var(--happy-ease-out) infinite; }
+.dot:is([data-status="thinking"], [data-status="background"]) { --dot: var(--happy-accent); animation: pulse 1.6s var(--happy-ease-out) infinite; }
 .dot[data-status="connecting"] { --dot: var(--happy-orange); animation: pulse 1.6s var(--happy-ease-out) infinite; }
 .dot[data-status="attention"] { --dot: var(--happy-orange); }
 .dot[data-status="idle"] { --dot: var(--happy-label-3); }

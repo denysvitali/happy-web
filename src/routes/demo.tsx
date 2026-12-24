@@ -241,6 +241,7 @@ export function DemoScreen() {
         <Section title="Status">
           <Group>
             <StatusPill status="thinking" />
+            <StatusPill status="background" />
             <StatusPill status="active" />
             <StatusPill status="idle" />
             <StatusPill status="archived" />

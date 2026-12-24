@@ -3,7 +3,7 @@
 // per change; per-session derivation is cached on the (immutable) SessionItem.
 import { SECRET_TOOL } from "./secretInput";
 import { activityAt, type MachineItem, type SessionItem } from "./account";
-import { MACHINE_PRESENCE_MS, STATUS_LABEL, displayPath, machineName, sessionTitle, type SessionMetadata, type SessionStatus } from "./decode";
+import { MACHINE_PRESENCE_MS, STATUS_LABEL, displayPath, isBusy, machineName, sessionTitle, type SessionMetadata, type SessionStatus } from "./decode";
 import { needsReply, sessionInbox, type InboxEntryState } from "./inbox";
 import { Store } from "./store";
 import { sessionTodos } from "./todos";
@@ -367,7 +367,7 @@ export function deriveView(
   const sum = summaryOf(s, st.pending, inboxStates);
   const ago = status === "thinking" ? "now" : formatAgo(sum.attention?.createdAt ?? activity, now);
   const group = sum.attention ? "attention" : groupOf(status, st.pending);
-  const placed = order ? order.place(s.id, activity, group, status === "thinking") : { rank: activity, group };
+  const placed = order ? order.place(s.id, activity, group, isBusy(status)) : { rank: activity, group };
   if (
     prev?.item === s &&
     prev.status === status &&

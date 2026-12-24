@@ -7,6 +7,7 @@ import { createContext, memo, startTransition, use, useCallback, useEffect, useL
 import { useAccount } from "@/app/auth";
 import { useNow, useSession, useStore } from "@/app/hooks";
 import { statusOf } from "@/app/status";
+import { isBusy } from "@/lib/sync/decode";
 import { BlockView, type PermissionHandler } from "@/components/chat/blocks";
 import { AgentSession, ImageSession } from "@/components/chat/tools/agent-session";
 import { columns, gapOf, rowHeight, sameControls, sameItems, useChat, useChatView, useKept, usePresenceOf } from "@/components/chat/transcript";
@@ -569,7 +570,7 @@ export function ChatScreen() {
   const view = useChatView(store, session);
   const plan = useMemo(() => (view ? latestPlan(view.blocks) : undefined), [view]);
   const status = session ? statusOf(session, presence, now) : "idle";
-  const online = status === "thinking" || status === "active";
+  const online = isBusy(status) || status === "active";
   // A stopped session's agents are not running, whatever their last row said.
   const agents = useMemo(() => (view && online ? runningAgents(view.blocks) : []), [view, online]);
   const offline = useLink(account) === "offline";

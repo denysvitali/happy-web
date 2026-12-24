@@ -1,6 +1,6 @@
 // The frame around the session list: places, jumping, closed projects, search.
 import { expect, test, type Page } from "@playwright/test";
-import { createFleetMock, FLEET_FOLDERS, FLEET_SEEN, FLEET_THINKING } from "./fleetMock";
+import { createFleetMock, FLEET_BACKGROUND, FLEET_FOLDERS, FLEET_SEEN, FLEET_THINKING } from "./fleetMock";
 import { linkAndOpen, listOption, openSearch, watchCsp } from "./mock";
 
 const list = (page: Page) => page.getByRole("navigation", { name: "Sessions" });
@@ -17,7 +17,7 @@ async function open(page: Page, { calm = true, folders = true } = {}) {
   codex.metadata = mock.enc({ ...(mock.dec(codex.metadata) as object), flavor: "codex" });
   if (calm) mock.sessions.find((s) => s.id === "k1")!.agentState = null;
   await page.addInitScript(([k, v]) => localStorage.getItem(k) ?? localStorage.setItem(k, v), FLEET_SEEN);
-  await mock.install(page, { folders: folders ? FLEET_FOLDERS : null, thinking: FLEET_THINKING });
+  await mock.install(page, { folders: folders ? FLEET_FOLDERS : null, thinking: FLEET_THINKING, background: FLEET_BACKGROUND });
   await linkAndOpen(page, mock);
   await expect(list(page).getByRole("button", { name: /started by Release 2.4.* 2 running/ })).toBeAttached();
   return { mock, violations };

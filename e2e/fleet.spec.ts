@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import type { FolderDoc } from "../src/lib/sync/folders";
-import { createFleetMock, FLEET_FOLDERS, FLEET_SEEN, FLEET_THINKING } from "./fleetMock";
+import { createFleetMock, FLEET_BACKGROUND, FLEET_FOLDERS, FLEET_SEEN, FLEET_THINKING } from "./fleetMock";
 import { linkAndOpen, swipeLeft, watchCsp } from "./mock";
 
 const nav = (page: Page) => page.getByRole("navigation", { name: "Sessions" });
@@ -12,7 +12,7 @@ async function open(page: Page, folders: FolderDoc | null = FLEET_FOLDERS) {
   const violations = watchCsp(page);
   const mock = createFleetMock();
   await page.addInitScript(([k, v]) => localStorage.getItem(k) ?? localStorage.setItem(k, v), FLEET_SEEN);
-  await mock.install(page, { folders, thinking: FLEET_THINKING });
+  await mock.install(page, { folders, thinking: FLEET_THINKING, background: FLEET_BACKGROUND });
   await linkAndOpen(page, mock);
   await expect(strip(page, "Release 2.4")).toHaveAccessibleName(/^9 sessions .* 3 unread: 1 needs you, 1 failed, 2 running, 2 done, 3 archived$/);
   return { mock, violations };

@@ -1,4 +1,4 @@
-import { STATUS_LABEL } from "@/lib/sync/decode";
+import { isBusy, STATUS_LABEL } from "@/lib/sync/decode";
 import { Archive, Check } from "lucide-react";
 import { memo, useState } from "react";
 import { AttentionBadge, PodBadge, SessionAvatar, UnreadBadge } from "@/components/status";
@@ -72,8 +72,8 @@ export const SessionRow = memo(function SessionRow({ view, depth, inProject, mem
   const actions = useSessionActions();
   const meta = metaLine(v, { inProject });
   const subline = v.statusLine || meta;
-  // Blocked on an approval is not "thinking", whatever the ephemeral says.
-  const thinking = v.status === "thinking" && !v.attention;
+  // Blocked on an approval is not busy, whatever the ephemeral says.
+  const busy = isBusy(v.status) && !v.attention;
   const label = memberLabel(v, !!vague);
   // In a queue a nameless member goes by its parent's title.
   const adopted = parentTitle !== undefined && unnamed(v);
@@ -134,14 +134,14 @@ export const SessionRow = memo(function SessionRow({ view, depth, inProject, mem
                 <span className={classes.slimDetail}>{label.detail}</span>
               </span>
               <UnreadBadge label={v.unread} />
-              <span className={classes.rowAgo} data-live={thinking || undefined}>{thinking ? "" : v.ago}</span>
+              <span className={classes.rowAgo} data-live={busy || undefined}>{busy ? "" : v.ago}</span>
             </span>
           ) : (
             <span className={classes.rowBody}>
               <span className={classes.rowTop}>
                 <span className={classes.rowTitle}>{title}</span>
-                <span className={classes.rowAgo} data-live={thinking || undefined}>
-                  {thinking ? "thinking" : v.ago}
+                <span className={classes.rowAgo} data-live={busy || undefined}>
+                  {busy ? v.status : v.ago}
                 </span>
               </span>
               <span className={classes.rowBottom}>

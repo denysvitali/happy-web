@@ -10,6 +10,7 @@ import { FirstSession } from "@/components/sessions/FirstSession";
 import { useLiveView, useReadViews, useSessionViews } from "@/components/sessions/useSessionViews";
 import { openSpawnModal } from "@/components/shell/spawn";
 import { PodBadge, SessionAvatar, UnreadBadge } from "@/components/status";
+import { isBusy } from "@/lib/sync/decode";
 import { canBrowseFiles } from "@/lib/sync/files";
 import { byRank, dominantAgent, metaLine, statusText, type SessionView } from "@/lib/sync/sessionList";
 import { sessionTodos } from "@/lib/sync/todos";
@@ -126,7 +127,7 @@ function overview(views: readonly SessionView[]) {
     } else queues.active.push(v);
   }
   queues.attention.sort(byRank);
-  queues.active.sort((a, b) => Number(b.status === "thinking") - Number(a.status === "thinking") || byRank(a, b));
+  queues.active.sort((a, b) => Number(isBusy(b.status)) - Number(isBusy(a.status)) || byRank(a, b));
   queues.recent.sort(byRank);
   queues.unread.sort(byRank);
   queues.offline.sort(byRank);

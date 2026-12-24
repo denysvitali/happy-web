@@ -59,7 +59,7 @@ describe("SessionViews", () => {
     expect(b.views[3]!.statusLine).toBe("Running the tests");
     expect(b.layout).toBe(a.layout); // text alone moves nothing
     expect(b.views[4]).toBe(a.views[4]);
-    m.set({ presence: new Map([["s6", { thinking: true, activeAt: NOW }]]) });
+    m.set({ presence: new Map([["s6", { thinking: true, background: 0, activeAt: NOW }]]) });
     const c = m.set({ unread: new Map([["s9", "1"]]) });
     expect(m.derived()).toBe(3);
     expect(m.set({ unread: new Map([["s9", "2"]]) }).layout).toBe(c.layout); // a busy session counts up in place
@@ -124,7 +124,7 @@ describe("SessionViews", () => {
         () => m.patch(id, { active: step % 2 === 0, activeAt: at }),
         () => m.patch(id, { agentState: step % 2 ? {} : { requests: { r: { tool: "Edit", arguments: {}, createdAt: at } } } }),
         () => m.patch(id, { meta: { path: `/src/p${rnd(4)}`, machineId: "m1", parentSessionId: `s${rnd(60)}` } }),
-        () => m.set({ presence: new Map(cur.presence).set(id, { thinking: step % 2 === 0, activeAt: at }) }),
+        () => m.set({ presence: new Map(cur.presence).set(id, { thinking: step % 2 === 0, background: 0, activeAt: at }) }),
         () => m.set({ unread: new Map(cur.unread).set(id, String(1 + rnd(5))) }),
         () => m.set({ unread: new Map([...cur.unread].filter(([k]) => k !== id)) }),
         () => m.set({ now: cur.now + 15_000 }),

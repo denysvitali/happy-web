@@ -175,10 +175,11 @@ export const ephemeral = z.discriminatedUnion("type", [
     active: z.boolean(),
     activeAt: ms,
     thinking: z.optional(z.boolean()),
+    background: z.optional(int),
   }),
   z.object({
     type: z.literal("alive-batch"),
-    sessions: z.array(z.object({ id: z.string(), activeAt: ms, thinking: z.optional(z.boolean()) })),
+    sessions: z.array(z.object({ id: z.string(), activeAt: ms, thinking: z.optional(z.boolean()), background: z.optional(int) })),
   }),
   z.object({ type: z.literal("machine-activity"), id: z.string(), active: z.boolean(), activeAt: ms }),
   z.object({ type: z.literal("message-stream"), id: z.string(), message: z.string() }),

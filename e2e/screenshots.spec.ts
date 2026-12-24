@@ -3,7 +3,7 @@
 // scripts/screenshot-gallery.mjs. Run: pnpm screenshots
 import { expect, test, type Page } from "@playwright/test";
 import { DEMO_IMAGE, demoRecords, opsRecords, secretAgentState } from "../src/components/chat/fixtures";
-import { createFleetMock, FLEET_FOLDERS, FLEET_SEEN, FLEET_THINKING } from "./fleetMock";
+import { createFleetMock, FLEET_BACKGROUND, FLEET_FOLDERS, FLEET_SEEN, FLEET_THINKING } from "./fleetMock";
 import { createMock, createMockWithReply, linkAndOpen, listOption, MOCK_SERVER, swipeLeft, watchCsp, type RpcHandler } from "./mock";
 
 const VIEWPORTS = [
@@ -71,7 +71,7 @@ for (const vp of VIEWPORTS) {
       const violations = watchCsp(page);
       const mock = createFleetMock();
       await page.addInitScript(([k, v]) => localStorage.setItem(k, v), FLEET_SEEN);
-      await mock.install(page, { folders: FLEET_FOLDERS, thinking: FLEET_THINKING });
+      await mock.install(page, { folders: FLEET_FOLDERS, thinking: FLEET_THINKING, background: FLEET_BACKGROUND });
       await linkAndOpen(page, mock);
       const list = page.getByRole("navigation", { name: "Sessions" });
       const release = list.getByRole("button", { name: /started by Release 2.4.* 2 running/ });
@@ -102,7 +102,7 @@ for (const vp of VIEWPORTS) {
       for (const name of ["alpha", "beta", "gamma"])
         mock.sessions.push({ ...from, id: name, updatedAt: ago, metadata: mock.enc({ path: `/workspace/${name}`, repoUrl: `https://github.com/acme/${name}`, flavor: "claude", summary: { text: `Old work on ${name}` }, ...(name === "beta" && { inbox: [{ id: "i1", kind: "goal_reached", subject: "Beta is out", body: "", createdAt: ago }] }) }) });
       await page.addInitScript(([k, v]) => localStorage.setItem(k, v), FLEET_SEEN);
-      await mock.install(page, { folders: FLEET_FOLDERS, thinking: FLEET_THINKING });
+      await mock.install(page, { folders: FLEET_FOLDERS, thinking: FLEET_THINKING, background: FLEET_BACKGROUND });
       await linkAndOpen(page, mock);
       const list = page.getByRole("navigation", { name: "Sessions" });
       const sessions = page.getByRole("button", { name: /: choose a view/ });

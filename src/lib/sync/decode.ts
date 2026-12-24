@@ -146,17 +146,22 @@ export function machineName(m: MachineMetadata, id: string): string {
 export const SESSION_STALE_MS = 10 * 60_000;
 export const MACHINE_PRESENCE_MS = 120_000;
 
-export type SessionStatus = "thinking" | "active" | "idle" | "archived";
+/** "background": the turn ended, but shell jobs or sub-agents it started still run. */
+export type SessionStatus = "thinking" | "background" | "active" | "idle" | "archived";
 /** "active" only means the agent process is online; say what that means for
  * the user (it is waiting for them), so it never reads as "busy". */
-export const STATUS_LABEL: Record<SessionStatus, string> = { thinking: "Working", active: "Ready", idle: "Offline", archived: "Archived" };
+export const STATUS_LABEL: Record<SessionStatus, string> = { thinking: "Working", background: "In background", active: "Ready", idle: "Offline", archived: "Archived" };
+
+/** Something runs without the user, in a turn or behind it. */
+export const isBusy = (s: SessionStatus): boolean => s === "thinking" || s === "background";
 
 export function sessionStatus(
-  s: { active: boolean; activeAt: number; archived: boolean; thinking?: boolean },
+  s: { active: boolean; activeAt: number; archived: boolean; thinking?: boolean; background?: boolean },
   now: number,
 ): SessionStatus {
   if (s.archived) return "archived";
   const online = s.active && now - s.activeAt < SESSION_STALE_MS;
   if (online && s.thinking) return "thinking";
+  if (online && s.background) return "background";
   return online ? "active" : "idle";
 }

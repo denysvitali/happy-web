@@ -15,7 +15,7 @@
   background: color-mix(in srgb, var(--pill-color) 13%, transparent);
   white-space: nowrap;
 }
-.pill[data-status="thinking"] { --pill-color: var(--happy-accent); }
+.pill:is([data-status="thinking"], [data-status="background"]) { --pill-color: var(--happy-accent); }
 .pill[data-status="active"] { --pill-color: var(--happy-green); }
 .pill[data-status="idle"] { --pill-color: var(--happy-label-2); background: var(--happy-fill-3); }
 .pill[data-status="archived"] { --pill-color: var(--happy-label-3); background: var(--happy-fill-3); }
@@ -28,12 +28,12 @@
   background: currentColor;
 }
 .pill[data-status="idle"] .dot, .pill[data-status="archived"] .dot { background: none; box-shadow: inset 0 0 0 1.5px currentColor; }
-.pill[data-status="thinking"] .dot { animation: breathe 1.4s var(--happy-ease-out) infinite; }
+.pill:is([data-status="thinking"], [data-status="background"]) .dot { animation: breathe 1.4s var(--happy-ease-out) infinite; }
 @keyframes breathe {
   0%, 100% { opacity: 1; transform: scale(1); box-shadow: 0 0 0 0 color-mix(in srgb, currentColor 45%, transparent); }
   50% { opacity: 0.55; transform: scale(0.8); box-shadow: 0 0 0 4px transparent; }
 }
-@media (prefers-reduced-motion: reduce) { .pill[data-status="thinking"] .dot { animation: none; } }
+@media (prefers-reduced-motion: reduce) { .pill:is([data-status="thinking"], [data-status="background"]) .dot { animation: none; } }
 
 .presence {
   display: inline-block;

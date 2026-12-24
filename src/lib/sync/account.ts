@@ -116,6 +116,8 @@ export interface MachineItem {
 
 export interface Presence {
   thinking: boolean;
+  /** Tasks that outlive the turn (shell jobs, sub-agents) still running; 0 from daemons that don't report them. */
+  background: number;
   activeAt: number;
 }
 
@@ -995,10 +997,10 @@ export class Account {
   private onEphemeral(e: Ephemeral): void {
     switch (e.type) {
       case "activity":
-        this.onAlive(e.id, e.active, e.activeAt, e.thinking);
+        this.onAlive(e.id, e.active, e.activeAt, e.thinking, e.background);
         return;
       case "alive-batch":
-        for (const a of e.sessions) this.onAlive(a.id, true, a.activeAt, a.thinking);
+        for (const a of e.sessions) this.onAlive(a.id, true, a.activeAt, a.thinking, a.background);
         return;
       case "machine-activity":
         this.qc.setQueryData<MachineItem[]>(machinesKey, (l) =>
@@ -1011,8 +1013,8 @@ export class Account {
     }
   }
 
-  private onAlive(id: string, active: boolean, activeAt: number, thinking: boolean | undefined): void {
-    this.pendingPresence.set(id, { activeAt, thinking: active && thinking === true });
+  private onAlive(id: string, active: boolean, activeAt: number, thinking: boolean | undefined, background = 0): void {
+    this.pendingPresence.set(id, { activeAt, thinking: active && thinking === true, background: active ? background : 0 });
     this.patchLive(id, (s) => (s.active === active && s.activeAt === activeAt ? s : { ...s, active, activeAt }));
   }
 

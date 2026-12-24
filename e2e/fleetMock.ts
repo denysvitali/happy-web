@@ -52,7 +52,9 @@ export function createFleetMock() {
 }
 
 export const FLEET_FOLDERS: FolderDoc = { folders: { w: { name: "Web client", parent: null, anchor: null }, i: { name: "Infra", parent: null, anchor: null } }, sessions: { p2: "w", n1: "w", p3: "i", p4: "i" } };
-export const FLEET_THINKING = ["p1", "k2", "k3", "f0", "g1"];
+export const FLEET_THINKING = ["p1", "k2", "f0"];
+/** Between turns, waiting for tasks they started. */
+export const FLEET_BACKGROUND = ["k3", "g1"];
 
 /** What the browser has seen: two finished children are unread. */
 export const FLEET_SEEN = [`happy.seen:${MOCK_SERVER}`, JSON.stringify({ k5: 0, k6: 0 })] as const;
