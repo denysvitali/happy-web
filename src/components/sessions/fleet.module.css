@@ -1,0 +1,61 @@
+/* ---- Fleets: the strip under a parent, and its members' state marks ---- */
+.button.button {
+  width: 100%;
+  border: 0;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+/* As wide as an avatar, so marks and text start under the parent's title. */
+.lead, .mark { display: inline-flex; flex-shrink: 0; align-items: center; justify-content: center; }
+.lead { width: 30px; }
+.chevron { color: var(--happy-label-3); transition: transform var(--happy-dur-fast) var(--happy-ease-out); }
+.chevron[data-open] { transform: rotate(90deg); }
+
+.marks { display: inline-flex; flex-shrink: 0; align-items: center; gap: 3px; }
+.marks > span { --mark: var(--happy-label-3); width: 5px; height: 10px; border-radius: 2px; background: var(--mark); }
+.marks > [data-state="needs"] { --mark: var(--happy-orange); height: 14px; }
+.marks > [data-state="failed"] { --mark: var(--happy-red); height: 14px; }
+.marks > [data-state="working"] { --mark: var(--happy-accent); }
+.marks > [data-state="idle"] { background: none; box-shadow: inset 0 0 0 1.5px var(--mark); }
+.marks > [data-state="done"] { --mark: var(--happy-green); }
+.marks > [data-state="archived"] { --mark: var(--happy-label-4); }
+/* Settled: nothing left to watch, so the colour goes too. */
+.strip[data-tone="settled"] .marks > span { --mark: var(--happy-label-4); }
+
+/* One line high: the counts that don't fit wrap out of sight, the least urgent first. */
+.facts {
+  display: flex;
+  flex: 1;
+  flex-wrap: wrap;
+  min-width: 0;
+  height: 16px;
+  overflow: hidden;
+  font-size: var(--happy-text-footnote);
+  font-weight: 500;
+  line-height: 16px;
+  font-variant-numeric: tabular-nums;
+  color: var(--happy-label-2);
+}
+.facts > span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.facts > span + span::before { content: "·"; margin: 0 4px; }
+.strip[data-tone="needs"] .facts { color: var(--happy-orange-ink); }
+.strip[data-tone="failed"] .facts { color: var(--happy-red); }
+
+/* Quieter than a row's own badge: these replies went to the parent first. */
+.unread { display: inline-flex; }
+.unread > span { color: var(--happy-accent); background: var(--happy-accent-tint); }
+
+.mark { width: 18px; color: var(--happy-label-3); }
+.mark[data-state="needs"] { color: var(--happy-orange); }
+.mark[data-state="failed"] { color: var(--happy-red); }
+.mark[data-state="done"] { color: var(--happy-green); }
+
+@media (width < $mantine-breakpoint-sm) {
+  /* One unit with the parent: no hairline between them. */
+  .strip.strip .button::after { display: none; }
+  .strip .button { align-items: flex-start; padding-top: 6px; }
+  .lead, .marks, .facts, .unread { height: 20px; }
+  .facts { font-size: var(--happy-text-subhead); line-height: 20px; }
+  .unread { align-items: center; }
+}

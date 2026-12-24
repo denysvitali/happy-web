@@ -3,6 +3,7 @@
 // scripts/screenshot-gallery.mjs. Run: pnpm screenshots
 import { expect, test, type Page } from "@playwright/test";
 import { DEMO_IMAGE, demoRecords, opsRecords, secretAgentState } from "../src/components/chat/fixtures";
+import { createFleetMock, FLEET_FOLDERS, FLEET_SEEN, FLEET_THINKING } from "./fleetMock";
 import { createMock, createMockWithReply, linkAndOpen, MOCK_SERVER, swipeLeft, watchCsp, type RpcHandler } from "./mock";
 
 const VIEWPORTS = [
@@ -63,6 +64,31 @@ for (const vp of VIEWPORTS) {
       await page.emulateMedia({ colorScheme: "dark" });
       await expect(page.locator("html")).toHaveAttribute("data-mantine-color-scheme", "dark");
       await page.screenshot({ path: `screenshots/${vp.name}-daybreak-dark.png`, animations: "disabled" });
+      expect(violations).toEqual([]);
+    });
+
+    test("fleets", async ({ page }) => {
+      const violations = watchCsp(page);
+      const mock = createFleetMock();
+      await page.addInitScript(([k, v]) => localStorage.setItem(k, v), FLEET_SEEN);
+      await mock.install(page, { folders: FLEET_FOLDERS, thinking: FLEET_THINKING });
+      await linkAndOpen(page, mock);
+      const list = page.getByRole("navigation", { name: "Sessions" });
+      const release = list.getByRole("button", { name: /started by Release 2.4.* 2 running/ });
+      const both = async (name: string) => {
+        for (const scheme of ["light", "dark"] as const) {
+          await page.emulateMedia({ colorScheme: scheme });
+          await expect(page.locator("html")).toHaveAttribute("data-mantine-color-scheme", scheme);
+          await page.screenshot({ path: `screenshots/${vp.name}-fleet-${name}${scheme === "dark" ? "-dark" : ""}.png`, animations: "disabled" });
+        }
+      };
+      await expect(release).toBeVisible();
+      await both("closed");
+      await release.click();
+      await expect(list.getByText("Run the e2e suite against staging")).toBeVisible();
+      await page.mouse.move(0, 0);
+      await list.evaluate((el) => el.scrollTo(0, 340));
+      await both("open");
       expect(violations).toEqual([]);
     });
 

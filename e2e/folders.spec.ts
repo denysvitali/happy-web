@@ -90,7 +90,8 @@ test("archived sessions: own section, in their folders, or hidden", async ({ pag
     await page.keyboard.press("Escape");
   };
 
-  // By default a finished child does not stay under its live parent.
+  // By default a finished child does not stay under its live parent, only in its count.
+  await list(page).getByRole("button", { name: /1 archived$/ }).click();
   await expect(list(page).getByText("Audit CSS modules for hard-coded colours")).toBeVisible();
   await expect(done).toHaveCount(0);
   await show("In their folders");

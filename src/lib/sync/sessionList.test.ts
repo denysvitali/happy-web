@@ -2,7 +2,8 @@ import { describe, expect, it } from "vitest";
 import { homeRows } from "./home";
 import type { MachineItem, SessionItem } from "./account";
 import { sessionStatus, type SessionMetadata } from "./decode";
-import { folderRows, hasFolders, sumUnread } from "./folderList";
+import { fleetState, fleetSummary, memberLabel, startedBy, vagueTitles } from "./fleet";
+import { folderRows, hasFolders, sumUnread, type FolderListOptions } from "./folderList";
 import { InboxTriage, type InboxEntryState } from "./inbox";
 import type { FolderDoc } from "./folders";
 import {
@@ -209,9 +210,9 @@ describe("last activity", () => {
 });
 
 describe("folder list", () => {
-  const rows = (items: SessionItem[], doc: FolderDoc, collapsed: string[] = []) =>
-    folderRows(views(items), doc, {}, { collapsed: new Set(collapsed), archivedOpen: false }).map((r) =>
-      r.type === "session" ? `${"  ".repeat(r.depth)}${r.view.id}` : r.type === "folder" ? `${"  ".repeat(r.depth)}[${r.name} ${r.count}${r.attention ? "!" : ""}]` : r.type === "folders" ? "#folders" : `#${r.key}`,
+  const rows = (items: SessionItem[], doc: FolderDoc, opts: Partial<FolderListOptions> = {}) =>
+    folderRows(views(items), doc, {}, { collapsed: new Set(), archivedOpen: false, ...opts }).map((r) =>
+      r.type === "session" ? `${"  ".repeat(r.depth)}${r.view.id}` : r.type === "folder" ? `${"  ".repeat(r.depth)}[${r.name} ${r.count}${r.attention ? "!" : ""}]` : r.type === "folders" ? "#folders" : r.type === "fleet" ? `${"  ".repeat(r.depth)}+${r.members.length}${r.archived ? `+${r.archived}` : ""}/${r.hidden.length}` : `#${r.key}`,
     );
   const pending: Partial<SessionItem> = { agentState: { requests: { r1: { tool: "Bash", arguments: {} } } } };
 
@@ -233,11 +234,12 @@ describe("folder list", () => {
       mk("r3", { machineId: "m1" }, { active: false, archived: true }),
     ];
     expect(hasFolders(doc)).toBe(true);
-    expect(rows(items, doc)).toEqual([
+    expect(rows(items, doc, { openFleets: new Set(["s1"]) })).toEqual([
       "#folders",
       "[Work 3!]",
       "  [client 3!]",
       "    s1",
+      "    +2/0",
       "      [Helpers 1]",
       "        c2",
       "      c1",
@@ -246,7 +248,77 @@ describe("folder list", () => {
       "  r2",
       "#archived",
     ]);
-    expect(rows(items, doc, ["fw"]).slice(0, 3)).toEqual(["#folders", "[Work 3!]", "#attention"]);
+    expect(rows(items, doc, { collapsed: new Set(["fw"]) }).slice(0, 3)).toEqual(["#folders", "[Work 3!]", "#attention"]);
+  });
+
+  describe("fleets", () => {
+    const none: FolderDoc = { folders: {}, sessions: {} };
+    const inWork: FolderDoc = { folders: { fw: { name: "Work", parent: null, anchor: null } }, sessions: { p: "fw" } };
+    const kid = (id: string, o: Partial<SessionItem> = {}, parentSessionId = "p") => mk(id, { machineId: "m1", parentSessionId }, o);
+    const gone: Partial<SessionItem> = { archived: true, active: false };
+    const parent = mk("p", { machineId: "m1" });
+    const items = [parent, kid("a"), kid("b", gone), kid("c", pending), kid("d", {}, "a"), kid("e", {}, "a"), kid("f", gone, "b")];
+    const inline = { archivedInFolders: true };
+
+    it("fold to a strip, keeping whoever needs the user and the open chat", () => {
+      expect(rows(items, none, inline)).toEqual(["#attention", "p", "+6/5", "  c"]);
+      expect(rows(items, none, { ...inline, activeId: "d" })).toEqual(["#attention", "p", "+6/4", "  c", "  d"]);
+      // Open: requests first, archived last; a member's own fleet folds by itself.
+      expect(rows(items, none, { ...inline, openFleets: new Set(["p"]) })).toEqual(["#attention", "p", "+6/0", "  c", "  a", "  +2/2", "  b", "    f"]);
+      // Many requests: the strip counts what is not listed.
+      expect(rows([parent, ...["1", "2", "3", "4", "5"].map((id) => kid(id, pending))], none)).toEqual(["#attention", "p", "+5/2", "  1", "  2", "  3"]);
+      // A parent cycle still shows every session once.
+      expect(rows([kid("x", {}, "y"), kid("y", {}, "x")], none)).toEqual(["#active", "x", "  y"]);
+    });
+
+    it("count archived children they no longer list", () => {
+      const archive = ["#archived", "b", "  f"];
+      expect(rows(items, none, { archivedOpen: true })).toEqual(["#attention", "p", "+4+2/3", "  c", ...archive]);
+      expect(rows(items, none, { archivedOpen: true, openFleets: new Set(["p"]) })).toEqual(["#attention", "p", "+4+2/0", "  c", "  a", "  +2/2", ...archive]);
+      // The open chat is no reason to list one that lives in the archive.
+      expect(rows(items, none, { activeId: "b" })).toEqual(["#attention", "p", "+4+2/3", "  c", "#archived"]);
+      // One left: still a strip, or the finished ones would vanish. None left: a plain row.
+      expect(rows([parent, kid("a"), kid("b", gone)], none)).toEqual(["#active", "p", "+1+1/1", "#archived"]);
+      expect(rows([parent, kid("b", gone), kid("f", gone)], none)).toEqual(["#active", "p", "#archived"]);
+    });
+
+    it("look the same with and without folders", () => {
+      const indent = (list: string[]) => list.map((r) => `  ${r}`);
+      for (const opts of [{}, { openFleets: new Set(["p"]) }, { activeId: "d" }]) {
+        const [, ...fleet] = rows(items, none, opts).slice(0, -1);
+        expect(rows(items, inWork, opts)).toEqual(["#folders", "[Work 5!]", ...indent(fleet), "#archived"]);
+      }
+      // And without any fleet, the tree is exactly what the flat sections made of it.
+      const plain = views([mk("a", {}, pending), mk("b", { path: "/x" }), mk("c", { path: "/y" }, { active: false }), mk("d", { path: "/x" }), mk("e", {}, gone)]);
+      for (const archivedOpen of [true, false]) {
+        const g = groupViews(plain);
+        expect(folderRows(plain, none, {}, { collapsed: new Set(), archivedOpen, grouping: "project" })).toEqual(flattenSections(projectSections(g), { archivedOpen }));
+        expect(folderRows(plain, none, {}, { collapsed: new Set(), archivedOpen, grouping: "status" })).toEqual(flattenSections(statusSections(g), { archivedOpen }));
+      }
+    });
+
+    it("sum their members and name those with useless titles", () => {
+      const web = (id: string, title: string, meta: SessionMetadata = {}, o: Partial<SessionItem> = {}) =>
+        mk(id, { repoUrl: "https://github.com/acme/web", summary: { text: title }, parentSessionId: "p", ...meta }, o);
+      const [p, ...m] = views([
+        mk("p", { repoUrl: "https://github.com/acme/web", summary: { text: "Ship it" } }),
+        web("a", "web", { lastTurn: { text: "Docs refreshed" } }),
+        web("b", "Fix login", { lifecycleState: "errored" }),
+        web("c", "Same"),
+        web("d", "same", {}, gone),
+        web("e", "Build", {}, { thinking: true, updatedAt: NOW - 20 * MIN } as Partial<SessionItem>),
+        // A message that merely mentions a failure is no failure.
+        web("f", "Triage", { lastTurn: { text: "Turn failed: that is what the old log said" } }),
+      ]);
+      expect(m.map(fleetState)).toEqual(["done", "failed", "idle", "done", "working", "done"]);
+      expect(fleetSummary(m, 0, NOW)).toEqual({ marks: "fwiddd", facts: ["1 failed", "1 running, quiet 20m", "1 idle", "3 done"], tone: "failed" });
+      expect(fleetSummary([m[4]!], 8, NOW - 19 * MIN)).toEqual({ marks: "waaaaaaaa", facts: ["1 running", "8 archived"], tone: "working" });
+      expect(fleetSummary([m[0]!, m[3]!], 0, NOW)).toEqual({ marks: "dd", facts: ["All 2 done"], tone: "settled" });
+      expect([...vagueTitles(p!, m)]).toEqual(["a", "c", "d"]);
+      expect(memberLabel(m[0]!, true).name).toBe("Docs refreshed");
+      expect(startedBy(new Set(["p"]), items)).toBe(6);
+      expect(startedBy(new Set(["p", "a"]), items)).toBe(5);
+    });
   });
 
   it("degrades: a child filed outside its parent shows under the parent", () => {
@@ -282,11 +354,11 @@ describe("folder list: archive and unread", () => {
       mk("busy", { parentSessionId: "done" }),
     ];
     const tree = (archivedInFolders: boolean) =>
-      folderRows(views(family), doc, {}, { collapsed: new Set(), archivedOpen: true, archivedInFolders, showEmptyFolders: false }).map((r) =>
+      folderRows(views(family), doc, {}, { collapsed: new Set(), archivedOpen: true, archivedInFolders, showEmptyFolders: false, openFleets: new Set(["p", "done"]) }).map((r) =>
         r.type === "session" ? `${"  ".repeat(r.depth)}${r.view.id}` : r.type === "header" ? `#${r.key}` : r.type,
       );
     expect(tree(false)).toEqual(["#active", "busy", "p", "#archived", "done", "  kid"]);
-    expect(tree(true)).toEqual(["#active", "p", "  done", "    busy", "    kid"]);
+    expect(tree(true)).toEqual(["#active", "p", "fleet", "  done", "fleet", "    busy", "    kid"]);
   });
 
   it("sums unread badges per folder, capped at 99+", () => {

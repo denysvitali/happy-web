@@ -15,9 +15,11 @@ import { QrCode } from "@/components/qr";
 import { ConnectionStrip } from "@/components/shell/ConnectionBanner";
 import { openSpawnModal } from "@/components/shell/spawn";
 import { AttentionBadge, PodBadge, ProjectSwatch, SessionAvatar, StatusDot, UnreadBadge } from "@/components/status";
+import { FleetMark, StripView } from "@/components/sessions/FleetStrip";
 import type { Account, MachineItem } from "@/lib/sync/account";
 import { buildView } from "@/lib/sync/chat";
 import type { SessionStatus } from "@/lib/sync/decode";
+import type { FleetSummary } from "@/lib/sync/fleet";
 import { Callout } from "@/ui/Callout";
 import { CopyButton } from "@/ui/CopyButton";
 import { Disclosure } from "@/ui/Disclosure";
@@ -69,6 +71,13 @@ const demoAccount = {
   },
 } as unknown as Account;
 
+const FLEETS: [string, FleetSummary, string?][] = [
+  ["Needs you", { marks: "nfwwdda", facts: ["1 needs you", "1 failed", "2 running", "2 done", "1 archived"], tone: "needs" }, "3"],
+  ["Running", { marks: "waaaaaaaa", facts: ["1 running", "8 archived"], tone: "working" }],
+  ["Many", { marks: `${"w".repeat(6)}${"d".repeat(24)}`, facts: ["6 running", "24 done"], tone: "working" }],
+  ["Settled", { marks: "ddddd", facts: ["All 5 done"], tone: "settled" }],
+];
+
 const SESSIONS: { title: string; sub: string; status: SessionStatus }[] = [
   { title: "Fix flaky login test", sub: "laptop · ~/src/app", status: "thinking" },
   { title: "happy-web", sub: "k8s · /workspace/happy-web", status: "active" },
@@ -83,6 +92,7 @@ export function DemoScreen() {
   }, []);
   const [query, setQuery] = useState("");
   const [archivedOpen, setArchivedOpen] = useState(false);
+  const [fleetOpen, setFleetOpen] = useState(-1);
   const [tick, setTick] = useState(2);
   const note = (message: string) => notifications.show({ message });
 
@@ -356,6 +366,22 @@ export function DemoScreen() {
                 </SwipeAction>
               </ListSection>
             </Box>
+          </Group>
+        </Section>
+
+        <Section title="Fleets" note="The strip under a parent session: a mark per child, then as many counts as fit. Children wear their state instead of an avatar.">
+          <Box style={{ maxWidth: 360, padding: 8, borderRadius: "var(--happy-radius-lg)", background: "var(--happy-sidebar)" }}>
+            {FLEETS.map(([title, summary, unread], i) => (
+              <StripView key={title} summary={summary} parentTitle={title} unread={unread} open={fleetOpen === i} onToggle={() => setFleetOpen((o) => (o === i ? -1 : i))} />
+            ))}
+          </Box>
+          <Group gap="lg">
+            {(["needs", "failed", "working", "idle", "done"] as const).map((s) => (
+              <Group key={s} gap={4}>
+                <FleetMark state={s} />
+                <Text size="sm">{s}</Text>
+              </Group>
+            ))}
           </Group>
         </Section>
 

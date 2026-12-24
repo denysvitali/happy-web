@@ -32,6 +32,8 @@ export interface MockOptions {
   rpc?: Record<string, RpcHandler>;
   /** Session folders to start with (default: a small realistic tree; null: none). */
   folders?: FolderDoc | null;
+  /** Extra sessions reported mid-turn. */
+  thinking?: string[];
   /** Bare RPC names no daemon registered: answered like the server does, with `handler_offline`. */
   unregistered?: string[];
 }
@@ -293,7 +295,7 @@ export function createMock() {
           socketAuth = JSON.parse(msg.slice(2));
           ws.send(`40${JSON.stringify({ sid: "sock" })}`);
           // Mark s1 as thinking so status/abort UI shows up.
-          ws.send(`42${JSON.stringify(["ephemeral", { type: "alive-batch", sessions: [{ id: "s1", activeAt: Date.now(), thinking: true }, { id: "s2", activeAt: Date.now(), thinking: false }, { id: "s6", activeAt: Date.now(), thinking: true }] }])}`);
+          ws.send(`42${JSON.stringify(["ephemeral", { type: "alive-batch", sessions: [{ id: "s1", activeAt: Date.now(), thinking: true }, { id: "s2", activeAt: Date.now(), thinking: false }, { id: "s6", activeAt: Date.now(), thinking: true }, ...(opts.thinking ?? []).map((id) => ({ id, activeAt: Date.now(), thinking: true }))] }])}`);
           return;
         }
         // Event with ack: 42<ackId>["rpc-call",{...}]

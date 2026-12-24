@@ -218,6 +218,36 @@
   color: var(--happy-label-2);
 }
 
+/* A fleet's member on one line: name, then what it last said, then the time. */
+.slimBody { display: flex; align-items: center; gap: 8px; flex: 1; min-width: 0; }
+/* One line high: a detail without room for a few words wraps out of sight. */
+.slimText { display: flex; flex-wrap: wrap; column-gap: 8px; flex: 1; min-width: 0; height: 20px; line-height: 20px; overflow: hidden; }
+.slimText > .rowTitle { flex: 0 1 auto; max-width: 100%; font-weight: 400; line-height: inherit; }
+.row[data-slim] .rowLink.rowLink::before { top: 0; bottom: 0; }
+.slimDetail {
+  flex: 1 1 96px;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--happy-text-footnote);
+  color: var(--happy-label-3);
+}
+/* In a queue, away from its parent: the fleet it belongs to. */
+.rowFleet {
+  flex: 0 1 auto;
+  max-width: 40%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding: 0 5px;
+  border-radius: 5px;
+  font-size: var(--happy-text-caption);
+  line-height: 16px;
+  color: var(--happy-label-2);
+  background: var(--happy-fill-3);
+}
+
 .rowAgo {
   flex-shrink: 0;
   font-size: var(--happy-text-caption);
@@ -359,6 +389,7 @@
     left: calc(56px + var(--depth, 0) * 16px);
     border-top: 0.5px solid var(--happy-separator-strong);
   }
+  .row[data-member] .rowLink.rowLink::after { left: calc(44px + var(--depth, 0) * 16px); }
   .row[data-active] .rowLink { --row-bg: var(--happy-surface); }
   .row[data-active] .rowTitle { font-weight: 500; }
   .row[data-cursor] .rowLink { box-shadow: none; }

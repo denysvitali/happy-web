@@ -110,7 +110,7 @@ describe("SessionViews", () => {
     let seed = 7;
     const rnd = (n: number) => (seed = (seed * 48271) % 2147483647) % n;
     // What the lists arrange by; the text comes from each row's own view.
-    const shape = (rows: ListRow[]) => rows.map((r) => (r.type === "session" ? `${r.view.id}@${r.depth}` : r.type === "folder" ? { ...r, unread: r.unread.map((v) => v.id) } : r));
+    const shape = (rows: ListRow[]) => rows.map((r) => (r.type === "session" ? `${r.view.id}@${r.depth}` : r.type === "folder" ? { ...r, unread: r.unread.map((v) => v.id) } : r.type === "fleet" ? { ...r, parent: r.parent.id, members: r.members.map((v) => v.id), hidden: r.hidden.map((v) => v.id) } : r));
     const doc = { folders: { f: { name: "F", parent: null, anchor: null } }, sessions: { s0: "f", s3: "f", s5: "f" } };
     for (let step = 0; step < 400; step++) {
       const id = `s${rnd(60)}`;

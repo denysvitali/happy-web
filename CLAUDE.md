@@ -127,6 +127,11 @@ Server wins over Flutter; record every discrepancy in README.md.
   (filter menu, per browser); search always finds them. Avatars are identicons (`SessionAvatar`): tint from the
   project, glyph from the session id; changing `hashString` or reordering `SESSION_GLYPHS`
   re-skins every session.
+- Fleets (`lib/sync/fleet.ts`, `sessions/FleetStrip.tsx`): a session's children fold into a strip under it (a mark
+  each, then as many counts as fit), closed by default; those needing the user (3 at most) and the open chat stay
+  listed. Archived ones are only counted unless listed "in their folders". `folderRows` builds them, with or without folders.
+  "Failed" comes from pod/lifecycle state, never from message text. A closed fleet is one unit: archiving
+  its parent from the list (swipe, row menu, bulk) takes the unarchived children too (confirmed if any runs or waits); Delete takes only the parent.
 - New session: right-click a project header (local dirs) → "New session in this directory…"
   opens the modal preselected to that directory. MCP options live under Advanced (Kubernetes
   mode); Bypass is the default permission mode for every agent (other modes are switchable).

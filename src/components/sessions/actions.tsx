@@ -10,7 +10,8 @@ import { useMemo } from "react";
 import { useAccount } from "@/app/auth";
 import type { Account, SessionItem } from "@/lib/sync/account";
 import { sessionTitle } from "@/lib/sync/decode";
-import { isLiveSession as isLive } from "@/lib/sync/sessionList";
+import { fleetState, startedBy } from "@/lib/sync/fleet";
+import { isLiveSession as isLive, type SessionView } from "@/lib/sync/sessionList";
 import { showUndo } from "@/ui/undoToast";
 import { startupResume } from "@/lib/sync/startupResume";
 import { RenameForm } from "./RenameForm";
@@ -33,6 +34,12 @@ async function optimistic(account: Account, id: string, apply: (s: SessionItem) 
 }
 
 const plural = (n: number) => `${n} session${n === 1 ? "" : "s"}`;
+
+/** Undo unarchives; a stopped process stays stopped until the next message. */
+const NO_RESTART = "Undo only unarchives.";
+
+/** Deleting a parent leaves what it started. */
+const staying = (n: number) => (n === 0 ? "" : ` ${n} child session${n === 1 ? " stays" : "s stay"}.`);
 
 /** Runs `one` over every session at once; one notice for all the failures. */
 async function each(list: SessionItem[], one: (s: SessionItem) => Promise<boolean>, errVerb: string): Promise<void> {
@@ -57,6 +64,8 @@ export interface SessionActions {
   stopMany(list: SessionItem[], done?: () => void): void;
   /** No confirm: Undo in the toast, like a swipe. */
   archiveMany(list: SessionItem[]): void;
+  /** With closed fleets in it: asks first if hidden or listed members are running or waiting. */
+  archiveFleet(list: SessionView[], done?: () => void): void;
   unarchiveMany(list: SessionItem[]): void;
   removeMany(list: SessionItem[], done?: () => void): void;
 }
@@ -103,6 +112,8 @@ function createActions(account: Account, isViewing: (id: string) => boolean, goH
       return false;
     }
   };
+
+  const childrenOf = (list: SessionItem[]) => startedBy(new Set(list.map((s) => s.id)), account.knownSessions());
 
   const actions: SessionActions = {
     rename(s) {
@@ -195,7 +206,7 @@ function createActions(account: Account, isViewing: (id: string) => boolean, goH
       // Undo waits for the archive to land, so the two calls can't race. The
       // stopped process stays stopped until the next message.
       const archived = doArchive(s);
-      showUndo(isLive(s) ? "Stopped and archived" : "Archived", () => void archived.then(() => actions.unarchive(s)));
+      showUndo(isLive(s) ? `Stopped and archived. ${NO_RESTART}` : "Archived", () => void archived.then(() => actions.unarchive(s)));
     },
 
     unarchive(s) {
@@ -207,7 +218,7 @@ function createActions(account: Account, isViewing: (id: string) => boolean, goH
         title: "Delete this session?",
         children: (
           <Text size="sm">
-            <b>{sessionTitle(s.meta, s.id)}</b> and all its messages are permanently deleted. This cannot be undone.
+            <b>{sessionTitle(s.meta, s.id)}</b> and all its messages are permanently deleted. This cannot be undone.{staying(childrenOf([s]))}
           </Text>
         ),
         labels: { confirm: "Delete", cancel: "Cancel" },
@@ -238,8 +249,25 @@ function createActions(account: Account, isViewing: (id: string) => boolean, goH
       const list = all.filter((s) => !s.archived);
       if (list.length === 0) return;
       const archived = each(list, (s) => doArchive(s, null), "archive");
-      const stopped = list.some(isLive);
-      showUndo(`${stopped ? "Stopped and archived" : "Archived"} ${plural(list.length)}`, () => void archived.then(() => each(list, (s) => doUnarchive(s, null), "unarchive")));
+      const stopped = list.filter(isLive).length;
+      showUndo(stopped ? `Stopped ${stopped} and archived ${plural(list.length)}. ${NO_RESTART}` : `Archived ${plural(list.length)}`, () => void archived.then(() => each(list, (s) => doUnarchive(s, null), "unarchive")));
+    },
+
+    archiveFleet(all, done) {
+      const list = all.filter((v) => !v.item.archived);
+      const go = () => {
+        done?.();
+        actions.archiveMany(list.map((v) => v.item));
+      };
+      const busy = list.filter((v) => ["working", "needs"].includes(fleetState(v))).length;
+      if (busy === 0) return go();
+      modals.openConfirmModal({
+        title: `Stop and archive ${plural(list.length)}?`,
+        children: <Text size="sm">{busy} of them {busy === 1 ? "is" : "are"} still running or waiting for you. Running processes are stopped first.</Text>,
+        labels: { confirm: "Stop and archive", cancel: "Cancel" },
+        confirmProps: { color: "red" },
+        onConfirm: go,
+      });
     },
 
     unarchiveMany(all) {
@@ -250,7 +278,7 @@ function createActions(account: Account, isViewing: (id: string) => boolean, goH
       if (list.length === 0) return;
       modals.openConfirmModal({
         title: `Delete ${plural(list.length)}?`,
-        children: <Text size="sm">They and all their messages are permanently deleted. This cannot be undone.</Text>,
+        children: <Text size="sm">They and all their messages are permanently deleted. This cannot be undone.{staying(childrenOf(list))}</Text>,
         labels: { confirm: "Delete", cancel: "Cancel" },
         confirmProps: { color: "red" },
         onConfirm: () => {

@@ -24,10 +24,12 @@ interface Props {
   target?: ReactElement<HTMLAttributes<HTMLElement>>;
   /** Starts multi-selection with this session (session list only). */
   onSelect?: (() => void) | undefined;
+  /** Archives the row's closed fleet instead; false if it has none (session list only). */
+  onArchive?: ((id: string) => boolean) | undefined;
 }
 
 /** Per-session actions: rename, move to folder, stop, archive/unarchive, copy, delete. */
-export function SessionMenu({ session, opened, onChange, target, onSelect }: Props) {
+export function SessionMenu({ session, opened, onChange, target, onSelect, onArchive }: Props) {
   return (
     <OnDemandMenu
       position="bottom-end"
@@ -37,12 +39,12 @@ export function SessionMenu({ session, opened, onChange, target, onSelect }: Pro
       onChange={onChange}
       target={target ?? <IconButton size="sm" label="Session actions" icon={<Ellipsis size={16} strokeWidth={2} />} onClick={(e) => e.stopPropagation()} />}
     >
-      <SessionMenuItems session={session} onSelect={onSelect} />
+      <SessionMenuItems session={session} onSelect={onSelect} onArchive={onArchive} />
     </OnDemandMenu>
   );
 }
 
-function SessionMenuItems({ session: s, onSelect }: Pick<Props, "session" | "onSelect">) {
+function SessionMenuItems({ session: s, onSelect, onArchive }: Pick<Props, "session" | "onSelect" | "onArchive">) {
   const a = useSessionActions();
   const folders = useFolderActions();
   const account = useAccount();
@@ -98,7 +100,7 @@ function SessionMenuItems({ session: s, onSelect }: Pick<Props, "session" | "onS
           Unarchive
         </Menu.Item>
       ) : (
-        <Menu.Item leftSection={<Archive size={14} />} onClick={() => a.archive(s)}>
+        <Menu.Item leftSection={<Archive size={14} />} onClick={() => onArchive?.(s.id) || a.archive(s)}>
           {live ? "Stop and archive" : "Archive"}
         </Menu.Item>
       )}

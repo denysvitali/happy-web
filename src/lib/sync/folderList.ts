@@ -6,15 +6,18 @@
 // Archived sessions leave their folders and live parents for the Archive section
 // (nested among themselves there) unless `archivedInFolders` is on. A folder lists its trees' unread sessions; its
 // badge sums them (sumUnread).
+// A session's children fold into a strip under it (fleet.ts); in the Archive section they are
+// just listed. Accounts without folders use this too, with an empty document.
 // Searching falls back to the flat groups (see SessionList).
 import { byFolderName, effectiveParent, folderOf, type FolderDoc } from "./folders";
+import { FLEET_MIN, FLEET_PEEK, vagueTitles } from "./fleet";
 import { parseUnreadLabel, unreadLabel } from "./unread";
 import { byRank, GROUP_LABEL, GROUP_ORDER, matches, projectName, type Grouping, type ListRow, type SessionFilter, type SessionGroup, type SessionView } from "./sessionList";
 
 const URGENCY: Record<SessionGroup, number> = { attention: 3, active: 2, recent: 1, archived: 0 };
 
-/** Live sessions by rank, then archived ones. */
-const inFolderOrder = (a: SessionView, b: SessionView) => Number(a.group === "archived") - Number(b.group === "archived") || byRank(a, b);
+/** Live sessions first; the callers rank within. */
+const archivedLast = (a: SessionView, b: SessionView) => Number(a.group === "archived") - Number(b.group === "archived");
 
 export function hasFolders(doc: FolderDoc): boolean {
   return Object.values(doc.folders).some((f) => f.anchor === null);
@@ -30,6 +33,10 @@ export interface FolderListOptions {
   showEmptyFolders?: boolean;
   /** Folder ids kept visible even when empty (e.g. folders created in this tab). */
   keepEmptyFolders?: ReadonlySet<string>;
+  /** Parents whose fleet is open (default: closed). */
+  openFleets?: ReadonlySet<string>;
+  /** The open chat: never hidden in a closed fleet. */
+  activeId?: string | undefined;
 }
 
 interface Stats {
@@ -38,6 +45,8 @@ interface Stats {
   urgency: number;
   /** Sessions wearing an unread badge. */
   unread: SessionView[];
+  /** Newest rank in the tree: a fleet moves up when anything in it wakes. */
+  rank: number;
 }
 
 /** One badge for several sessions, capped at "99+". */
@@ -63,7 +72,34 @@ export function folderRows(views: readonly SessionView[], doc: FolderDoc, f: Ses
   // Whether each hub sits in the Archive section: a tree never spans it and the live list.
   const ids = new Map<string, boolean>();
   if (hubs.size) for (const v of shown) if (hubs.has(v.id)) ids.set(v.id, inArchive(v));
-  const visibleParent = (v: SessionView) => (v.parentId && v.parentId !== v.id && ids.get(v.parentId) === inArchive(v) ? v.parentId : null);
+  // Parents that lead back to themselves would hang below nothing: each such loop is cut once.
+  const cut = new Set<string>();
+  const visibleParent = (v: SessionView) => (v.parentId && v.parentId !== v.id && ids.get(v.parentId) === inArchive(v) && !cut.has(v.id) ? v.parentId : null);
+  if (hubs.size) {
+    const up = new Map<string, string | null>();
+    for (const v of shown) if (ids.has(v.id)) up.set(v.id, visibleParent(v));
+    const rooted = new Set<string>();
+    for (const start of up.keys()) {
+      const path = new Set<string>();
+      let at: string | null = start;
+      while (at && !rooted.has(at) && !path.has(at)) {
+        path.add(at);
+        at = up.get(at) ?? null;
+      }
+      if (at && path.has(at)) cut.add(at);
+      for (const id of path) rooted.add(id);
+    }
+  }
+
+  // Archived children a live parent no longer lists: its strip still counts them.
+  const away = new Map<string, SessionView[]>();
+  for (const v of shown) if (v.parentId && inArchive(v)) push(away, v.parentId, v);
+  const archivedUnder = (tree: readonly SessionView[]) => {
+    const found = new Set<SessionView>();
+    for (const v of tree) for (const c of away.get(v.id) ?? []) found.add(c);
+    for (const v of found) for (const c of away.get(v.id) ?? []) found.add(c);
+    return found.size;
+  };
 
   // Where each session goes: a folder, under its parent, or the top level.
   const inFolder = new Map<string, SessionView[]>();
@@ -96,7 +132,7 @@ export function folderRows(views: readonly SessionView[], doc: FolderDoc, f: Ses
   const statsOfTree = (v: SessionView) => {
     let s = treeStats.get(v.id);
     if (s) return s;
-    s = { count: 1, attention: v.pending, urgency: URGENCY[v.group], unread: v.unread ? [v] : [] };
+    s = { count: 1, attention: v.pending, urgency: URGENCY[v.group], unread: v.unread ? [v] : [], rank: v.rank };
     if (!hubs.has(v.id)) return s;
     treeStats.set(v.id, s);
     for (const c of underParent.get(v.id) ?? []) add(s, statsOfTree(c));
@@ -106,7 +142,7 @@ export function folderRows(views: readonly SessionView[], doc: FolderDoc, f: Ses
   const statsOfFolder = (fid: string) => {
     let s = folderStats.get(fid);
     if (s) return s;
-    s = { count: 0, attention: 0, urgency: -1, unread: [] };
+    s = { count: 0, attention: 0, urgency: -1, unread: [], rank: 0 };
     folderStats.set(fid, s);
     if (seen.has(fid)) return s;
     seen.add(fid);
@@ -115,18 +151,65 @@ export function folderRows(views: readonly SessionView[], doc: FolderDoc, f: Ses
     return s;
   };
 
+  const treeRank = (v: SessionView) => (hubs.has(v.id) ? statsOfTree(v).rank : v.rank);
+  const byTree = (a: SessionView, b: SessionView) => byRank({ id: a.id, rank: treeRank(a) }, { id: b.id, rank: treeRank(b) });
+  // Everything below a session, through its folders and its children's children.
+  const descendants = (v: SessionView, into: SessionView[] = [], visited = new Set([v.id])): SessionView[] => {
+    const walk = (list: readonly SessionView[]) => {
+      for (const c of list) {
+        if (visited.has(c.id)) continue;
+        visited.add(c.id);
+        into.push(c);
+        if (hubs.has(c.id)) descendants(c, into, visited);
+      }
+    };
+    const walkFolder = (fid: string) => {
+      if (visited.has(fid)) return;
+      visited.add(fid);
+      walk(inFolder.get(fid) ?? []);
+      for (const sub of subfolders.get(fid) ?? []) walkFolder(sub);
+    };
+    for (const fid of anchored.get(v.id) ?? []) walkFolder(fid);
+    walk(underParent.get(v.id) ?? []);
+    return into;
+  };
+
   const out: ListRow[] = [];
   const placed = new Set<string>();
-  const emitSession = (v: SessionView, depth: number, inProject = false) => {
-    if (!hubs.has(v.id)) {
-      out.push({ type: "session", view: v, depth, inProject });
-      return;
-    }
+  interface Look { inProject?: boolean; member?: boolean; vague?: boolean }
+  // Whoever needs the user keeps both lines: the request is the point of the row.
+  const sessionRow = (view: SessionView, depth: number, { inProject = false, member, vague }: Look): ListRow => ({
+    type: "session", view, depth, inProject,
+    ...(member && { member, slim: view.group !== "attention" }),
+    ...(vague && { vague }),
+  });
+  const emitSession = (v: SessionView, depth: number, look: Look = {}) => {
     if (placed.has(v.id)) return;
     placed.add(v.id);
-    out.push({ type: "session", view: v, depth, inProject });
+    const { inProject = false } = look;
+    out.push(sessionRow(v, depth, look));
+    if (!hubs.has(v.id)) return;
+    const members = descendants(v);
+    if (members.length === 0) return;
+    const vagueIds = vagueTitles(v, members);
+    const lookOf = (c: SessionView): Look => ({ inProject, member: true, vague: vagueIds.has(c.id) });
+    const archived = inArchive(v) ? 0 : archivedUnder([v, ...members]);
+    const strip = !inArchive(v) && members.length + archived >= FLEET_MIN;
+    const open = !strip || !!opts.openFleets?.has(v.id);
+    if (!open) {
+      const needy = members.filter((m) => m.group === "attention").sort(byRank);
+      const shown = new Set(needy.slice(0, FLEET_PEEK));
+      for (const m of members) if (m.id === opts.activeId) shown.add(m);
+      out.push({ type: "fleet", parent: v, members, hidden: members.filter((m) => !shown.has(m)), archived, depth, open });
+      for (const m of members) placed.add(m.id);
+      for (const m of shown) out.push(sessionRow(m, depth + 1, lookOf(m)));
+      return;
+    }
+    if (strip) out.push({ type: "fleet", parent: v, members, hidden: [], archived, depth, open });
     for (const fid of (anchored.get(v.id) ?? []).sort(cmpName)) emitFolder(fid, depth + 1);
-    for (const c of (underParent.get(v.id) ?? []).sort(byRank)) emitSession(c, depth + 1, inProject);
+    // Requests first, archived last, else the list's sticky order. By group, which holds still under a pointer.
+    const place = (c: SessionView) => (c.group === "attention" ? 0 : c.group === "archived" ? 2 : 1);
+    for (const c of (underParent.get(v.id) ?? []).sort((a, b) => place(a) - place(b) || byTree(a, b))) emitSession(c, depth + 1, lookOf(c));
   };
   const hideEmpty = filtering || opts.showEmptyFolders === false;
   const keepEmpty = opts.keepEmptyFolders;
@@ -149,7 +232,7 @@ export function folderRows(views: readonly SessionView[], doc: FolderDoc, f: Ses
     out.push({ type: "folder", id: fid, name: fd.name, anchor: fd.anchor, depth, count: s.count, attention: s.attention, unread: s.unread, open });
     if (!open) return;
     for (const c of (subfolders.get(fid) ?? []).sort(cmpName)) emitFolder(c, depth + 1);
-    for (const v of (inFolder.get(fid) ?? []).sort(inFolderOrder)) emitSession(v, depth + 1);
+    for (const v of (inFolder.get(fid) ?? []).sort((a, b) => archivedLast(a, b) || byTree(a, b))) emitSession(v, depth + 1);
   };
 
   const top = (subfolders.get(null) ?? []).sort(cmpName).filter(showFolder);
@@ -170,8 +253,8 @@ export function folderRows(views: readonly SessionView[], doc: FolderDoc, f: Ses
   if (opts.grouping === "project") {
     const byProject = new Map<string, SessionView[]>();
     for (const v of [...groups.active, ...groups.recent]) push(byProject, v.project, v);
-    const projects = [...byProject.entries()].map(([project, list]) => ({ project, list: list.sort(byRank) }));
-    projects.sort((a, b) => b.list[0]!.rank - a.list[0]!.rank || a.project.localeCompare(b.project));
+    const projects = [...byProject.entries()].map(([project, list]) => ({ project, list: list.sort(byTree) }));
+    projects.sort((a, b) => treeRank(b.list[0]!) - treeRank(a.list[0]!) || a.project.localeCompare(b.project));
     sections.push(status("attention"), ...projects.map(({ project, list }) => ({ key: `p:${project}`, label: projectName(project), project, list })), status("archived"));
   } else {
     sections.push(...GROUP_ORDER.map(status));
@@ -182,7 +265,7 @@ export function folderRows(views: readonly SessionView[], doc: FolderDoc, f: Ses
     const collapsible = sec.group === "archived";
     const open = !collapsible || opts.archivedOpen;
     out.push({ type: "header", key: sec.key, label: sec.label, group: sec.group, project: sec.project, count: list.length, collapsible, open });
-    if (open) for (const v of list.sort(byRank)) emitSession(v, 0, sec.project !== undefined);
+    if (open) for (const v of list.sort(byTree)) emitSession(v, 0, { inProject: sec.project !== undefined });
   }
   return out;
 }
@@ -197,5 +280,6 @@ function add(into: Stats, s: Stats): void {
   into.count += s.count;
   into.attention += s.attention;
   for (const v of s.unread) into.unread.push(v);
+  into.rank = Math.max(into.rank, s.rank);
   into.urgency = Math.max(into.urgency, s.urgency);
 }

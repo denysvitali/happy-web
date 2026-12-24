@@ -24,8 +24,9 @@ import { useSessionActions } from "./actions";
 import { filing, useFolderActions } from "./folderActions";
 import { HomeRow, HOME_ROW_HEIGHT } from "./HomeRow";
 import { FirstSession } from "./FirstSession";
+import { FleetStrip, STRIP_HEIGHT, STRIP_HEIGHT_COMPACT } from "./FleetStrip";
 import { FOLDER_HEIGHT, FOLDER_HEIGHT_COMPACT, FolderRow } from "./FolderRow";
-import { HEADER_HEIGHT, HEADER_HEIGHT_COMPACT, ROW_HEIGHT, ROW_HEIGHT_COMPACT, SessionRow, type RowSelect } from "./SessionRow";
+import { HEADER_HEIGHT, HEADER_HEIGHT_COMPACT, ROW_HEIGHT, ROW_HEIGHT_COMPACT, SessionRow, SLIM_HEIGHT, SLIM_HEIGHT_COMPACT, type RowSelect } from "./SessionRow";
 import classes from "./sessions.module.css";
 import { useFolderDrop, type FolderDrop } from "./folderDrop";
 import { useTouchDrag, type TouchPress } from "./touchDrag";
@@ -77,12 +78,14 @@ function rowKey(r: ListRow): string {
       return "h:folders";
     case "folder":
       return `f:${r.id}`;
+    case "fleet":
+      return `t:${r.parent.id}`;
     case "session":
       return r.view.id;
   }
 }
 
-const isItem = (r: ListRow | undefined) => r?.type === "session" || r?.type === "folder";
+const isItem = (r: ListRow | undefined) => r?.type === "session" || r?.type === "folder" || r?.type === "fleet";
 const NONE: ReadonlySet<string> = new Set();
 
 // Collapsed folders survive reloads (per browser; the tree itself is synced).
@@ -94,6 +97,29 @@ function loadCollapsed(): Set<string> {
   } catch {
     return new Set();
   }
+}
+
+// Open fleets survive reloads and a trip into a chat; the oldest are forgotten.
+const FLEETS_KEY = "happy.fleets.open";
+const FLEETS_KEPT = 50;
+function loadFleets(): Set<string> {
+  try {
+    const v: unknown = JSON.parse(localStorage.getItem(FLEETS_KEY) ?? "[]");
+    return new Set(Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : []);
+  } catch {
+    return new Set();
+  }
+}
+
+type Fleets = ReadonlyMap<string, Extract<ListRow, { type: "fleet" }>>;
+/** `ids` and the unarchived members of the closed fleets among them. */
+function withFleets(ids: Iterable<string>, fleets: Fleets): Set<string> {
+  const all = new Set(ids);
+  for (const id of [...all]) {
+    const row = fleets.get(id);
+    if (row && !row.open) for (const m of row.members) if (!m.item.archived) all.add(m.id);
+  }
+  return all;
 }
 
 type DragSource = { kind: "session" | "folder"; id: string };
@@ -181,6 +207,7 @@ export const SessionList = memo(function SessionList({ ref, error, activeId, onO
       return next;
     });
   }, []);
+  const [openFleets, setOpenFleets] = useState(loadFleets);
   const canEditFolders = folders.status === "ready" || folders.status === "error";
   // Keep folders created during this tab visible even while empty so filing into them works smoothly.
   useEffect(() => {
@@ -231,11 +258,12 @@ export const SessionList = memo(function SessionList({ ref, error, activeId, onO
     if (scope !== "all")
       return [...queues[scope]].sort(byRank).map((view): ListRow => ({ type: "session", view, depth: 0, inProject: false }));
     const known = (all: ListRow[]) => (complete && !hideArchived ? all : withoutArchive(all));
-    if (foldered)
-      return known(folderRows(views, folders.doc, { agent, runtime }, { collapsed, archivedOpen, grouping, archivedInFolders, showEmptyFolders, keepEmptyFolders }));
+    // With or without folders, so that fleets work the same; search is flat.
+    if (!searching)
+      return known(folderRows(views, folders.doc, { agent, runtime }, { collapsed, archivedOpen, grouping, archivedInFolders, showEmptyFolders, keepEmptyFolders, openFleets, activeId }));
     const grouped = groupViews(views, { query, agent, runtime });
-    return known(flattenSections(grouping === "project" ? projectSections(grouped) : statusSections(grouped), { archivedOpen: archivedOpen || searching }));
-  }, [complete, hideArchived, rowsKnown, scope, home, queues, foldered, views, folders.doc, query, agent, runtime, collapsed, archivedOpen, searching, grouping, archivedInFolders, showEmptyFolders, keepEmptyFolders]);
+    return known(flattenSections(grouping === "project" ? projectSections(grouped) : statusSections(grouped), { archivedOpen: true }));
+  }, [complete, hideArchived, rowsKnown, scope, home, queues, openFleets, activeId, views, folders.doc, query, agent, runtime, collapsed, archivedOpen, searching, grouping, archivedInFolders, showEmptyFolders, keepEmptyFolders]);
   const setGrouping = (g: Grouping) => {
     setGroupingState(g);
     try {
@@ -274,6 +302,9 @@ export const SessionList = memo(function SessionList({ ref, error, activeId, onO
     return { ids, at };
   }, [rows]);
 
+  // A closed fleet counts as one unit: archiving or stopping its parent takes its members along.
+  const fleets = useMemo(() => new Map(rows.flatMap((r) => (r.type === "fleet" ? [[r.parent.id, r] as const] : []))), [rows]);
+
   // Multi-selection for bulk actions and filing; selecting = anything selected.
   const [selected, setSelected] = useState(NONE);
   const selecting = selected.size > 0;
@@ -286,10 +317,42 @@ export const SessionList = memo(function SessionList({ ref, error, activeId, onO
   const sessionActions = useSessionActions();
   const filings = (ids: Iterable<string>): Filing[] => [...ids].flatMap((id) => (byId.has(id) ? [filing(byId.get(id)!.item)] : []));
   // Row callbacks stay stable (rows are memoized), so they read the latest state through a ref.
-  const live = useRef({ ids: sessionIndex.ids, selected, filings });
+  const live = useRef({ ids: sessionIndex.ids, selected, filings, fleets });
   useEffect(() => {
-    live.current = { ids: sessionIndex.ids, selected, filings };
+    live.current = { ids: sessionIndex.ids, selected, filings, fleets };
   });
+  const toggleFleet = useCallback((id: string) => {
+    const row = live.current.fleets.get(id);
+    // Bulk actions must not reach rows this hides.
+    if (row?.open) {
+      const members = new Set(row.members.map((m) => m.id));
+      setSelected((prev) => ([...prev].some((x) => members.has(x)) ? new Set([...prev].filter((x) => !members.has(x))) : prev));
+    }
+    setOpenFleets((prev) => {
+      const next = new Set(prev);
+      if (!next.delete(id)) next.add(id);
+      const kept = new Set([...next].slice(-FLEETS_KEPT));
+      try {
+        localStorage.setItem(FLEETS_KEY, JSON.stringify([...kept]));
+      } catch {
+        // Private mode: the state just doesn't persist.
+      }
+      return kept;
+    });
+  }, []);
+  /** Archives `ids` with their closed fleets; false if there is none among them. */
+  const archiveFleets = useCallback(
+    (ids: Iterable<string>, done?: () => void) => {
+      const { fleets: at } = live.current;
+      const all = [...ids];
+      if (!all.some((id) => at.get(id)?.open === false)) return false;
+      const { views: now, at: place } = rowsOf(readViews());
+      sessionActions.archiveFleet([...withFleets(all, at)].flatMap((id) => now[place.get(id) ?? -1] ?? []), done);
+      return true;
+    },
+    [readViews, sessionActions],
+  );
+  const archiveRow = useCallback((id: string) => archiveFleets([id]), [archiveFleets]);
   const lastToggled = useRef<string | null>(null);
   const dragging = useRef<DragItem | null>(null);
   const ghostRef = useRef<HTMLDivElement>(null);
@@ -402,9 +465,11 @@ export const SessionList = memo(function SessionList({ ref, error, activeId, onO
     folderActions.move(items, items.map((it) => byId.get(it.id)!.title).join(", "), clearSelection);
   };
   const selectedItems = [...selected].flatMap((id) => byId.get(id)?.item ?? []);
-  const anyLive = selectedItems.some(isLiveSession);
+  const affected = withFleets(selected, fleets);
+  const affectedItems = [...affected].flatMap((id) => byId.get(id)?.item ?? []);
+  const anyLive = affectedItems.some(isLiveSession);
   const anyArchived = selectedItems.some((s) => s.archived);
-  const anyUnarchived = selectedItems.some((s) => !s.archived);
+  const anyUnarchived = affectedItems.some((s) => !s.archived);
   const openRecapSheet = useCallback(
     (project?: string) => {
       void import("./RecapSheet").then((m) =>
@@ -450,7 +515,10 @@ export const SessionList = memo(function SessionList({ ref, error, activeId, onO
     count: rows.length,
     getScrollElement: () => scrollRef.current,
     estimateSize: (i) => {
-      const t = rows[i]?.type;
+      const r = rows[i];
+      const t = r?.type;
+      if (t === "fleet") return compact ? STRIP_HEIGHT_COMPACT : STRIP_HEIGHT;
+      if (r?.type === "session" && r.slim) return compact ? SLIM_HEIGHT_COMPACT : SLIM_HEIGHT;
       return t === "header" || t === "folders" ? headerH : t === "folder" ? folderH : rowH;
     },
     getItemKey: (i) => (rows[i] ? rowKey(rows[i]) : i),
@@ -523,6 +591,21 @@ export const SessionList = memo(function SessionList({ ref, error, activeId, onO
       const at = (e.target as HTMLElement).closest<HTMLElement>("[data-index]")?.dataset.index;
       const r = at === undefined ? undefined : rows[Number(at)];
       move(e.key === "ArrowDown" ? 1 : -1, true, r?.type === "session" ? r.view.id : undefined);
+    } else if (e.key === "ArrowRight" || e.key === "ArrowLeft") {
+      // Like a tree: Right opens the fleet, Left closes it, from any row in it.
+      const at = (e.target as HTMLElement).closest<HTMLElement>("[data-index]")?.dataset.index;
+      let i = at === undefined ? -1 : Number(at);
+      const from = rows[i];
+      if (from?.type !== "session") return;
+      const own = fleets.get(from.view.id);
+      if (e.key === "ArrowRight" ? own && !own.open : own?.open) toggleFleet(from.view.id);
+      else if (e.key === "ArrowLeft" && from.depth > 0) {
+        for (i--; i >= 0; i--) {
+          const r = rows[i]!;
+          if (r.type === "session" && r.depth < from.depth) return move(0, true, r.view.id);
+        }
+      } else return;
+      e.preventDefault();
     } else if (e.key === "Escape" && selecting) {
       clearSelection();
     } else if (e.key === "Enter" && e.target === e.currentTarget) {
@@ -749,6 +832,8 @@ export const SessionList = memo(function SessionList({ ref, error, activeId, onO
                 first={!isItem(rows[vi.index - 1])}
                 last={!isItem(rows[vi.index + 1])}
               />
+            ) : r.type === "fleet" ? (
+              <FleetStrip row={r} onToggle={toggleFleet} last={!isItem(rows[vi.index + 1])} />
             ) : home ? (
               <HomeRow view={r.view} event={home.events.get(r.view.id)!} onOpen={() => openResult(r.view.id)} active={r.view.id === activeId || r.view.id === cursorVisible} />
             ) : (
@@ -756,6 +841,11 @@ export const SessionList = memo(function SessionList({ ref, error, activeId, onO
                 view={r.view}
                 depth={r.depth}
                 inProject={r.inProject}
+                member={r.member}
+                slim={r.slim}
+                vague={r.vague}
+                parentTitle={r.depth === 0 && r.view.parentId ? byId.get(r.view.parentId)?.title : undefined}
+                onArchive={archiveRow}
                 badgeAgent={usualAgent !== undefined && r.view.agent !== usualAgent}
                 active={r.view.id === activeId}
                 followRequest={scope === "attention"}
@@ -788,7 +878,7 @@ export const SessionList = memo(function SessionList({ ref, error, activeId, onO
       {selecting && (
         <div className={classes.selectionBar} role="toolbar" aria-label="Selected sessions">
           <IconButton size="sm" label="Clear selection" icon={<X size={16} strokeWidth={2} />} onClick={clearSelection} />
-          <span className={classes.selectionCount}>{selected.size} selected</span>
+          <span className={classes.selectionCount}>{affected.size} selected</span>
           {canEditFolders && (
             <Button size="xs" leftSection={<FolderInput size={14} />} onClick={moveSelected}>
               Move to…
@@ -800,6 +890,7 @@ export const SessionList = memo(function SessionList({ ref, error, activeId, onO
               label={anyLive ? "Stop and archive" : "Archive"}
               icon={<Archive size={16} strokeWidth={2} />}
               onClick={() => {
+                if (archiveFleets(selected, clearSelection)) return;
                 sessionActions.archiveMany(selectedItems);
                 clearSelection();
               }}
@@ -814,7 +905,7 @@ export const SessionList = memo(function SessionList({ ref, error, activeId, onO
                 Select all
               </Menu.Item>
               {anyLive && (
-                <Menu.Item leftSection={<Square size={14} />} onClick={() => sessionActions.stopMany(selectedItems, clearSelection)}>
+                <Menu.Item leftSection={<Square size={14} />} onClick={() => sessionActions.stopMany(affectedItems, clearSelection)}>
                   Stop
                 </Menu.Item>
               )}

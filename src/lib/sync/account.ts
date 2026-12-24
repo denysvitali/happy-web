@@ -816,6 +816,11 @@ export class Account {
     return this.patches.find(id);
   }
 
+  /** Every session decrypted so far. */
+  knownSessions(): readonly SessionItem[] {
+    return this.patches.list() ?? this.partial.get()?.current ?? [];
+  }
+
   /** An edit shown before the server has it. A listing on its way would undo it, so that is dropped. */
   async editSession(id: string, fn: SessionPatch): Promise<void> {
     if (this.patches.list()) await this.qc.cancelQueries({ queryKey: sessionsKey });

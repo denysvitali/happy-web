@@ -595,7 +595,11 @@ export type ListRow =
   | { type: "header"; key: string; label: string; group?: SessionGroup | undefined; project?: string | undefined; count: number; collapsible: boolean; open: boolean }
   | { type: "folders"; count: number }
   | { type: "folder"; id: string; name: string; anchor: string | null; depth: number; count: number; attention: number; unread: readonly SessionView[]; open: boolean }
-  | { type: "session"; view: SessionView; depth: number; inProject: boolean };
+  /** The strip under a parent: sums `members` (all descendants) and `archived` more that are listed
+   * elsewhere; `hidden` are the members without a row. */
+  | { type: "fleet"; parent: SessionView; members: readonly SessionView[]; hidden: readonly SessionView[]; archived: number; depth: number; open: boolean }
+  /** `member`: listed under the parent that started it, on one line if `slim`; `vague`: its title says nothing (see fleet.ts). */
+  | { type: "session"; view: SessionView; depth: number; inProject: boolean; member?: boolean; slim?: boolean; vague?: boolean };
 
 /** Headers + rows; empty sections are skipped and collapsible ones only emit rows when open. */
 export function flattenSections(sections: readonly Section[], opts: { archivedOpen: boolean }): ListRow[] {
