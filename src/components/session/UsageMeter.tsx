@@ -38,18 +38,20 @@ function ResetDetails({ resets, provider, now }: { resets: NonNullable<ReturnTyp
   const listed = dated.reduce((n, d) => n + (d.count ?? 1), 0);
   return (
     <div className={classes.resetDetails}>
-      <strong>{count} {count === 1 ? "reset" : "resets"} available</strong>
+      <div className={classes.usageRowTop}>
+        <span className={classes.usageRowPct}>{count} {count === 1 ? "reset" : "resets"} available</span>
+        {site && <a href={site.url} target="_blank" rel="noopener noreferrer">Manage in {site.name} <ExternalLink size={12} /></a>}
+      </div>
       {dated.map(({ label, expiresAt, count: n = 1 }, i) => (
         <div key={i} className={classes.resetRow} data-urgency={urgency(expiresAt, now)}>
           <div className={classes.usageRowTop}>
-            <span>{label}{n > 1 && ` · ${n}`}</span>
-            <strong>Expires in {resetCountdown(expiresAt, now)}</strong>
+            <span className={classes.usageRowLabel}>{label}{n > 1 && ` · ${n}`}</span>
+            <span className={classes.usageRowPct}>Expires in {resetCountdown(expiresAt, now)}</span>
           </div>
-          <time dateTime={new Date(expiresAt).toISOString()}>{expiryTime.format(expiresAt)}</time>
+          <time className={classes.usageRowReset} dateTime={new Date(expiresAt).toISOString()}>{expiryTime.format(expiresAt)}</time>
         </div>
       ))}
-      {site && count > listed && <span>Check {site.name} for {listed ? "other " : ""}expiry dates.</span>}
-      {site && <a href={site.url} target="_blank" rel="noopener noreferrer">Manage in {site.name} <ExternalLink size={13} /></a>}
+      {site && count > listed && <span className={classes.usageRowReset}>Check {site.name} for {listed ? "other " : ""}expiry dates.</span>}
     </div>
   );
 }

@@ -269,29 +269,15 @@
   overflow-wrap: anywhere;
 }
 
+/* Rows like the usage windows below them; only the countdown takes a colour. */
 .resetDetails {
   display: grid;
-  gap: 6px;
-  font-size: var(--happy-text-footnote);
-  overflow-wrap: anywhere;
+  gap: 10px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--happy-separator);
 }
-.resetDetails a { display: inline-flex; gap: 5px; align-items: center; color: var(--happy-accent); justify-self: start; }
+.resetDetails a { display: inline-flex; flex-shrink: 0; gap: 4px; align-items: center; font-size: var(--happy-text-caption); color: var(--happy-accent); text-decoration: none; }
 .resetDetails a:hover { text-decoration: underline; }
-.resetRow {
-  background: var(--happy-fill-3);
-  border-radius: var(--happy-radius-md);
-  padding: 8px 10px;
-  font-variant-numeric: tabular-nums;
-}
-.resetRow strong { flex-shrink: 0; }
-.resetRow time { display: block; margin-top: 2px; font-size: var(--happy-text-caption); }
-.resetRow[data-urgency="warn"] {
-  color: var(--happy-orange-ink);
-  background: var(--happy-orange-tint);
-  box-shadow: inset 3px 0 var(--happy-orange);
-}
-.resetRow[data-urgency="critical"] {
-  color: var(--happy-red);
-  background: var(--happy-red-tint);
-  box-shadow: inset 3px 0 var(--happy-red);
-}
+.resetRow { display: flex; flex-direction: column; gap: 2px; }
+.resetRow[data-urgency="warn"] .usageRowPct { color: var(--happy-orange-ink); }
+.resetRow[data-urgency="critical"] .usageRowPct { color: var(--happy-red); }
