@@ -131,9 +131,11 @@
   line-height: 13px;
   text-align: center;
   color: var(--happy-on-accent);
-  background: var(--happy-red);
+  background: var(--happy-orange-ink);
   font-variant-numeric: tabular-nums;
 }
+/* News: nothing to do, so no number and no alarm. */
+.inboxBadge[data-dot] { top: 3px; right: 2px; width: 10px; min-width: 0; height: 10px; padding: 0; background: var(--happy-accent); }
 
 .conn {
   display: inline-flex;

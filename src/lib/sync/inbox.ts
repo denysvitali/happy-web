@@ -49,8 +49,9 @@ export const inboxKey = (sessionId: string, messageId: string) => `${sessionId}/
 /** Questions and blockers wait on the user; a reached goal does not. */
 export const awaitsUser = (kind: InboxKind) => kind !== "goal_reached";
 
+/** An archived session no longer waits. */
 export function needsReply(item: InboxItem, s: InboxEntryState | undefined): boolean {
-  return awaitsUser(item.message.kind) && !s?.repliedAt && !s?.done;
+  return awaitsUser(item.message.kind) && !item.archived && !s?.repliedAt && !s?.done;
 }
 
 /** Text delivered to the agent; quoting the subject says which message is answered. */
@@ -96,14 +97,19 @@ export function inboxCatalog(sessions: readonly SessionItem[]): InboxItem[] {
   return sessions.flatMap(sessionInbox).sort((a, b) => b.message.createdAt - a.message.createdAt || (a.key < b.key ? -1 : 1));
 }
 
-export function unreadCount(items: readonly InboxItem[], states: ReadonlyMap<string, InboxEntryState>): number {
-  let n = 0;
+/** The Inbox badge: a number only for what waits on the user (as "Needs you" has it), a dot for unread news. */
+export interface InboxBadge { waiting: number; news: number }
+export function inboxBadge(items: readonly InboxItem[], states: ReadonlyMap<string, InboxEntryState>): InboxBadge {
+  const n: InboxBadge = { waiting: 0, news: 0 };
   for (const i of items) {
     const s = states.get(i.key);
-    if (!s?.read && !s?.done) n++;
+    if (needsReply(i, s)) n.waiting++;
+    else if (!s?.read && !s?.done) n.news++;
   }
   return n;
 }
+export const inboxLabel = ({ waiting, news }: InboxBadge) =>
+  ["Inbox", waiting && `${waiting} need${waiting === 1 ? "s" : ""} a reply`, news && `${news} unread`].filter(Boolean).join(", ");
 
 // ---- local triage ------------------------------------------------------------
 

@@ -9,7 +9,7 @@ import { decodeBase64, encodeBase64 } from "../crypto/base64";
 import { deriveAccountKeys } from "../crypto/keys";
 import { decryptLegacyJson, encryptLegacyJson } from "../crypto/primitives";
 import { Account, sessionsKey, type SessionItem } from "./account";
-import { unreadCount } from "./inbox";
+import { inboxBadge } from "./inbox";
 import type { ReadDoc } from "./readSync";
 
 const N = 400;
@@ -144,7 +144,7 @@ describe("a partial list", () => {
     const part = live.get();
     expect(part).toMatchObject({ loaded: false, views: [], layout: [], inbox: [] });
     expect(rowsOf(part).views).toHaveLength(LIVE);
-    expect(unreadCount(part.inbox, h.account.inbox.states.get())).toBe(0);
+    expect(inboxBadge(part.inbox, h.account.inbox.states.get())).toEqual({ waiting: 0, news: 0 });
     await h.finish();
     const whole = live.get();
     expect(whole.loaded).toBe(true);

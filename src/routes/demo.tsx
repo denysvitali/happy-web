@@ -384,7 +384,7 @@ export function DemoScreen() {
               place={place}
               waiting={{ attention: 2, unread: 5 }}
               queues={{ attention: 2, unread: 5 }}
-              inbox={7}
+              inbox={{ waiting: 0, news: 7 }}
               anchors={[]}
               onPlace={setPlace}
               onSearch={() => note("Search")}

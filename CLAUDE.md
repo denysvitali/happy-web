@@ -154,6 +154,7 @@ Server wins over Flutter; record every discrepancy in README.md.
 - Inbox (`/inbox`, lazy): agents' `inbox_send` messages from each session's encrypted
   `metadata.inbox` (`src/lib/sync/inbox.ts`; same rules as happy_flutter). Read/done/replied
   is the user's triage (Done = acknowledge; filing offers Undo); a reply is a user message `Re: <subject>\n\n<text>`.
+  The badge (`inboxBadge`) numbers only what `needsReply` (as "Needs you" has it, so never archived sessions); other unread mail is a dot.
 - Files (`/s/$sessionId/files?path=`, lazy; session menu "Browse files"): the session's
   own RPCs (in the Pod for k8s), any agent, running sessions only. Start at the cwd with
   relative links and `listDirectory`/`readFile`. Outside it, absolute links browse read-only

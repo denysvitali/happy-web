@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { SessionItem } from "./account";
-import { inboxCatalog, InboxTriage, needsReply, parseInboxMessage, parseTriage, replyText, unreadCount, type InboxEntryState } from "./inbox";
+import { inboxCatalog, InboxTriage, needsReply, parseInboxMessage, parseTriage, replyText, inboxBadge, inboxLabel, type InboxEntryState } from "./inbox";
 
 const NOW = Date.UTC(2026, 10, 19, 12);
 
@@ -26,10 +26,17 @@ describe("inbox model", () => {
     expect(items[0]).toMatchObject({ sessionTitle: "Session s2", archived: true });
   });
 
-  it("counts unread outside Done and knows what waits on the user", () => {
+  it("numbers what waits on the user, read or not, and keeps the rest as news", () => {
     const items = inboxCatalog([session("s1", [msg("q", "question", 1), msg("g", "goal_reached", 2), msg("b", "blocked", 3)])]);
     const states = new Map<string, InboxEntryState>([["s1/g", { read: true }], ["s1/b", { done: true }]]);
-    expect(unreadCount(items, states)).toBe(1);
+    expect(inboxBadge(items, states)).toEqual({ waiting: 1, news: 0 });
+    // Reading a question does not answer it.
+    expect(inboxBadge(items, new Map([["s1/q", { read: true }]]))).toEqual({ waiting: 2, news: 1 });
+    // An archived session waits for nothing.
+    const gone = inboxCatalog([session("s2", [msg("q", "question", 1), msg("g", "goal_reached", 2)], { archived: true })]);
+    expect(inboxBadge(gone, new Map())).toEqual({ waiting: 0, news: 2 });
+    expect(inboxLabel({ waiting: 1, news: 2 })).toBe("Inbox, 1 needs a reply, 2 unread");
+    expect(inboxLabel({ waiting: 0, news: 0 })).toBe("Inbox");
     const [b, g, q] = items;
     expect(needsReply(q!, undefined)).toBe(true);
     expect(needsReply(q!, { repliedAt: 1 })).toBe(false);

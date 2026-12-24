@@ -7,8 +7,9 @@ test("inbox: badge, read on open, suggested reply, done", async ({ page }) => {
   await mock.install(page);
   await linkAndOpen(page, mock);
 
-  const inbox = page.getByRole("link", { name: "Inbox, 3 unread" });
-  await expect(inbox).toBeVisible();
+  // Two wait for an answer; the finished goal is only news.
+  const inbox = page.getByRole("link", { name: "Inbox, 2 need a reply, 1 unread" });
+  await expect(inbox).toHaveText("2");
   await inbox.click();
   const list = page.getByRole("region", { name: "Inbox messages" });
   await expect(list.getByRole("link")).toHaveCount(3);
@@ -17,8 +18,9 @@ test("inbox: badge, read on open, suggested reply, done", async ({ page }) => {
   // Newest first; opening a question marks it read and offers its options.
   await list.getByRole("link", { name: /Should the daemon reconnect/ }).click();
   await expect(page.getByRole("heading", { name: /Should the daemon reconnect/ })).toBeVisible();
-  await expect(page.getByRole("link", { name: "Inbox, 2 unread" })).toBeVisible();
+  await expect(inbox).toBeVisible(); // reading is not answering
   await page.getByRole("group", { name: "Suggested replies" }).getByRole("button", { name: "Wait for the network" }).click();
+  await expect(page.getByRole("link", { name: "Inbox, 1 needs a reply, 1 unread" })).toHaveText("1");
   await expect.poll(() => mock.sent.length).toBe(1);
   expect(mock.sent[0]).toMatchObject({ sessionId: "r4", record: { role: "user", content: { type: "text", text: "Re: Should the daemon reconnect immediately after resume, or wait for the network?\n\nWait for the network" } } });
   await expect(page.getByRole("region", { name: "Message", exact: true }).getByText("Wait for the network", { exact: true })).toBeVisible();
@@ -32,7 +34,7 @@ test("inbox: badge, read on open, suggested reply, done", async ({ page }) => {
   await list.getByText("Done", { exact: true }).click();
   await expect(list.getByRole("link", { name: /Should the daemon reconnect/ })).toBeVisible();
   await page.reload();
-  await expect(page.getByRole("link", { name: "Inbox, 1 unread" })).toBeVisible();
+  await expect(page.getByRole("link", { name: "Inbox, 1 needs a reply, 1 unread" })).toBeVisible();
   expect(violations).toEqual([]);
 });
 
@@ -82,7 +84,7 @@ test("inbox: Needs reply tracks unanswered questions and blockers through read, 
   await expect(list.getByRole("link", { name: /Drift report/ })).toHaveCount(0);
 
   await list.getByRole("link", { name: /Should the daemon reconnect/ }).click();
-  await expect(page.getByRole("link", { name: "Inbox, 2 unread" })).toBeVisible();
+  await expect(page.getByRole("link", { name: "Inbox, 2 need a reply, 1 unread" })).toBeVisible();
   await expect(filter.getByRole("radio", { name: "Needs reply · 2" })).toBeChecked();
   await thread.getByRole("button", { name: "Wait for the network" }).click();
   await expect(filter.getByRole("radio", { name: "Needs reply · 1" })).toBeChecked();
@@ -201,7 +203,7 @@ test("phone Home edits a suggested answer and sends it to the correct Inbox thre
   await expect(sheet).toBeHidden();
   await expect(home).toHaveAttribute("aria-pressed", "true");
   await expect(question).toHaveCount(0);
-  await expect(page.getByRole("link", { name: "Inbox, 2 unread" })).toBeVisible();
+  await expect(page.getByRole("link", { name: "Inbox, 1 needs a reply, 1 unread" })).toBeVisible();
   expect(mock.sent).toHaveLength(1);
   expect(mock.sent[0]).toMatchObject({
     sessionId: "r4",

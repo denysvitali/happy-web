@@ -17,6 +17,7 @@ import { sessionDestination } from "@/components/sessions/destination";
 import { SessionList, type ListNavigation } from "@/components/sessions/SessionList";
 import { useReadViews, useSessionViews } from "@/components/sessions/useSessionViews";
 import { StatusDot } from "@/components/status";
+import { inboxLabel } from "@/lib/sync/inbox";
 import { groupViews } from "@/lib/sync/sessionList";
 import { IconButton } from "@/ui/IconButton";
 import { PresenceDot } from "@/ui/Status";
@@ -44,15 +45,15 @@ function ConnectionIndicator({ compact = false }: { compact?: boolean }) {
   );
 }
 
-/** Opens the agent Inbox; the badge counts unread messages outside Done. */
+/** Opens the agent Inbox. */
 function InboxButton({ rail = false }: { rail?: boolean }) {
-  const { unread } = useInbox();
-  const label = unread > 0 ? `Inbox, ${unread} unread` : "Inbox";
+  const { badge } = useInbox();
+  const label = inboxLabel(badge);
   return (
     <Tooltip label={label} openDelay={400} position={rail ? "right" : "bottom"}>
       <Link to="/inbox" className={classes.inboxLink} aria-label={label} activeProps={{ "aria-current": "page" }}>
         <Inbox size={19} strokeWidth={1.75} aria-hidden />
-        {unread > 0 && <span className={classes.inboxBadge}>{unread > 99 ? "99+" : unread}</span>}
+        {badge.waiting + badge.news > 0 && <span className={classes.inboxBadge} data-dot={!badge.waiting || undefined}>{badge.waiting > 99 ? "99+" : badge.waiting || null}</span>}
       </Link>
     </Tooltip>
   );

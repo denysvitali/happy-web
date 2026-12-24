@@ -85,6 +85,8 @@
   }
   .badge[data-tone="needs"] { color: var(--happy-on-accent); background: var(--happy-orange-ink); }
   .badge[data-tone="unread"] { color: var(--happy-on-accent); background: var(--happy-red); }
+  /* News: nothing to do, so no number and no alarm. */
+  .badge[data-dot] { top: 5px; left: calc(50% + 6px); width: 10px; min-width: 0; height: 10px; padding: 0; background: var(--happy-accent); }
   .place[data-new] { flex: 0 0 48px; height: 44px; margin: 0 4px 0 8px; border-radius: var(--happy-radius-lg); color: var(--happy-on-accent); background: var(--happy-accent); }
   /* Doubled: must outrank the global menu skin. */
   .item.item { min-height: 44px; font-size: var(--happy-text-body); }

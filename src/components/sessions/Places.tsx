@@ -7,6 +7,7 @@ import { Archive, ArrowUpToLine, Check, ChevronDown, ChevronsDownUp, ChevronsUpD
 import { useState, type ReactNode } from "react";
 import { useInbox } from "@/components/inbox/useInbox";
 import { ProjectSwatch } from "@/components/status";
+import { inboxLabel, type InboxBadge } from "@/lib/sync/inbox";
 import type { ListRow } from "@/lib/sync/sessionList";
 import { OnDemandMenu } from "@/ui/OnDemandMenu";
 import { RollUpBadges, useRollUp } from "./RollUp";
@@ -94,7 +95,7 @@ function JumpMenu({ place, queues, anchors, onPlace, onJump, onTop, onFoldAll }:
 }
 
 /** Presentational, so the components demo can show it. */
-export function PlacesView({ compact, hidden, place, waiting, inbox, onPlace, onSearch, onNew, tools, ...menu }: Props & { inbox: number }) {
+export function PlacesView({ compact, hidden, place, waiting, inbox, onPlace, onSearch, onNew, tools, ...menu }: Props & { inbox: InboxBadge }) {
   const [open, setOpen] = useState(false);
   const { attention: needs, unread } = waiting;
   const size = compact ? 22 : 14;
@@ -137,10 +138,10 @@ export function PlacesView({ compact, hidden, place, waiting, inbox, onPlace, on
         <JumpMenu place={place} onPlace={onPlace} {...menu} />
       </OnDemandMenu>
       {compact && (
-        <Link to="/inbox" className={classes.place} aria-label={inbox ? `Inbox, ${inbox} unread` : "Inbox"}>
+        <Link to="/inbox" className={classes.place} aria-label={inboxLabel(inbox)}>
           <span className={classes.glyph}><Inbox size={size} strokeWidth={stroke} aria-hidden /></span>
           <span>Inbox</span>
-          {inbox > 0 && <span className={classes.badge} data-tone="unread">{capped(inbox)}</span>}
+          {inbox.waiting + inbox.news > 0 && <span className={classes.badge} data-tone={inbox.waiting ? "needs" : "unread"} data-dot={!inbox.waiting || undefined}>{inbox.waiting ? capped(inbox.waiting) : null}</span>}
         </Link>
       )}
       <button type="button" className={classes.place} data-search aria-label="Search sessions" title={compact ? undefined : "Search ( / )"} onClick={onSearch}>
@@ -158,6 +159,6 @@ export function PlacesView({ compact, hidden, place, waiting, inbox, onPlace, on
 }
 
 export function Places(props: Props) {
-  const { unread } = useInbox();
-  return <PlacesView {...props} inbox={unread} />;
+  const { badge } = useInbox();
+  return <PlacesView {...props} inbox={badge} />;
 }
