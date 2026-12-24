@@ -36,7 +36,10 @@ const PALETTE_KEY = /Mac|iPhone|iPad/.test(navigator.platform) ? "⌘K" : "Ctrl 
 const RUNTIME_LABEL: Record<Runtime, string> = { local: "Local", kubernetes: "Kubernetes" };
 const GROUPING_LABEL: Record<Grouping, string> = { project: "Project", status: "Status" };
 const GROUPING_KEY = "happy.sessionGrouping";
-const ARCHIVED_IN_FOLDERS_KEY = "happy.folders.showArchived";
+const ARCHIVED_KEY = "happy.sessions.archived";
+/** Where archived sessions go: nowhere, their own section, or their folders and parents. Search always finds them. */
+type ArchivedMode = "hide" | "section" | "inline";
+const ARCHIVED_LABEL: Record<ArchivedMode, string> = { hide: "Hide", section: "In one section", inline: "In their folders" };
 const EMPTY_FOLDERS_KEY = "happy.folders.showEmpty";
 
 function loadGrouping(): Grouping {
@@ -47,11 +50,14 @@ function loadGrouping(): Grouping {
   }
 }
 
-function loadArchivedInFolders(): boolean {
+function loadArchivedMode(): ArchivedMode {
   try {
-    return localStorage.getItem(ARCHIVED_IN_FOLDERS_KEY) === "1";
+    const v = localStorage.getItem(ARCHIVED_KEY);
+    if (v === "hide" || v === "section" || v === "inline") return v;
+    // The folders-only switch this replaced.
+    return localStorage.getItem("happy.folders.showArchived") === "1" ? "inline" : "section";
   } catch {
-    return false;
+    return "section";
   }
 }
 
@@ -135,7 +141,7 @@ export const SessionList = memo(function SessionList({ ref, error, activeId, onO
   const [runtime, setRuntime] = useState<Runtime | null>(null);
   const [grouping, setGroupingState] = useState<Grouping>(loadGrouping);
   const [archivedOpen, setArchivedOpen] = useState(false);
-  const [archivedInFolders, setArchivedInFoldersState] = useState(loadArchivedInFolders);
+  const [archivedMode, setArchivedModeState] = useState(loadArchivedMode);
   const [showEmptyFolders, setShowEmptyFoldersState] = useState(loadShowEmptyFolders);
   const [keepEmptyFolders, setKeepEmptyFolders] = useState<ReadonlySet<string>>(NONE);
   const knownFoldersRef = useRef<Set<string> | null>(null);
@@ -197,8 +203,10 @@ export const SessionList = memo(function SessionList({ ref, error, activeId, onO
   }, [folders.status, folders.doc]);
   // Searching is flat (and reaches into the archive); folders shape the list otherwise.
   const foldered = scope === "all" && !searching && hasFolders(folders.doc);
+  const archivedInFolders = foldered && archivedMode === "inline";
+  const hideArchived = archivedMode === "hide" && !searching;
   // Folders that list archived sessions too cannot be laid out without them.
-  const rowsKnown = useSessionViews((s) => s.loaded || !!s.early) && (complete || !(foldered && archivedInFolders));
+  const rowsKnown = useSessionViews((s) => s.loaded || !!s.early) && (complete || !archivedInFolders);
   const loading = !rowsKnown && !error;
   // Focused lists reach through collapsed folders without changing the tree.
   const queues = useMemo(() => {
@@ -222,12 +230,12 @@ export const SessionList = memo(function SessionList({ ref, error, activeId, onO
     if (scope === "home") return home!.rows;
     if (scope !== "all")
       return [...queues[scope]].sort(byRank).map((view): ListRow => ({ type: "session", view, depth: 0, inProject: false }));
-    const known = (all: ListRow[]) => (complete ? all : withoutArchive(all));
+    const known = (all: ListRow[]) => (complete && !hideArchived ? all : withoutArchive(all));
     if (foldered)
       return known(folderRows(views, folders.doc, { agent, runtime }, { collapsed, archivedOpen, grouping, archivedInFolders, showEmptyFolders, keepEmptyFolders }));
     const grouped = groupViews(views, { query, agent, runtime });
     return known(flattenSections(grouping === "project" ? projectSections(grouped) : statusSections(grouped), { archivedOpen: archivedOpen || searching }));
-  }, [complete, rowsKnown, scope, home, queues, foldered, views, folders.doc, query, agent, runtime, collapsed, archivedOpen, searching, grouping, archivedInFolders, showEmptyFolders, keepEmptyFolders]);
+  }, [complete, hideArchived, rowsKnown, scope, home, queues, foldered, views, folders.doc, query, agent, runtime, collapsed, archivedOpen, searching, grouping, archivedInFolders, showEmptyFolders, keepEmptyFolders]);
   const setGrouping = (g: Grouping) => {
     setGroupingState(g);
     try {
@@ -236,11 +244,12 @@ export const SessionList = memo(function SessionList({ ref, error, activeId, onO
       // Private mode: the choice just doesn't persist.
     }
   };
-  const toggleArchivedInFolders = () => {
-    const next = !archivedInFolders;
-    setArchivedInFoldersState(next);
+  const setArchivedMode = (next: ArchivedMode) => {
+    setArchivedModeState(next);
+    // Bulk actions must not reach rows this just hid.
+    clearSelection();
     try {
-      localStorage.setItem(ARCHIVED_IN_FOLDERS_KEY, next ? "1" : "0");
+      localStorage.setItem(ARCHIVED_KEY, next);
     } catch {
       // Private mode: the choice just doesn't persist.
     }
@@ -540,6 +549,9 @@ export const SessionList = memo(function SessionList({ ref, error, activeId, onO
     }
   };
 
+  // Without folders there is no "in their folders": those sessions are in the section.
+  const archivedShown = archivedMode === "inline" && !hasFolders(folders.doc) ? "section" : archivedMode;
+  const onlyArchived = hideArchived && scope === "all" && !agent && !runtime && views.length > 0;
   const filtered = !home && (!!agent || !!runtime);
   const cursorVisible = cursor && sessionIndex.at.has(cursor) ? cursor : null;
 
@@ -604,11 +616,14 @@ export const SessionList = memo(function SessionList({ ref, error, activeId, onO
                 <Menu.Item rightSection={showEmptyFolders ? <Check size={14} /> : null} onClick={toggleShowEmptyFolders}>
                   Show empty folders
                 </Menu.Item>
-                <Menu.Item rightSection={archivedInFolders ? <Check size={14} /> : null} onClick={toggleArchivedInFolders}>
-                  Show archived
-                </Menu.Item>
               </>
             )}
+            <Menu.Label>Archived</Menu.Label>
+            {(hasFolders(folders.doc) ? (["section", "inline", "hide"] as const) : (["section", "hide"] as const)).map((m) => (
+              <Menu.Item key={m} rightSection={archivedShown === m ? <Check size={14} /> : null} onClick={() => setArchivedMode(m)}>
+                {ARCHIVED_LABEL[m]}
+              </Menu.Item>
+            ))}
             <Menu.Label>Agent</Menu.Label>
             {options.agents.map((a) => (
               <Menu.Item key={a} rightSection={agent === a ? <Check size={14} /> : null} onClick={() => setAgent((cur) => (cur === a ? null : a))}>
@@ -694,11 +709,11 @@ export const SessionList = memo(function SessionList({ ref, error, activeId, onO
         {complete && !error && views.length === 0 && compact && <FirstSession />}
         {complete && !error && !home && rows.length === 0 && views.length > 0 && (
           <EmptyState
-            action={scope !== "all" && <Button variant="light" size="xs" onClick={() => setScope("all")}>All sessions</Button>}
+            action={scope !== "all" ? <Button variant="light" size="xs" onClick={() => setScope("all")}>All sessions</Button> : onlyArchived && <Button variant="light" size="xs" onClick={() => setArchivedMode("section")}>Show archived</Button>}
             size="sm"
             tone="gray"
             icon={searching || filtered ? <SearchX size={18} strokeWidth={1.75} /> : <MessagesSquare size={18} strokeWidth={1.75} />}
-            title={searching || filtered ? "No matching sessions" : scope === "attention" ? "Nothing needs your attention" : scope === "unread" ? "All caught up" : "No sessions yet"}
+            title={searching || filtered ? "No matching sessions" : scope === "attention" ? "Nothing needs your attention" : scope === "unread" ? "All caught up" : onlyArchived ? "Everything is archived" : "No sessions yet"}
             message={searching || filtered ? "Try a different search or clear the filters." : scope === "all" && machines.length ? "Start one with the compose button." : undefined}
           />
         )}
@@ -766,7 +781,7 @@ export const SessionList = memo(function SessionList({ ref, error, activeId, onO
             );
           })}
         </div>
-        {rowsKnown && !complete && !error && (
+        {rowsKnown && !complete && !error && !hideArchived && (
           <div className={classes.more} role="status">{searching ? "Still loading: more sessions may match…" : "Loading older sessions…"}</div>
         )}
       </div>

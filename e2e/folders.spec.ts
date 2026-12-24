@@ -68,6 +68,49 @@ test("folders: a child session is only offered folders under its parent", async 
   await expect(options).toHaveText(["No folder", "Reviews"]);
 });
 
+test("archived sessions: own section, in their folders, or hidden", async ({ page }) => {
+  const violations = watchCsp(page);
+  const mock = createMock();
+  const child = mock.sessions.find((s) => s.id === "r2")!;
+  mock.sessions.push({
+    ...child,
+    id: "done",
+    archived: true,
+    active: false,
+    lifecycleStateCleartext: "archived",
+    metadata: mock.enc({ ...(mock.dec(child.metadata) as object), summary: { text: "Lane B: Q&amp;A pass" } }),
+  });
+  await mock.install(page);
+  await linkAndOpen(page, mock);
+  const done = list(page).getByText("Lane B: Q&A pass");
+  const archive = list(page).getByRole("button", { name: /^Archived/ });
+  const show = async (mode: string) => {
+    await page.getByRole("button", { name: "Filter sessions" }).click();
+    await page.getByRole("menuitem", { name: mode, exact: true }).click();
+    await page.keyboard.press("Escape");
+  };
+
+  // By default a finished child does not stay under its live parent.
+  await expect(list(page).getByText("Audit CSS modules for hard-coded colours")).toBeVisible();
+  await expect(done).toHaveCount(0);
+  await show("In their folders");
+  await expect(done).toBeVisible();
+
+  await show("Hide");
+  await expect(done).toHaveCount(0);
+  await expect(archive).toHaveCount(0);
+  await page.reload();
+  await expect(list(page).getByText("Audit CSS modules for hard-coded colours")).toBeVisible();
+  await expect(archive).toHaveCount(0);
+  // Search still reaches them.
+  await page.getByLabel("Search sessions").fill("lane b");
+  await expect(done).toBeVisible();
+  await page.getByLabel("Search sessions").fill("");
+  await show("In one section");
+  await expect(archive).toHaveCount(1);
+  expect(violations).toEqual([]);
+});
+
 test("searching ignores folders", async ({ page }) => {
   const mock = createMock();
   await mock.install(page);

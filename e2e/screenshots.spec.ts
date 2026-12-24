@@ -141,6 +141,10 @@ for (const vp of VIEWPORTS) {
       await shot(page, "02d-select-actions");
       await page.keyboard.press("Escape");
       await page.getByRole("button", { name: "Clear selection" }).click();
+      await page.getByRole("button", { name: "Filter sessions" }).click();
+      await page.waitForTimeout(200);
+      await shot(page, "02e-list-options");
+      await page.keyboard.press("Escape");
 
       await page.getByText("Fix flaky login test").first().click();
       await expect(page.getByText("Can you find why the login test is flaky")).toBeVisible();

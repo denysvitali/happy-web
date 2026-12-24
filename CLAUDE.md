@@ -123,7 +123,8 @@ Server wins over Flutter; record every discrepancy in README.md.
   main-thread text (`latestText`: socket + a running session's tail; plaintext, memory only)
   when newer than `metadata.lastTurn`, else lastTurn. A number pill on a row means unread or approvals, nothing
   else (git counts read as new messages there; they live on Home and in the recap). Touch: swipe a row left to archive it (stops a live session
-  first; no confirm, Undo in the toast). Avatars are identicons (`SessionAvatar`): tint from the
+  first; no confirm, Undo in the toast). Archived sessions sit in one section, in their folders, or hidden
+  (filter menu, per browser); search always finds them. Avatars are identicons (`SessionAvatar`): tint from the
   project, glyph from the session id; changing `hashString` or reordering `SESSION_GLYPHS`
   re-skins every session.
 - New session: right-click a project header (local dirs) → "New session in this directory…"

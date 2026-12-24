@@ -274,6 +274,21 @@ describe("folder list: archive and unread", () => {
     expect(names(true)).toEqual(["#folders", "[Work 2]", "a", "old"]);
   });
 
+  it("takes archived children from their live parent, and live ones from an archived parent", () => {
+    const family = [
+      mk("p", {}),
+      mk("done", { parentSessionId: "p" }, { archived: true }),
+      mk("kid", { parentSessionId: "done" }, { archived: true }),
+      mk("busy", { parentSessionId: "done" }),
+    ];
+    const tree = (archivedInFolders: boolean) =>
+      folderRows(views(family), doc, {}, { collapsed: new Set(), archivedOpen: true, archivedInFolders, showEmptyFolders: false }).map((r) =>
+        r.type === "session" ? `${"  ".repeat(r.depth)}${r.view.id}` : r.type === "header" ? `#${r.key}` : r.type,
+      );
+    expect(tree(false)).toEqual(["#active", "busy", "p", "#archived", "done", "  kid"]);
+    expect(tree(true)).toEqual(["#active", "p", "  done", "    busy", "    kid"]);
+  });
+
   it("sums unread badges per folder, capped at 99+", () => {
     const d: FolderDoc = { folders: { fw: { name: "Work", parent: null, anchor: null }, fs: { name: "Sub", parent: "fw", anchor: null } }, sessions: { a: "fw", b: "fs", c: "fs" } };
     const label = (unread: Record<string, string>) => {

@@ -3,8 +3,8 @@
 // sections (status or project). Every child session sits under its parent, together with the
 // folders anchored at that parent; a tree takes the most urgent status in it,
 // so a child waiting for approval pulls its parent into "Needs attention".
-// Archived sessions leave their folders for the Archive section unless
-// `archivedInFolders` is on. A folder lists its trees' unread sessions; its
+// Archived sessions leave their folders and live parents for the Archive section
+// (nested among themselves there) unless `archivedInFolders` is on. A folder lists its trees' unread sessions; its
 // badge sums them (sumUnread).
 // Searching falls back to the flat groups (see SessionList).
 import { byFolderName, effectiveParent, folderOf, type FolderDoc } from "./folders";
@@ -24,7 +24,7 @@ export interface FolderListOptions {
   collapsed: ReadonlySet<string>;
   archivedOpen: boolean;
   grouping?: Grouping;
-  /** Keep archived sessions inside their folders (default: they move to the Archive section). */
+  /** Keep archived sessions in their folders and under their parents (default: they move to the Archive section). */
   archivedInFolders?: boolean;
   /** Show empty folders (default: true for direct callers; SessionList hides them unless toggled). */
   showEmptyFolders?: boolean;
@@ -59,9 +59,11 @@ export function folderRows(views: readonly SessionView[], doc: FolderDoc, f: Ses
   const hubs = new Set<string>();
   for (const v of shown) if (v.parentId) hubs.add(v.parentId);
   for (const fd of Object.values(doc.folders)) if (fd.anchor !== null) hubs.add(fd.anchor);
-  const ids = new Set<string>();
-  if (hubs.size) for (const v of shown) if (hubs.has(v.id)) ids.add(v.id);
-  const visibleParent = (v: SessionView) => (v.parentId && v.parentId !== v.id && ids.has(v.parentId) ? v.parentId : null);
+  const inArchive = (v: SessionView) => !opts.archivedInFolders && v.group === "archived";
+  // Whether each hub sits in the Archive section: a tree never spans it and the live list.
+  const ids = new Map<string, boolean>();
+  if (hubs.size) for (const v of shown) if (hubs.has(v.id)) ids.set(v.id, inArchive(v));
+  const visibleParent = (v: SessionView) => (v.parentId && v.parentId !== v.id && ids.get(v.parentId) === inArchive(v) ? v.parentId : null);
 
   // Where each session goes: a folder, under its parent, or the top level.
   const inFolder = new Map<string, SessionView[]>();
@@ -71,7 +73,7 @@ export function folderRows(views: readonly SessionView[], doc: FolderDoc, f: Ses
     const parent = visibleParent(v);
     const fid = folderOf(doc, v.id, v.parentId ?? null);
     // A folder anchored at a hidden parent is hidden too; the session then shows unfiled.
-    const filed = fid && (opts.archivedInFolders || v.group !== "archived");
+    const filed = fid && !inArchive(v);
     if (filed && (doc.folders[fid]!.anchor === null || doc.folders[fid]!.anchor === parent)) push(inFolder, fid, v);
     else if (parent) push(underParent, parent, v);
     else roots.push(v);
@@ -83,7 +85,7 @@ export function folderRows(views: readonly SessionView[], doc: FolderDoc, f: Ses
     const p = effectiveParent(doc, id);
     if (p) push(subfolders, p, id);
     else if (fd.anchor === null) push(subfolders, null, id);
-    else if (ids.has(fd.anchor)) push(anchored, fd.anchor, id);
+    else if (ids.get(fd.anchor) === false) push(anchored, fd.anchor, id);
   }
   const cmpName = byFolderName(doc);
 

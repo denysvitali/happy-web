@@ -113,8 +113,11 @@ export const machineMetadata = z.catch(
 );
 export type MachineMetadata = z.infer<typeof machineMetadata>;
 
+const ENTITIES: Record<string, string> = { "&amp;": "&", "&lt;": "<", "&gt;": ">", "&quot;": '"', "&#39;": "'" };
+
 export function sessionTitle(m: SessionMetadata, id: string): string {
-  if (m.summary?.text) return m.summary.text;
+  // Some agents escape the title they set ("Q&amp;A"); it is only ever shown as text.
+  if (m.summary?.text) return m.summary.text.replace(/&(?:amp|lt|gt|quot|#39);/g, (e) => ENTITIES[e]!);
   if (m.name) return m.name;
   const last = m.path?.split("/").filter(Boolean).pop();
   if (last) return last.replace(/^(workspace-[^-]+)-.*$/, "$1");
