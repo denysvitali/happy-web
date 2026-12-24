@@ -4,7 +4,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { DEMO_IMAGE, demoRecords, opsRecords, secretAgentState } from "../src/components/chat/fixtures";
 import { createFleetMock, FLEET_FOLDERS, FLEET_SEEN, FLEET_THINKING } from "./fleetMock";
-import { createMock, createMockWithReply, linkAndOpen, MOCK_SERVER, swipeLeft, watchCsp, type RpcHandler } from "./mock";
+import { createMock, createMockWithReply, linkAndOpen, listOption, MOCK_SERVER, swipeLeft, watchCsp, type RpcHandler } from "./mock";
 
 const VIEWPORTS = [
   { name: "desktop", width: 1440, height: 900 },
@@ -92,6 +92,51 @@ for (const vp of VIEWPORTS) {
       expect(violations).toEqual([]);
     });
 
+    test("places", async ({ page }) => {
+      const violations = watchCsp(page);
+      const mock = createFleetMock();
+      mock.sessions.find((s) => s.id === "k1")!.agentState = null;
+      await page.addInitScript(([k, v]) => localStorage.setItem(k, v), FLEET_SEEN);
+      await mock.install(page, { folders: FLEET_FOLDERS, thinking: FLEET_THINKING });
+      await linkAndOpen(page, mock);
+      const list = page.getByRole("navigation", { name: "Sessions" });
+      const sessions = page.getByRole("button", { name: /: choose a view/ });
+      const both = async (name: string) => {
+        for (const scheme of ["light", "dark"] as const) {
+          await page.emulateMedia({ colorScheme: scheme });
+          await expect(page.locator("html")).toHaveAttribute("data-mantine-color-scheme", scheme);
+          await page.screenshot({ path: `screenshots/${vp.name}-places-${name}${scheme === "dark" ? "-dark" : ""}.png`, animations: "disabled" });
+        }
+      };
+      await list.getByRole("button", { name: /started by Release 2.4.* 2 running/ }).click();
+      await list.evaluate((el) => el.scrollTo(0, 500));
+      await both("pinned");
+      await sessions.click();
+      await expect(page.getByRole("menuitem", { name: "Collapse all" })).toBeVisible();
+      await both("jump");
+      await page.getByRole("menuitem", { name: "Collapse all" }).click();
+      await expect(list.getByRole("link", { name: /^Release 2.4/ })).toHaveCount(0);
+      await both("closed");
+      await listOption(page, /^Unread/);
+      await expect(page.getByRole("button", { name: "Show all sessions" })).toBeVisible();
+      await both("queue");
+      await page.getByRole("button", { name: "Show all sessions" }).click();
+      await page.getByRole("button", { name: "Search sessions" }).click();
+      await page.getByRole("searchbox", { name: "Search sessions" }).fill("report");
+      await both("search");
+      await page.getByRole("button", { name: "Cancel" }).click();
+      // The narrowest of each: a small phone, a sidebar at its minimum.
+      if (vp.name === "mobile") await page.setViewportSize({ width: 320, height: 640 });
+      else {
+        await page.evaluate(() => localStorage.setItem("happy.sidebar", JSON.stringify({ width: 240, collapsed: false })));
+        await page.reload();
+      }
+      await expect(list.getByRole("button", { name: /^some-project/ })).toBeVisible();
+      await expect(page.getByRole("button", { name: /^Home, / })).toBeVisible();
+      await both("narrow");
+      expect(violations).toEqual([]);
+    });
+
     test("Git review", async ({ page }) => {
       const violations = watchCsp(page);
       const mock = createMock();
@@ -167,7 +212,7 @@ for (const vp of VIEWPORTS) {
       await shot(page, "02d-select-actions");
       await page.keyboard.press("Escape");
       await page.getByRole("button", { name: "Clear selection" }).click();
-      await page.getByRole("button", { name: "Filter sessions" }).click();
+      await page.getByRole("button", { name: "List options" }).click();
       await page.waitForTimeout(200);
       await shot(page, "02e-list-options");
       await page.keyboard.press("Escape");
@@ -634,7 +679,8 @@ for (const vp of VIEWPORTS) {
       await shot(page, "p9b-machine-providers-dark");
       await page.emulateMedia({ colorScheme: "light" });
       await page.keyboard.press("Escape");
-      await page.getByRole("button", { name: "Command palette" }).click();
+      await expect(page.getByRole("dialog")).toHaveCount(0);
+      await page.keyboard.press("Control+k");
       await page.getByRole("combobox").fill("shortcuts");
       await page.keyboard.press("Enter");
       await expect(page.getByRole("dialog", { name: "Keyboard shortcuts" })).toBeVisible();
@@ -797,7 +843,7 @@ for (const vp of VIEWPORTS) {
       const mock = createMock();
       await mock.install(page);
       await linkAndOpen(page, mock);
-      await page.getByRole("button", { name: "Catch me up" }).click();
+      await listOption(page, "Catch me up");
       await expect(page.getByRole("dialog", { name: "Catch me up" })).toBeVisible();
       await page.waitForTimeout(200);
       await page.screenshot({ path: `screenshots/${vp.name}-18-recap.png` });

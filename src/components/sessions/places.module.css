@@ -1,0 +1,91 @@
+/* ---- Sidebar: one row under the title. ---- */
+.places { display: flex; flex-shrink: 0; align-items: center; gap: 2px; box-sizing: border-box; height: 40px; padding: 0 10px 8px 12px; }
+.place {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-width: 0;
+  height: 32px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: var(--happy-radius-sm);
+  background: none;
+  color: var(--happy-label-2);
+  font: inherit;
+  font-size: var(--happy-text-footnote);
+  font-weight: 600;
+  white-space: nowrap;
+  text-decoration: none;
+  cursor: pointer;
+  transition: background-color var(--happy-dur-fast) var(--happy-ease-out), color var(--happy-dur-fast) var(--happy-ease-out);
+  -webkit-tap-highlight-color: transparent;
+}
+.place:hover { color: var(--happy-label); background: var(--happy-hover); }
+.place:focus-visible { outline: none; box-shadow: var(--happy-focus-ring); }
+.place[aria-pressed="true"] { color: var(--happy-label); background: var(--happy-fill-2); }
+.place:disabled { opacity: 0.35; cursor: default; }
+.place[data-search] { flex-shrink: 0; width: 32px; margin-left: auto; padding: 0; border-radius: var(--happy-radius-pill); }
+.place svg { flex-shrink: 0; }
+.glyph { display: inline-flex; align-items: center; justify-content: center; }
+.badge {
+  min-width: 16px;
+  box-sizing: border-box;
+  padding: 0 4px;
+  border-radius: var(--happy-radius-pill);
+  font-size: var(--happy-text-caption);
+  line-height: 16px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+.badge[data-tone="needs"] { color: var(--happy-orange-ink); background: var(--happy-orange-tint); }
+.badge[data-tone="unread"] { color: var(--happy-accent); background: var(--happy-accent-tint); }
+/* Dragged narrow: the words stay, the glyphs go. */
+@container (width < 285px) {
+  .place { gap: 4px; padding: 0 6px; }
+  .place[aria-pressed] > .glyph { display: none; }
+}
+
+/* ---- The menu under "Sessions" ---- */
+.jump { max-height: min(40vh, 360px); overflow-y: auto; overscroll-behavior: contain; }
+.itemIcon { display: inline-grid; place-items: center; width: 16px; }
+.itemMeta { display: inline-flex; align-items: center; gap: 6px; color: var(--happy-label-2); font-variant-numeric: tabular-nums; }
+.folder { color: var(--happy-accent); }
+.needs { color: var(--happy-orange-ink); }
+
+/* ---- Phone: the bottom bar. ---- */
+@media (width < $mantine-breakpoint-sm) {
+  .places {
+    order: 2; /* below the list and the selection bar; .sidebar is the flex column */
+    gap: 0;
+    height: calc(var(--happy-places-height) + env(safe-area-inset-bottom));
+    padding: 0 8px env(safe-area-inset-bottom);
+    border-top: 0.5px solid var(--happy-separator-strong);
+    background: var(--happy-surface);
+  }
+  /* Only the safe area stays. */
+  .places[data-hidden] { height: env(safe-area-inset-bottom); border: 0; background: none; }
+  .places[data-hidden] > * { display: none; }
+  .place { flex: 1 1 0; flex-direction: column; gap: 1px; height: 100%; padding: 0; border-radius: var(--happy-radius-md); font-size: var(--happy-text-caption); }
+  .place:hover, .place[aria-pressed="true"] { background: none; }
+  .place:active { opacity: 0.5; }
+  .place[aria-pressed="true"] { color: var(--happy-accent); }
+  .place[data-search] { flex-shrink: 1; width: auto; margin: 0; }
+  .glyph, .place[aria-pressed] > .glyph { display: inline-flex; height: 28px; }
+  .place[aria-pressed="true"] > .glyph { min-width: 52px; border-radius: var(--happy-radius-pill); background: var(--happy-accent-tint); }
+  .badge {
+    position: absolute;
+    top: 3px;
+    left: calc(50% + 3px);
+    border: 1.5px solid var(--happy-surface);
+    font-size: 10px;
+    font-weight: 700;
+    line-height: 13px;
+  }
+  .badge[data-tone="needs"] { color: var(--happy-on-accent); background: var(--happy-orange-ink); }
+  .badge[data-tone="unread"] { color: var(--happy-on-accent); background: var(--happy-red); }
+  .place[data-new] { flex: 0 0 48px; height: 44px; margin: 0 4px 0 8px; border-radius: var(--happy-radius-lg); color: var(--happy-on-accent); background: var(--happy-accent); }
+  /* Doubled: must outrank the global menu skin. */
+  .item.item { min-height: 44px; font-size: var(--happy-text-body); }
+}

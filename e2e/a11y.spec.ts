@@ -88,7 +88,7 @@ test("signed-in shell: names, ids, landmarks, focus, tab order", async ({ page }
   if (firstMain >= 0) expect(order.slice(firstMain)).not.toContain("aside");
   await expectFocusRings(page, 8);
 
-  const home = page.getByRole("button", { name: "Home", exact: true });
+  const home = page.getByRole("button", { name: /^Home\b/ });
   await home.click();
   await expect(home).toHaveAttribute("aria-pressed", "true");
   expect(await unnamed(page)).toEqual([]);

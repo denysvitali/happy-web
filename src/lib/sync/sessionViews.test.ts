@@ -3,7 +3,7 @@ import type { MachineItem, Presence, SessionItem } from "./account";
 import { sessionStatus } from "./decode";
 import { folderRows } from "./folderList";
 import { earlyRows } from "./listCache";
-import { deriveViews, flattenSections, groupViews, ListOrder, projectSections, statusSections, withoutArchive, type ListRow } from "./sessionList";
+import { deriveViews, flattenSections, groupViews, ListOrder, projectSections, statusSections, withoutArchive, type ListRow, type SessionView } from "./sessionList";
 import { SessionViews, type ViewInputs } from "./sessionViews";
 
 const NOW = Date.UTC(2026, 5, 15, 12, 0, 0);
@@ -110,7 +110,8 @@ describe("SessionViews", () => {
     let seed = 7;
     const rnd = (n: number) => (seed = (seed * 48271) % 2147483647) % n;
     // What the lists arrange by; the text comes from each row's own view.
-    const shape = (rows: ListRow[]) => rows.map((r) => (r.type === "session" ? `${r.view.id}@${r.depth}` : r.type === "folder" ? { ...r, unread: r.unread.map((v) => v.id) } : r.type === "fleet" ? { ...r, parent: r.parent.id, members: r.members.map((v) => v.id), hidden: r.hidden.map((v) => v.id) } : r));
+    const ids = (vs: readonly SessionView[]) => vs.map((v) => v.id);
+    const shape = (rows: ListRow[]) => rows.map((r) => (r.type === "session" ? `${r.view.id}@${r.depth}` : { ...r, ...("members" in r && { members: ids(r.members ?? []) }), ...(r.type === "fleet" && { parent: r.parent.id, hidden: ids(r.hidden) }) }));
     const doc = { folders: { f: { name: "F", parent: null, anchor: null } }, sessions: { s0: "f", s3: "f", s5: "f" } };
     for (let step = 0; step < 400; step++) {
       const id = `s${rnd(60)}`;

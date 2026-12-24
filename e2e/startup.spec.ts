@@ -1,7 +1,7 @@
 // The first moments of a page load: the static shell, what the first render
 // already shows, and what a signed-out visit does not pay for.
 import { expect, test, type Locator, type Page } from "@playwright/test";
-import { createMock, linkAndOpen, MOCK_SERVER, watchCsp } from "./mock";
+import { createMock, linkAndOpen, MOCK_SERVER, watchCsp, openSearch } from "./mock";
 
 /** Holds the app's own code back, so only the static shell can paint. */
 async function holdApp(page: Page): Promise<() => Promise<void>> {
@@ -65,12 +65,47 @@ const layout = async (page: Page, row: string) => {
     return [b.x, b.y, b.width, b.height].map(Math.round);
   };
   return {
-    search: await box(page.getByRole("searchbox", { name: "Search sessions" })),
+    search: await box(page.getByRole("button", { name: "Search sessions" })),
     views: await box(page.getByRole("group", { name: "Session views" })),
-    newFolder: await box(page.getByRole("button", { name: "New folder" })),
+    options: await box(page.getByRole("button", { name: "List options" })),
     top: (await box(page.locator(row).first()))[1],
   };
 };
+
+/** Reloads with the app held back: the static shell must leave the bar and the rows where the list puts them. */
+async function shellMatches(page: Page, phone: boolean) {
+  const rect = async (l: Locator) => {
+    const b = (await l.first().boundingBox())!;
+    return [b.x, b.y, b.width, b.height].map(Math.round);
+  };
+  const real = { places: await rect(page.getByRole("group", { name: "Session views" })), row: (await rect(page.locator("[data-index]")))[1], title: phone ? await rect(page.getByRole("heading", { level: 1 })) : null };
+  const release = await holdApp(page);
+  await page.reload({ waitUntil: "commit" });
+  await expect(page.locator(".boot-side")).toBeVisible();
+  expect({ places: await rect(page.locator(".boot-tools")), row: (await rect(page.locator(".boot-row")))[1] }).toEqual({ places: real.places, row: real.row });
+  if (real.title) expect((await rect(page.locator(".boot-title:visible"))).slice(0, 1)).toEqual(real.title.slice(0, 1));
+  await release();
+  await expect(page.getByRole("button", { name: /^Home/ })).toBeVisible();
+  await page.unroute(/\/assets\/app-[^/]+\.js$/);
+}
+
+test("the shell follows a folded sidebar, and a phone that opens on Home", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  const mock = createMock();
+  await mock.install(page);
+  await linkAndOpen(page, mock);
+  await page.getByRole("button", { name: /^Home, 4/ }).click();
+  await page.getByRole("button", { name: "Hide sidebar" }).click();
+  const release = await holdApp(page);
+  await page.reload({ waitUntil: "commit" });
+  await expect(page.locator(".boot-side")).toBeVisible();
+  expect(Math.round((await page.locator(".boot-side").boundingBox())!.width)).toBe(56);
+  await expect(page.locator(".boot-side > *:visible")).toHaveCount(0);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(page.locator(".boot-title:visible")).toHaveText("Home");
+  await release();
+  await expect(page.getByRole("heading", { level: 1, name: "Home" })).toBeVisible();
+});
 
 for (const vp of [{ width: 1280, height: 800 }, { width: 390, height: 844 }]) {
   test(`the toolbar works before the list, and the list moves nothing (${vp.width}px)`, async ({ page }) => {
@@ -79,8 +114,9 @@ for (const vp of [{ width: 1280, height: 800 }, { width: 390, height: 844 }]) {
     await mock.install(page);
     await linkAndOpen(page, mock);
     await expect(page.getByText("Fix flaky login test").first()).toBeVisible();
-    await expect(page.getByRole("button", { name: "New folder" })).toBeEnabled();
+    await expect(page.getByRole("button", { name: /^Home, 4/ })).toBeVisible();
     const loaded = await layout(page, "[data-index]");
+    await shellMatches(page, vp.width < 768);
     // A cache that takes forever to read, and a silent server.
     await page.route(`${MOCK_SERVER}/**`, () => new Promise(() => {}));
     await page.addInitScript(() => {
@@ -92,8 +128,9 @@ for (const vp of [{ width: 1280, height: 800 }, { width: 390, height: 844 }]) {
     const placeholder = page.getByRole("status", { name: "Loading" });
     await expect(placeholder).toBeVisible();
     expect(await layout(page, ".boot-row")).toEqual(loaded);
-    await page.getByRole("searchbox", { name: "Search sessions" }).fill("flaky");
+    await (await openSearch(page)).fill("flaky");
     await expect(page.getByRole("searchbox", { name: "Search sessions" })).toHaveValue("flaky");
+    await page.getByRole("button", { name: "Cancel" }).click();
     await page.getByRole("link", { name: /^Inbox/ }).click();
     await expect(page).toHaveURL(/#\/inbox$/);
   });
@@ -111,7 +148,8 @@ test("a reload lists the cached sessions in their folders, with the server silen
   await expect(page.getByText("Fix flaky login test").first()).toBeVisible();
   await expect(folder).toBeVisible();
   // Shown from the cache, so not editable yet.
-  await expect(page.getByRole("button", { name: "New folder" })).toBeDisabled();
+  await page.getByRole("button", { name: "List options" }).click();
+  await expect(page.getByRole("menuitem", { name: "New folder…" })).toBeDisabled();
 });
 
 /** An account with a deep archive, opened again with only the first part of
@@ -145,7 +183,7 @@ async function halfOpen(page: Page, url = "/") {
   return { mock, release };
 }
 
-for (const vp of [{ width: 1280, height: 800 }, { width: 390, height: 844 }]) {
+for (const vp of [{ width: 1280, height: 750 }, { width: 390, height: 844 }]) {
   test(`a long list shows its current sessions first, and the rest moves none of them (${vp.width}px)`, async ({ page }) => {
     await page.setViewportSize(vp);
     const violations = watchCsp(page);
@@ -156,8 +194,10 @@ for (const vp of [{ width: 1280, height: 800 }, { width: 390, height: 844 }]) {
     await expect(note).toBeAttached();
     // Nothing yet claims to know every session.
     await expect(page.getByRole("button", { name: /^Archived/ })).toHaveCount(0);
-    await expect(page.getByRole("button", { name: /^Needs you/ })).not.toHaveText(/\d/);
-    await expect(page.getByRole("button", { name: "Catch me up" })).toBeDisabled();
+    await expect(page.getByRole("button", { name: "Home", exact: true })).toBeVisible();
+    await page.getByRole("button", { name: "List options" }).click();
+    await expect(page.getByRole("menuitem", { name: "Catch me up" })).toBeDisabled();
+    await page.keyboard.press("Escape");
     const list = page.getByRole("navigation", { name: "Sessions" });
     await list.evaluate((el) => (el.scrollTop = 120));
     await page.waitForTimeout(400);
@@ -180,7 +220,7 @@ for (const vp of [{ width: 1280, height: 800 }, { width: 390, height: 844 }]) {
 test("a search before the whole list is there says so, then finds the rest", async ({ page }) => {
   const { release } = await halfOpen(page);
   await expect(page.getByText("Fix flaky login test").first()).toBeVisible();
-  await page.getByRole("searchbox", { name: "Search sessions" }).fill("old task 321");
+  await (await openSearch(page)).fill("old task 321");
   await expect(page.getByText("Still loading: more sessions may match…")).toBeVisible();
   await expect(page.getByText("No matching sessions")).toHaveCount(0);
   await page.screenshot({ path: "screenshots/startup-partial-search.png" });

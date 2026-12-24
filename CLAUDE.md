@@ -48,8 +48,8 @@ Server wins over Flutter; record every discrepancy in README.md.
   classic script plus the stylesheet with the tokens; `vite.config.ts` places both and moves the
   app's CSS below the shell). `login` (`src/app/login.ts`) lives outside React: `main.tsx` signs in,
   dials the socket and starts reading the cached list, then renders once the list is there or 100 ms have
-  passed (thousands of sessions take seconds; the toolbar must not wait). The list's placeholder reuses the
-  shell's `.boot-row`, so nothing moves. `happy.listed` in localStorage picks the outline. Initial code
+  passed (thousands of sessions take seconds; the bar must not wait). The list's placeholder reuses the
+  shell's `.boot-row`, so nothing moves; `.boot-bar`/`.boot-tools` follow the list's bar and places. `happy.listed` in localStorage picks the outline. Initial code
   builds into `react`, `vendor` and `app`; anything the first list view doesn't show is a dynamic
   import (the desktop overview too).
 - HTTP and Socket.IO share one `SessionToken` per account. Renew via POST /v1/auth/refresh
@@ -116,7 +116,7 @@ Server wins over Flutter; record every discrepancy in README.md.
   rows from `layout`, take text from `useLiveView` (`views` re-renders on every event). The Sidebar mounts its queries.
 - `theme.ts` runs at startup: skin components the shell doesn't render with `skin<XFactory>()`, never by importing them.
 - Session list: grouped by project by default (approvals pinned on top, archive collapsed;
-  "Group by" in the filter menu). Order is sticky (`ListOrder`): rows rank by when their
+  "Group by" in the "⋯" menu). Order is sticky (`ListOrder`): rows rank by when their
   current burst of activity began, so busy sessions don't leapfrog; one moves up only after
   10 quiet minutes. Nothing moves under a hovering mouse or a finger (`useOrderHold`);
   held moves land on release and slide. Row subline: approvals/Inbox/ToDos, else the newest
@@ -124,9 +124,17 @@ Server wins over Flutter; record every discrepancy in README.md.
   when newer than `metadata.lastTurn`, else lastTurn. A number pill on a row means unread or approvals, nothing
   else (git counts read as new messages there; they live on Home and in the recap). Touch: swipe a row left to archive it (stops a live session
   first; no confirm, Undo in the toast). Archived sessions sit in one section, in their folders, or hidden
-  (filter menu, per browser); search always finds them. Avatars are identicons (`SessionAvatar`): tint from the
+  ("⋯" menu, per browser); search always finds them. Avatars are identicons (`SessionAvatar`): tint from the
   project, glyph from the session id; changing `hashString` or reordering `SESSION_GLYPHS`
   re-skins every session.
+- The list's frame (`sessions/Places.tsx`): Home, Sessions and Search are one row under the sidebar's title and,
+  with Inbox and New, the phone's bottom bar (same DOM, `order`). While the list shows, "Sessions" is a menu: "Needs you"/"Unread"
+  (queues, not tabs; the title names an active one), then a jump to any folder or project. Rare actions live in "⋯"
+  (`listOptions`). On phones the title bar scrolls with the list (`scrollMargin`), except while it holds the search
+  field or a queue's "Show all"; the selection bar takes the bottom bar's place, and only `.places` pads the bottom safe area.
+  The section being read keeps its own header row pinned (`pins`: `sticky` with a negative `top`, transform unchanged).
+  Folder and header rows carry `members`, all they would hide; badges sum those live (`rollUp`: approvals, running, unread).
+  The selection is only ever what the list shows: whatever hides a row drops it.
 - Fleets (`lib/sync/fleet.ts`, `sessions/FleetStrip.tsx`): a session's children fold into a strip under it (a mark
   each, then as many counts as fit), closed by default; those needing the user (3 at most) and the open chat stay
   listed. Archived ones are only counted unless listed "in their folders". `folderRows` builds them, with or without folders.

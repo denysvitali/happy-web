@@ -122,6 +122,7 @@ body {
   --happy-sidebar-width: 300px; /* default; the user resizes it (sidebarLayout.ts) */
   --happy-sidebar-rail: 56px;
   --happy-bar-height: 52px;
+  --happy-places-height: 56px; /* the phone's bottom bar, above the safe area */
   --happy-content-width: 780px;
 
   /* ---- Mantine, re-pointed at the tokens above. ---- */

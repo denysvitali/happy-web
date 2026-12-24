@@ -23,16 +23,18 @@ button.toggle:hover { color: var(--happy-label); }
 button.toggle:focus-visible { outline: none; box-shadow: var(--happy-focus-ring); }
 .label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .count { color: var(--happy-label-3); font-variant-numeric: tabular-nums; letter-spacing: 0; }
+.badge { display: inline-flex; flex-shrink: 0; align-items: center; gap: 4px; letter-spacing: 0; text-transform: none; }
 .chevron {
+  flex-shrink: 0;
   margin-left: auto;
   color: var(--happy-label-3);
   opacity: 0;
   transition: transform var(--happy-dur) var(--happy-ease), opacity var(--happy-dur-fast);
 }
 .root[data-open] .chevron { transform: rotate(90deg); }
-.root:hover .chevron, .toggle:focus-visible .chevron { opacity: 1; }
+/* Closed is the state worth a mark. */
+.root:not([data-open]) .chevron, .root:hover .chevron, .toggle:focus-visible .chevron { opacity: 1; }
 @media (hover: none) { .chevron { opacity: 1; } }
-.trailing { display: inline-flex; align-items: center; gap: 4px; flex-shrink: 0; }
 
 @media (width < $mantine-breakpoint-sm) {
   .root { min-height: 36px; padding: 0 16px 2px; align-items: flex-end; }

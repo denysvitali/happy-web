@@ -11,7 +11,7 @@
     "typecheck": "tsc --noEmit",
     "lint": "eslint .",
     "test": "vitest run",
-    "test:e2e": "sh scripts/e2e-setup.sh && playwright test --grep-invert @screens \"e2e/(smoke|startup|a11y|palette|states|chat-polish|chat-images|usage|folders|fleet|inbox|files|swipe|machine|providers)\\.spec\"",
+    "test:e2e": "sh scripts/e2e-setup.sh && playwright test --grep-invert @screens \"e2e/(smoke|startup|a11y|palette|states|chat-polish|chat-images|usage|folders|fleet|places|inbox|files|swipe|machine|providers)\\.spec\"",
     "generate": "sh scripts/generate.sh",
     "vectors": "sh scripts/gen-crypto-vectors.sh",
     "size": "size-limit",

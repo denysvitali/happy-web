@@ -15,6 +15,9 @@ import { QrCode } from "@/components/qr";
 import { ConnectionStrip } from "@/components/shell/ConnectionBanner";
 import { openSpawnModal } from "@/components/shell/spawn";
 import { AttentionBadge, PodBadge, ProjectSwatch, SessionAvatar, StatusDot, UnreadBadge } from "@/components/status";
+import { PlacesView, type Queue } from "@/components/sessions/Places";
+import { RollUpBadges } from "@/components/sessions/RollUp";
+import { useCompact } from "@/components/shell/nav";
 import { FleetMark, StripView } from "@/components/sessions/FleetStrip";
 import type { Account, MachineItem } from "@/lib/sync/account";
 import { buildView } from "@/lib/sync/chat";
@@ -92,6 +95,8 @@ export function DemoScreen() {
   }, []);
   const [query, setQuery] = useState("");
   const [archivedOpen, setArchivedOpen] = useState(false);
+  const [place, setPlace] = useState<"home" | "all" | Queue>("all");
+  const compact = useCompact();
   const [fleetOpen, setFleetOpen] = useState(-1);
   const [tick, setTick] = useState(2);
   const note = (message: string) => notifications.show({ message });
@@ -367,6 +372,28 @@ export function DemoScreen() {
               </ListSection>
             </Box>
           </Group>
+        </Section>
+
+        <Section title="Places" note="The session list's frame: a row in the sidebar, the bottom bar on phones. Sessions is a menu while the list shows. Closed projects sum what they hide.">
+          <Box style={{ maxWidth: 390, borderRadius: "var(--happy-radius-lg)", background: "var(--happy-sidebar)", containerType: "inline-size", padding: "8px 0 0" }}>
+            <SectionHeader label="some-project" count={8} open={false} onToggle={() => undefined} badge={<RollUpBadges sums={{ approvals: 0, running: 3, unread: "2" }} />} />
+            <SectionHeader label="infra" count={4} open={false} onToggle={() => undefined} badge={<RollUpBadges sums={{ approvals: 2, running: 0, unread: "" }} />} />
+            <PlacesView
+              compact={compact}
+              hidden={false}
+              place={place}
+              waiting={{ attention: 2, unread: 5 }}
+              queues={{ attention: 2, unread: 5 }}
+              inbox={7}
+              anchors={[]}
+              onPlace={setPlace}
+              onSearch={() => note("Search")}
+              onJump={() => undefined}
+              onTop={() => note("Top")}
+              onFoldAll={() => undefined}
+              onNew={() => note("New session")}
+            />
+          </Box>
         </Section>
 
         <Section title="Fleets" note="The strip under a parent session: a mark per child, then as many counts as fit. Children wear their state instead of an avatar.">

@@ -76,19 +76,9 @@
   min-height: 0;
   padding: 10px 0 12px;
 }
-.rail .barButton { --ib-color: var(--happy-label-2); }
-.rail .barButton:hover:not(:disabled) { --ib-color: var(--happy-label); }
 .rail .conn { padding: 0; width: 32px; justify-content: center; }
 
 /* ---- Sidebar bar ---- */
-.bar {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  flex-shrink: 0;
-  height: var(--happy-bar-height);
-  padding: 0 10px 0 16px;
-}
 .brand {
   display: inline-flex;
   align-items: center;
@@ -107,8 +97,9 @@
 }
 .spacer { flex: 1; }
 @container (width < 290px) { .wordmark { display: none; } }
-.bar .barButton { --ib-color: var(--happy-label-2); }
-.bar .barButton:hover:not(:disabled) { --ib-color: var(--happy-label); }
+/* Doubled: must outrank IconButton's own. */
+.barButton.barButton { --ib-color: var(--happy-label-2); }
+.barButton.barButton:hover:not(:disabled) { --ib-color: var(--happy-label); }
 
 /* Inbox: a link styled like the bar's icon buttons, with an unread badge. */
 .inboxLink {
@@ -157,8 +148,6 @@
 }
 .conn[data-state="offline"] { padding: 0 8px; color: var(--happy-red); background: var(--happy-red-tint); }
 .conn[data-state="connecting"] { padding: 0 8px; color: color-mix(in srgb, var(--happy-orange) 82%, var(--happy-label)); background: var(--happy-orange-tint); }
-
-.barTitle { display: none; }
 
 /* ---- Footer: only shown when no machine is online. ---- */
 .footer {
@@ -272,38 +261,18 @@
     .main, .sidebar { transition-duration: var(--happy-dur), var(--happy-dur), var(--happy-dur), 0s; }
   }
 
-  .sidebar { border-right: 0; background: var(--happy-bg-grouped); }
+  .sidebar { box-sizing: border-box; padding-top: env(safe-area-inset-top); border-right: 0; background: var(--happy-bg-grouped); }
 
-  .bar { height: 52px; padding: 0 8px 0 20px; padding-top: env(safe-area-inset-top); box-sizing: content-box; }
   .brand { display: none; }
-  .sidebarToggle { display: none; }
-  .bar .barButton { --ib-size: 38px; --ib-color: var(--happy-accent); }
-  .bar .barButton:hover:not(:disabled) { --ib-color: var(--happy-accent); }
-  .bar .barButton svg { width: 22px; height: 22px; }
-  .inboxLink { width: 38px; height: 38px; color: var(--happy-accent); }
-  .inboxLink:hover { color: var(--happy-accent); }
-  .inboxLink svg { width: 22px; height: 22px; }
-  .inboxBadge { top: 1px; right: -1px; }
+  .barButton.barButton { --ib-size: 38px; --ib-color: var(--happy-accent); }
+  .barButton.barButton:hover:not(:disabled) { --ib-color: var(--happy-accent); }
+  .barButton svg { width: 22px; height: 22px; }
   .conn { margin-left: 2px; font-size: var(--happy-text-footnote); }
   /* Live is the norm; on phones only trouble earns a spot in the bar. */
   .conn[data-state="online"] { display: none; }
 
-  /* Phones: the title shares the bar with the actions instead of a large
-     title of its own, so the list starts high. */
-  .barTitle {
-    display: block;
-    margin: 0;
-    font-family: var(--happy-font-display);
-    font-size: var(--happy-text-title2);
-    font-weight: 700;
-    letter-spacing: var(--happy-tracking-tight);
-    color: var(--happy-label);
-  }
-
   .footer {
-    height: 40px;
-    padding-bottom: env(safe-area-inset-bottom);
-    box-sizing: content-box;
+    height: 34px;
     background: var(--happy-material);
     backdrop-filter: var(--happy-backdrop);
     -webkit-backdrop-filter: var(--happy-backdrop);

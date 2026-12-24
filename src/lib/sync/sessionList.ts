@@ -591,10 +591,11 @@ export function projectSections(g: Grouped): Section[] {
 
 // ---- flat list (virtualized sidebar) -------------------------------------------
 
+/** `members`: every session a folder or section lists or, closed, hides. */
 export type ListRow =
-  | { type: "header"; key: string; label: string; group?: SessionGroup | undefined; project?: string | undefined; count: number; collapsible: boolean; open: boolean }
+  | { type: "header"; key: string; label: string; group?: SessionGroup | undefined; project?: string | undefined; count: number; collapsible: boolean; open: boolean; members?: readonly SessionView[] }
   | { type: "folders"; count: number }
-  | { type: "folder"; id: string; name: string; anchor: string | null; depth: number; count: number; attention: number; unread: readonly SessionView[]; open: boolean }
+  | { type: "folder"; id: string; name: string; anchor: string | null; depth: number; members: readonly SessionView[]; open: boolean }
   /** The strip under a parent: sums `members` (all descendants) and `archived` more that are listed
    * elsewhere; `hidden` are the members without a row. */
   | { type: "fleet"; parent: SessionView; members: readonly SessionView[]; hidden: readonly SessionView[]; archived: number; depth: number; open: boolean }

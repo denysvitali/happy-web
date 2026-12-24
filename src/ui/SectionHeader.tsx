@@ -11,7 +11,7 @@ export function SectionHeader({
   count,
   open,
   onToggle,
-  trailing,
+  badge,
   icon,
   level,
   tone,
@@ -20,7 +20,8 @@ export function SectionHeader({
   count?: number;
   open?: boolean;
   onToggle?: () => void;
-  trailing?: ReactNode;
+  /** Beside the count, inside the toggle: what a closed section hides. */
+  badge?: ReactNode;
   icon?: ReactNode;
   level?: number;
   tone?: "warning";
@@ -34,6 +35,7 @@ export function SectionHeader({
       )}
       <span className={classes.label}>{label}</span>
       {count !== undefined && <span className={classes.count}>{count}</span>}
+      {badge && <span className={classes.badge}>{badge}</span>}
       {onToggle && <ChevronRight className={classes.chevron} size={13} strokeWidth={2.5} aria-hidden />}
     </>
   );
@@ -48,7 +50,6 @@ export function SectionHeader({
           {inner}
         </div>
       )}
-      {trailing && <span className={classes.trailing}>{trailing}</span>}
     </div>
   );
 }

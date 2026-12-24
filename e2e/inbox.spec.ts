@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { createMock, linkAndOpen, watchCsp } from "./mock";
+import { createMock, linkAndOpen, watchCsp, openSearch } from "./mock";
 
 test("inbox: badge, read on open, suggested reply, done", async ({ page }) => {
   const violations = watchCsp(page);
@@ -125,15 +125,15 @@ test("phone Home remembers the view, defers and restores a result, and keeps All
   await mock.install(page);
   await linkAndOpen(page, mock);
   const tabs = page.getByRole("group", { name: "Session views" });
-  const home = tabs.getByRole("button", { name: "Home", exact: true });
+  const home = tabs.getByRole("button", { name: /^Home\b/ });
   await home.click();
   const list = page.getByRole("navigation", { name: "Sessions" });
   const report = list.getByRole("link", { name: /Terraform drift report/ });
   await expect(report).toHaveAttribute("href", "#/inbox/s3/i-drift");
-  const search = page.getByRole("searchbox", { name: "Search sessions" });
+  const search = await openSearch(page);
   await search.fill("nvim");
   await expect(list.getByRole("link", { name: /Port nvim/ })).toBeVisible();
-  await search.clear();
+  await page.getByRole("button", { name: "Cancel" }).click();
   await expect(home).toHaveAttribute("aria-pressed", "true");
   await list.getByRole("button", { name: "Later for Terraform drift report" }).click();
   await page.getByRole("menuitem", { name: "In an hour" }).click();
@@ -146,7 +146,7 @@ test("phone Home remembers the view, defers and restores a result, and keeps All
   await expect(report).toHaveCount(0);
   await page.getByRole("button", { name: "Undo" }).last().click();
   await expect(report).toBeVisible();
-  await tabs.getByRole("button", { name: "All", exact: true }).click();
+  await tabs.getByRole("button", { name: /^Sessions/ }).click();
   await expect(list.getByRole("link", { name: /Port nvim/ })).toBeVisible();
   await page.reload();
   await expect(home).toHaveAttribute("aria-pressed", "false");
@@ -157,7 +157,7 @@ test("phone Home previews the original request and keeps live approvals in chat"
   const mock = createMock();
   await mock.install(page);
   await linkAndOpen(page, mock);
-  await page.getByRole("button", { name: "Home", exact: true }).click();
+  await page.getByRole("button", { name: /^Home\b/ }).click();
   const list = page.getByRole("navigation", { name: "Sessions" });
   const approval = list.getByRole("link", { name: /Fix flaky login test/ });
   await approval.click();
@@ -182,7 +182,7 @@ test("phone Home edits a suggested answer and sends it to the correct Inbox thre
   const mock = createMock();
   await mock.install(page);
   await linkAndOpen(page, mock);
-  const home = page.getByRole("button", { name: "Home", exact: true });
+  const home = page.getByRole("button", { name: /^Home\b/ });
   await home.click();
   const list = page.getByRole("navigation", { name: "Sessions" });
   const question = list.getByRole("link", { name: /Investigate why the daemon/ });
@@ -218,7 +218,7 @@ test("Home keeps a failed reply editable and prevents Done during delivery", asy
   const mock = createMock();
   await mock.install(page);
   await linkAndOpen(page, mock);
-  await page.getByRole("button", { name: "Home", exact: true }).click();
+  await page.getByRole("button", { name: /^Home\b/ }).click();
   await page.getByRole("link", { name: /Investigate why the daemon/ }).click();
   const sheet = page.getByRole("dialog");
   const draft = sheet.getByRole("textbox", { name: "Quick reply" });

@@ -596,3 +596,15 @@ export async function swipeLeft(page: Page, target: Locator, distance: number, h
     await touch("touchEnd");
   };
 }
+
+/** The list's search field: opened from the places, in the title's stead. */
+export async function openSearch(page: Page): Promise<Locator> {
+  await page.getByRole("button", { name: "Search sessions" }).click();
+  return page.getByRole("searchbox", { name: "Search sessions" });
+}
+
+/** Picks from the list's "⋯" menu. */
+export async function listOption(page: Page, name: string | RegExp): Promise<void> {
+  await page.getByRole("button", { name: "List options" }).click();
+  await page.getByRole("menuitem", { name }).click();
+}

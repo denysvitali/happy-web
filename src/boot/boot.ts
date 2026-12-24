@@ -26,6 +26,7 @@ import "./boot.css";
   const { hash } = location;
   if (server && !hash.startsWith("#/components-demo")) {
     root.dataset.boot = /^(#\/?)?(\?|$)/.test(hash) ? "list" : "page";
+    if (read("happy.sessions.home") === "1") root.dataset.bootHome = "";
     try {
       const { width, collapsed } = JSON.parse(read("happy.sidebar") ?? "{}") as { width?: unknown; collapsed?: unknown };
       if (collapsed === true) root.dataset.bootRail = "";

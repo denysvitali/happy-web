@@ -2,7 +2,7 @@ import { Tooltip } from "@mantine/core";
 import { notifications } from "@mantine/notifications";
 import { Link, useNavigate, useParams } from "@tanstack/react-router";
 import { CircleUserRound, Inbox, PanelLeftClose, PanelLeftOpen, SquarePen } from "lucide-react";
-import { useCallback, useRef } from "react";
+import { useCallback, useMemo, useRef } from "react";
 import { useMachines, useSessions } from "@/app/hooks";
 import { useAccount, useAuth } from "@/app/auth";
 import { confirmForget } from "@/components/account/forget";
@@ -21,6 +21,7 @@ import { groupViews } from "@/lib/sync/sessionList";
 import { IconButton } from "@/ui/IconButton";
 import { PresenceDot } from "@/ui/Status";
 import { useLink } from "./connection";
+import { useCompact } from "./nav";
 import { toggleSidebar } from "./sidebarLayout";
 import { openSpawnModal } from "./spawn";
 import classes from "./shell.module.css";
@@ -57,13 +58,13 @@ function InboxButton({ rail = false }: { rail?: boolean }) {
   );
 }
 
-/** Folds or unfolds the split-view sidebar; hidden on phones. */
+/** Folds or unfolds the split-view sidebar. */
 function SidebarToggle({ rail }: { rail: boolean }) {
   const label = rail ? "Show sidebar" : "Hide sidebar";
   return (
     <Tooltip label={`${label} (${SIDEBAR_KEY})`} openDelay={400} position={rail ? "right" : "bottom"}>
       <IconButton
-        className={`${classes.barButton} ${classes.sidebarToggle}`}
+        className={classes.barButton}
         label={label}
         aria-expanded={!rail}
         icon={rail ? <PanelLeftOpen size={18} strokeWidth={1.75} /> : <PanelLeftClose size={18} strokeWidth={1.75} />}
@@ -104,9 +105,11 @@ export function Sidebar({ rail, hidden, paletteOpen, setPaletteOpen }: { rail: b
   }, [readViews, open, sessionActions]);
   const showPalette = useCallback(() => setPaletteOpen(true), [setPaletteOpen]);
   const retry = useCallback(() => void refetch(), [refetch]);
-  const spawn = (machineId?: string) => openSpawnModal(account, readViews().onlineMachines, open, machineId);
+  const spawn = useCallback((machineId?: string) => openSpawnModal(account, readViews().onlineMachines, open, machineId), [account, readViews, open]);
+  const compose = useCallback(() => spawn(), [spawn]);
+  const compact = useCompact();
   const demo = useCallback(() => void navigate({ to: "/components-demo" }), [navigate]);
-  const settings = () => openSettings({ account, onDemo: demo, onShortcuts: openShortcuts, onForget: () => confirmForget(forget) });
+  const settings = useCallback(() => openSettings({ account, onDemo: demo, onShortcuts: openShortcuts, onForget: () => confirmForget(forget) }), [account, demo, forget]);
   const usage = () => openUsage(account);
 
   const step = (delta: number) => {
@@ -158,6 +161,30 @@ export function Sidebar({ rail, hidden, paletteOpen, setPaletteOpen }: { rail: b
     />
   );
 
+  // The list lays these out (they scroll with it on phones) and is memoized.
+  const title = useMemo(() => (
+    <>
+      <Link to="/" className={classes.brand} aria-label="Happy overview">
+        <BrandMark size={22} />
+        <span className={classes.wordmark}>Happy</span>
+      </Link>
+      <ConnectionIndicator compact />
+      <div className={classes.spacer} />
+    </>
+  ), []);
+  const actions = useMemo(() => (
+    <>
+      {!compact && <SidebarToggle rail={false} />}
+      {!compact && <InboxButton />}
+      <IconButton className={classes.barButton} label="Account and settings" icon={<CircleUserRound size={19} strokeWidth={1.75} />} onClick={settings} />
+      {!compact && (
+        <Tooltip label={canSpawn ? "New session" : "No machine is online"} openDelay={400}>
+          <IconButton className={classes.barButton} data-compose label="New session" icon={<SquarePen size={17} strokeWidth={1.9} />} onClick={compose} disabled={!canSpawn} />
+        </Tooltip>
+      )}
+    </>
+  ), [compact, canSpawn, compose, settings]);
+
   if (rail)
     return (
       <div className={classes.rail}>
@@ -177,23 +204,7 @@ export function Sidebar({ rail, hidden, paletteOpen, setPaletteOpen }: { rail: b
 
   return (
     <>
-      <div className={classes.bar}>
-        <Link to="/" className={classes.brand} aria-label="Happy overview">
-          <BrandMark size={22} />
-          <span className={classes.wordmark}>Happy</span>
-        </Link>
-        <h1 className={classes.barTitle}>Sessions</h1>
-        <ConnectionIndicator compact />
-        <div className={classes.spacer} />
-        <SidebarToggle rail={false} />
-        <InboxButton />
-        <IconButton className={classes.barButton} label="Account and settings" icon={<CircleUserRound size={19} strokeWidth={1.75} />} onClick={settings} />
-        <Tooltip label={canSpawn ? "New session" : "No machine is online"} openDelay={400}>
-          <IconButton className={classes.barButton} data-compose label="New session" icon={<SquarePen size={17} strokeWidth={1.9} />} onClick={() => spawn()} disabled={!canSpawn} />
-        </Tooltip>
-      </div>
-
-      <SessionList ref={list} error={error} activeId={params.sessionId ?? params.inboxSession} onOpen={open} onPalette={showPalette} onRetry={retry} />
+      <SessionList ref={list} error={error} activeId={params.sessionId ?? params.inboxSession} onOpen={open} onPalette={showPalette} onRetry={retry} title={title} actions={actions} onNew={canSpawn ? compose : undefined} />
 
       {host}
 

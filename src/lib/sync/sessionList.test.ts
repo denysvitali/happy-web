@@ -3,7 +3,7 @@ import { homeRows } from "./home";
 import type { MachineItem, SessionItem } from "./account";
 import { sessionStatus, type SessionMetadata } from "./decode";
 import { fleetState, fleetSummary, memberLabel, startedBy, vagueTitles } from "./fleet";
-import { folderRows, hasFolders, sumUnread, type FolderListOptions } from "./folderList";
+import { folderRows, hasFolders, rollUp, type FolderListOptions } from "./folderList";
 import { InboxTriage, type InboxEntryState } from "./inbox";
 import type { FolderDoc } from "./folders";
 import {
@@ -26,6 +26,7 @@ import {
   runtimeOf,
   statusText,
   type SessionView,
+  type ListRow,
 } from "./sessionList";
 
 const NOW = Date.UTC(2026, 5, 15, 12, 0, 0);
@@ -212,7 +213,7 @@ describe("last activity", () => {
 describe("folder list", () => {
   const rows = (items: SessionItem[], doc: FolderDoc, opts: Partial<FolderListOptions> = {}) =>
     folderRows(views(items), doc, {}, { collapsed: new Set(), archivedOpen: false, ...opts }).map((r) =>
-      r.type === "session" ? `${"  ".repeat(r.depth)}${r.view.id}` : r.type === "folder" ? `${"  ".repeat(r.depth)}[${r.name} ${r.count}${r.attention ? "!" : ""}]` : r.type === "folders" ? "#folders" : r.type === "fleet" ? `${"  ".repeat(r.depth)}+${r.members.length}${r.archived ? `+${r.archived}` : ""}/${r.hidden.length}` : `#${r.key}`,
+      r.type === "session" ? `${"  ".repeat(r.depth)}${r.view.id}` : r.type === "folder" ? `${"  ".repeat(r.depth)}[${r.name} ${r.members.length}${rollUp(r.members).approvals ? "!" : ""}]` : r.type === "folders" ? "#folders" : r.type === "fleet" ? `${"  ".repeat(r.depth)}+${r.members.length}${r.archived ? `+${r.archived}` : ""}/${r.hidden.length}` : `#${r.key}`,
     );
   const pending: Partial<SessionItem> = { agentState: { requests: { r1: { tool: "Bash", arguments: {} } } } };
 
@@ -289,12 +290,33 @@ describe("folder list", () => {
         expect(rows(items, inWork, opts)).toEqual(["#folders", "[Work 5!]", ...indent(fleet), "#archived"]);
       }
       // And without any fleet, the tree is exactly what the flat sections made of it.
+      // Only its headers also say what they would hide, and projects can be closed.
+      const tree = (list: ListRow[]) => list.map((r) => (r.type === "header" ? { ...r, members: undefined, collapsible: r.group === "archived" } : r));
       const plain = views([mk("a", {}, pending), mk("b", { path: "/x" }), mk("c", { path: "/y" }, { active: false }), mk("d", { path: "/x" }), mk("e", {}, gone)]);
       for (const archivedOpen of [true, false]) {
         const g = groupViews(plain);
-        expect(folderRows(plain, none, {}, { collapsed: new Set(), archivedOpen, grouping: "project" })).toEqual(flattenSections(projectSections(g), { archivedOpen }));
-        expect(folderRows(plain, none, {}, { collapsed: new Set(), archivedOpen, grouping: "status" })).toEqual(flattenSections(statusSections(g), { archivedOpen }));
+        expect(tree(folderRows(plain, none, {}, { collapsed: new Set(), archivedOpen, grouping: "project" }))).toEqual(flattenSections(projectSections(g), { archivedOpen }));
+        expect(tree(folderRows(plain, none, {}, { collapsed: new Set(), archivedOpen, grouping: "status" }))).toEqual(flattenSections(statusSections(g), { archivedOpen }));
       }
+    });
+
+    it("fold away with their project, which counts them but not what is listed elsewhere", () => {
+      const calm = [parent, kid("a"), kid("b", gone), kid("d", {}, "a"), kid("f", gone, "b"), mk("solo", { machineId: "m1" })];
+      const at = (opts: Partial<FolderListOptions>) => {
+        const list = folderRows(views(calm), none, {}, { collapsed: new Set(), archivedOpen: false, grouping: "project", ...opts });
+        const head = list.find((r) => r.type === "header" && r.project !== undefined) as Extract<ListRow, { type: "header" }>;
+        return { list, head, ids: head.members!.map((m) => m.id).sort() };
+      };
+      const open = at({});
+      expect(open).toMatchObject({ head: { count: 4, open: true, collapsible: true }, ids: ["a", "d", "p", "solo"] });
+      const closed = at({ closed: new Set([open.head.key]) });
+      expect(closed).toMatchObject({ head: { count: 4, open: false }, ids: open.ids });
+      expect(closed.list.map((r) => r.type)).toEqual(["header", "header"]); // the project, the archive
+      expect(rollUp(closed.head.members!)).toEqual({ approvals: 0, unread: "", running: 0 });
+      // Listed under their parents, the archived ones are in it too.
+      expect(at(inline).head.count).toBe(6);
+      // Approvals stay pinned above, whatever is closed.
+      expect(folderRows(views(items), none, {}, { collapsed: new Set(), archivedOpen: false, grouping: "project", closed: new Set([open.head.key]) }).map((r) => r.type)).toContain("fleet");
     });
 
     it("sum their members and name those with useless titles", () => {
@@ -338,7 +360,7 @@ describe("folder list: archive and unread", () => {
   const items = [mk("a", { machineId: "m1" }), mk("old", { machineId: "m1" }, { archived: true })];
   const names = (archivedInFolders: boolean) =>
     folderRows(views(items), doc, {}, { collapsed: new Set(), archivedOpen: true, archivedInFolders }).map((r) =>
-      r.type === "session" ? r.view.id : r.type === "folder" ? `[${r.name} ${r.count}]` : r.type === "header" ? `#${r.key}` : "#folders",
+      r.type === "session" ? r.view.id : r.type === "folder" ? `[${r.name} ${r.members.length}]` : r.type === "header" ? `#${r.key}` : "#folders",
     );
 
   it("moves archived sessions out of folders unless asked to keep them", () => {
@@ -365,7 +387,7 @@ describe("folder list: archive and unread", () => {
     const d: FolderDoc = { folders: { fw: { name: "Work", parent: null, anchor: null }, fs: { name: "Sub", parent: "fw", anchor: null } }, sessions: { a: "fw", b: "fs", c: "fs" } };
     const label = (unread: Record<string, string>) => {
       const v = deriveViews([mk("a", {}), mk("b", {}), mk("c", {})], status, machines, NOW, new Map(Object.entries(unread)));
-      return folderRows(v, d, {}, { collapsed: new Set(), archivedOpen: false }).flatMap((r) => (r.type === "folder" ? [`${r.name}:${sumUnread(r.unread)}`] : []));
+      return folderRows(v, d, {}, { collapsed: new Set(), archivedOpen: false }).flatMap((r) => (r.type === "folder" ? [`${r.name}:${rollUp(r.members).unread}`] : []));
     };
     expect(label({})).toEqual(["Work:", "Sub:"]);
     expect(label({ a: "2", b: "3" })).toEqual(["Work:5", "Sub:3"]);

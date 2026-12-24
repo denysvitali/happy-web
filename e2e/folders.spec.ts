@@ -2,7 +2,7 @@ import { expect, test, type Locator, type Page } from "@playwright/test";
 import { decodeBase64 } from "../src/lib/crypto/base64";
 import { decryptDataKeyJson, decryptLegacyJson, importAesKey } from "../src/lib/crypto/primitives";
 import type { FolderDoc } from "../src/lib/sync/folders";
-import { createMock, linkAndOpen, watchCsp } from "./mock";
+import { createMock, linkAndOpen, watchCsp, listOption, openSearch } from "./mock";
 
 /** Decrypts the stored folder document the way a legacy-mode daemon would. */
 async function stored(mock: ReturnType<typeof createMock>): Promise<{ doc: FolderDoc; keys: Record<string, unknown> }> {
@@ -34,7 +34,7 @@ test("folders: tree, collapse, create and move", async ({ page }) => {
   await web.click();
 
   // New top-level folder from the toolbar.
-  await page.getByRole("button", { name: "New folder" }).click();
+  await listOption(page, "New folder…");
   await page.getByRole("textbox", { name: "Name" }).fill("Personal");
   await page.getByRole("button", { name: "Create" }).click();
   await expect(list(page).getByRole("button", { name: /Personal/ })).toBeVisible();
@@ -85,7 +85,7 @@ test("archived sessions: own section, in their folders, or hidden", async ({ pag
   const done = list(page).getByText("Lane B: Q&A pass");
   const archive = list(page).getByRole("button", { name: /^Archived/ });
   const show = async (mode: string) => {
-    await page.getByRole("button", { name: "Filter sessions" }).click();
+    await page.getByRole("button", { name: "List options" }).click();
     await page.getByRole("menuitem", { name: mode, exact: true }).click();
     await page.keyboard.press("Escape");
   };
@@ -104,9 +104,9 @@ test("archived sessions: own section, in their folders, or hidden", async ({ pag
   await expect(list(page).getByText("Audit CSS modules for hard-coded colours")).toBeVisible();
   await expect(archive).toHaveCount(0);
   // Search still reaches them.
-  await page.getByLabel("Search sessions").fill("lane b");
+  await (await openSearch(page)).fill("lane b");
   await expect(done).toBeVisible();
-  await page.getByLabel("Search sessions").fill("");
+  await page.getByRole("button", { name: "Cancel" }).click();
   await show("In one section");
   await expect(archive).toHaveCount(1);
   expect(violations).toEqual([]);
@@ -116,7 +116,7 @@ test("searching ignores folders", async ({ page }) => {
   const mock = createMock();
   await mock.install(page);
   await linkAndOpen(page, mock);
-  await page.getByLabel("Search sessions").fill("terraform");
+  await (await openSearch(page)).fill("terraform");
   await expect(list(page).getByText("Terraform drift report")).toBeVisible();
   await expect(list(page).getByRole("button", { name: /Infra/ })).toHaveCount(0);
 });

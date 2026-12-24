@@ -1,15 +1,13 @@
 import { Menu } from "@mantine/core";
 import { ChevronRight, Ellipsis, Folder, FolderOpen, FolderPlus, Pencil, Trash2 } from "lucide-react";
 import { memo, useEffect, useState } from "react";
-import { AttentionBadge, UnreadBadge } from "@/components/status";
-import { sumUnread } from "@/lib/sync/folderList";
 import type { ListRow } from "@/lib/sync/sessionList";
 import { IconButton } from "@/ui/IconButton";
 import { OnDemandMenu } from "@/ui/OnDemandMenu";
 import { useFolderActions } from "./folderActions";
 import { useFolderDrop, type FolderDrop } from "./folderDrop";
 import type { TouchPress } from "./touchDrag";
-import { rowsOf, useSessionViews } from "./useSessionViews";
+import { RollUpBadges, rollUpText, useRollUp } from "./RollUp";
 import classes from "./sessions.module.css";
 import fc from "./folders.module.css";
 
@@ -39,10 +37,10 @@ export const FolderRow = memo(function FolderRow({ row: r, readOnly, onToggle, f
   const dropProps = useFolderDrop(`f:${r.id}`, drop, target);
   const over = dropProps["data-drop"];
   const a = useFolderActions();
-  const unread = useSessionViews((s) => {
-    const { views, at } = rowsOf(s);
-    return r.open ? "" : sumUnread(r.unread.flatMap((v) => views[at.get(v.id) ?? -1] ?? []));
-  });
+  // Open, its sessions show their own badges; an approval is worth repeating.
+  const all = useRollUp(r.members);
+  const sums = r.open ? { ...all, unread: "", running: 0 } : all;
+  const hidden = rollUpText(sums);
   const Icon = r.open ? FolderOpen : Folder;
   useEffect(() => {
     if (!over || r.open) return;
@@ -74,13 +72,12 @@ export const FolderRow = memo(function FolderRow({ row: r, readOnly, onToggle, f
         onDragEnd={dragStart ? dragEnd : undefined}
         onPointerDown={press ? (e) => press(r.id, e, () => setMenu(true)) : undefined}
         aria-expanded={r.open}
-        aria-label={`${r.name}, ${r.count} sessions${r.attention ? ", needs approval" : ""}${unread ? `, ${unread} unread` : ""}`} onClick={() => onToggle(r.id)}>
+        aria-label={`${r.name}, ${r.members.length} sessions${hidden && `, ${hidden}`}`}
+        onClick={() => onToggle(r.id)}>
         <ChevronRight size={14} strokeWidth={2.25} className={fc.chevron} data-open={r.open || undefined} />
         <Icon size={16} strokeWidth={1.9} className={fc.folderIcon} />
         <span className={`${classes.rowTitle} ${fc.folderName}`}>{r.name}</span>
-        <AttentionBadge count={r.attention} />
-        {/* An open folder shows its sessions' own badges; the roll-up only hints at what's hidden. */}
-        <UnreadBadge label={unread} />
+        <RollUpBadges sums={sums} />
       </button>
       {!readOnly && (
         <div className={`${classes.rowActions} ${fc.folderActions}`} data-open={menu || undefined}>

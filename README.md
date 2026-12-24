@@ -35,6 +35,13 @@ needs a repository secret `HAPPY_CLI_GO_TOKEN` (fine-grained, contents: read).
 
 ## Following several sessions
 
+On a phone, a bar at the bottom holds Home, Sessions, Inbox, Search and New. In the desktop
+sidebar, Home, Sessions and Search sit in a row under the title. Tap **Sessions** while the
+list is open for a menu: the two views below, then every folder and project to jump to, and
+"Collapse all". A project closes from its header; closed, it still shows what waits or runs
+inside. Everything else (grouping, filters, archived sessions, "New folder…", "Catch me up") is in the
+"⋯" menu. While a view is on, the title names it and "Show all" leaves it.
+
 **Needs you** collects approvals, questions and blockers across projects and collapsed
 folders. Each session appears once. Open an Inbox request from this view to reply
 directly. Reading it leaves it in the queue until you answer or mark it done.

@@ -4,13 +4,13 @@
 // folders anchored at that parent; a tree takes the most urgent status in it,
 // so a child waiting for approval pulls its parent into "Needs attention".
 // Archived sessions leave their folders and live parents for the Archive section
-// (nested among themselves there) unless `archivedInFolders` is on. A folder lists its trees' unread sessions; its
-// badge sums them (sumUnread).
+// (nested among themselves there) unless `archivedInFolders` is on. Folders and sections list
+// every session they would hide; their badges sum those live (rollUp).
 // A session's children fold into a strip under it (fleet.ts); in the Archive section they are
 // just listed. Accounts without folders use this too, with an empty document.
 // Searching falls back to the flat groups (see SessionList).
 import { byFolderName, effectiveParent, folderOf, type FolderDoc } from "./folders";
-import { FLEET_MIN, FLEET_PEEK, vagueTitles } from "./fleet";
+import { FLEET_MIN, FLEET_PEEK, fleetState, vagueTitles } from "./fleet";
 import { parseUnreadLabel, unreadLabel } from "./unread";
 import { byRank, GROUP_LABEL, GROUP_ORDER, matches, projectName, type Grouping, type ListRow, type SessionFilter, type SessionGroup, type SessionView } from "./sessionList";
 
@@ -27,6 +27,8 @@ export interface FolderListOptions {
   collapsed: ReadonlySet<string>;
   archivedOpen: boolean;
   grouping?: Grouping;
+  /** Projects the user closed, by section key. */
+  closed?: ReadonlySet<string>;
   /** Keep archived sessions in their folders and under their parents (default: they move to the Archive section). */
   archivedInFolders?: boolean;
   /** Show empty folders (default: true for direct callers; SessionList hides them unless toggled). */
@@ -40,11 +42,9 @@ export interface FolderListOptions {
 }
 
 interface Stats {
-  count: number;
-  attention: number;
+  /** Every session in the tree. */
+  members: SessionView[];
   urgency: number;
-  /** Sessions wearing an unread badge. */
-  unread: SessionView[];
   /** Newest rank in the tree: a fleet moves up when anything in it wakes. */
   rank: number;
 }
@@ -59,6 +59,12 @@ export function sumUnread(views: readonly SessionView[]): string {
     more ||= u.more;
   }
   return unreadLabel(count, more);
+}
+
+/** What a closed folder or section hides: approvals, unread replies and running sessions. */
+export interface RollUp { approvals: number; unread: string; running: number }
+export function rollUp(views: readonly SessionView[]): RollUp {
+  return { approvals: views.reduce((n, v) => n + v.pending, 0), unread: sumUnread(views), running: views.filter((v) => fleetState(v) === "working").length };
 }
 
 export function folderRows(views: readonly SessionView[], doc: FolderDoc, f: SessionFilter, opts: FolderListOptions): ListRow[] {
@@ -132,7 +138,7 @@ export function folderRows(views: readonly SessionView[], doc: FolderDoc, f: Ses
   const statsOfTree = (v: SessionView) => {
     let s = treeStats.get(v.id);
     if (s) return s;
-    s = { count: 1, attention: v.pending, urgency: URGENCY[v.group], unread: v.unread ? [v] : [], rank: v.rank };
+    s = { members: [v], urgency: URGENCY[v.group], rank: v.rank };
     if (!hubs.has(v.id)) return s;
     treeStats.set(v.id, s);
     for (const c of underParent.get(v.id) ?? []) add(s, statsOfTree(c));
@@ -142,7 +148,7 @@ export function folderRows(views: readonly SessionView[], doc: FolderDoc, f: Ses
   const statsOfFolder = (fid: string) => {
     let s = folderStats.get(fid);
     if (s) return s;
-    s = { count: 0, attention: 0, urgency: -1, unread: [], rank: 0 };
+    s = { members: [], urgency: -1, rank: 0 };
     folderStats.set(fid, s);
     if (seen.has(fid)) return s;
     seen.add(fid);
@@ -219,7 +225,7 @@ export function folderRows(views: readonly SessionView[], doc: FolderDoc, f: Ses
     if (keepEmpty.has(fid)) return true;
     return (subfolders.get(fid) ?? []).some((c) => hasKeptEmpty(c, visited));
   };
-  const showFolder = (fid: string) => !hideEmpty || statsOfFolder(fid).count > 0 || hasKeptEmpty(fid);
+  const showFolder = (fid: string) => !hideEmpty || statsOfFolder(fid).members.length > 0 || hasKeptEmpty(fid);
 
   const emitted = new Set<string>();
   const emitFolder = (fid: string, depth: number) => {
@@ -229,7 +235,7 @@ export function folderRows(views: readonly SessionView[], doc: FolderDoc, f: Ses
     if (!showFolder(fid)) return;
     const fd = doc.folders[fid]!;
     const open = !opts.collapsed.has(fid);
-    out.push({ type: "folder", id: fid, name: fd.name, anchor: fd.anchor, depth, count: s.count, attention: s.attention, unread: s.unread, open });
+    out.push({ type: "folder", id: fid, name: fd.name, anchor: fd.anchor, depth, members: s.members, open });
     if (!open) return;
     for (const c of (subfolders.get(fid) ?? []).sort(cmpName)) emitFolder(c, depth + 1);
     for (const v of (inFolder.get(fid) ?? []).sort((a, b) => archivedLast(a, b) || byTree(a, b))) emitSession(v, depth + 1);
@@ -262,9 +268,11 @@ export function folderRows(views: readonly SessionView[], doc: FolderDoc, f: Ses
   for (const sec of sections) {
     const { list } = sec;
     if (list.length === 0) continue;
-    const collapsible = sec.group === "archived";
-    const open = !collapsible || opts.archivedOpen;
-    out.push({ type: "header", key: sec.key, label: sec.label, group: sec.group, project: sec.project, count: list.length, collapsible, open });
+    // Projects and the archive can be closed, so they answer for all they would hide.
+    const collapsible = sec.group === "archived" || sec.project !== undefined;
+    const open = sec.group === "archived" ? opts.archivedOpen : !opts.closed?.has(sec.key);
+    const members = list.flatMap((v) => statsOfTree(v).members);
+    out.push({ type: "header", key: sec.key, label: sec.label, group: sec.group, project: sec.project, count: collapsible ? members.length : list.length, collapsible, open, members });
     if (open) for (const v of list.sort(byTree)) emitSession(v, 0, { inProject: sec.project !== undefined });
   }
   return out;
@@ -277,9 +285,7 @@ function push<K, V>(m: Map<K, V[]>, k: K, v: V): void {
 }
 
 function add(into: Stats, s: Stats): void {
-  into.count += s.count;
-  into.attention += s.attention;
-  for (const v of s.unread) into.unread.push(v);
+  for (const v of s.members) into.members.push(v);
   into.rank = Math.max(into.rank, s.rank);
   into.urgency = Math.max(into.urgency, s.urgency);
 }

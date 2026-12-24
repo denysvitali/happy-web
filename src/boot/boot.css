@@ -40,6 +40,7 @@ body {
 
 .boot-side { display: none; }
 [data-boot] .boot-side {
+  position: relative;
   display: block;
   box-sizing: border-box;
   width: var(--boot-sidebar, var(--happy-sidebar-width));
@@ -63,18 +64,9 @@ body {
   letter-spacing: -0.025em;
 }
 .boot-title { display: none; }
-/* Search field (its four buttons take the rest of the row), then the view switch. */
-.boot-tools::before,
-.boot-tools::after {
-  content: "";
-  display: block;
-  width: calc(100% - 166px);
-  height: 32px;
-  margin: 2px 12px 10px;
-  border-radius: var(--happy-radius-pill);
-  background: var(--happy-fill-2);
-}
-.boot-tools::after { width: auto; height: 34px; margin: 0 12px 8px; border-radius: var(--happy-radius-md); background: var(--happy-fill-3); }
+/* The places: a row below the title, the bottom bar on phones. */
+.boot-tools { height: 40px; }
+.boot-tools::before { content: ""; display: block; width: 172px; height: 32px; margin: 0 12px; border-radius: var(--happy-radius-sm); background: var(--happy-fill-3); }
 .boot-row { position: relative; height: 56px; }
 .boot-row::before {
   content: "";
@@ -100,16 +92,26 @@ body {
 .boot-row:nth-child(even)::after { width: 44%; }
 
 @media (width < $mantine-breakpoint-sm) {
-  [data-boot] .boot-side { width: 100%; border-right: 0; background: var(--happy-bg-grouped); }
+  [data-boot] .boot-side { width: 100%; padding-top: env(safe-area-inset-top); border-right: 0; background: var(--happy-bg-grouped); }
   [data-boot] .boot-side > * { display: block; }
   /* A chat or another page covers the list. */
   [data-boot="page"] .boot-side { display: none; }
-  [data-boot] .boot-bar { display: flex; padding: env(safe-area-inset-top) 20px 0; }
+  [data-boot] .boot-bar { display: flex; padding: 0 20px; }
   .boot-bar .boot-mark, .boot-word { display: none; }
   .boot-title { display: block; font-size: var(--happy-text-title2); font-weight: 700; letter-spacing: var(--happy-tracking-tight); }
+  .boot-home, [data-boot-home] .boot-title { display: none; }
+  [data-boot-home] .boot-home { display: block; }
   .boot-row { height: 60px; }
-  .boot-tools::before { width: calc(100% - 196px); height: 38px; margin: 0 16px 12px; }
-  .boot-tools::after { height: 40px; margin: 0 16px 8px; }
+  .boot-tools {
+    position: absolute;
+    inset: auto 0 0;
+    z-index: 1;
+    height: calc(var(--happy-places-height) + env(safe-area-inset-bottom));
+    box-sizing: border-box;
+    border-top: 0.5px solid var(--happy-separator-strong);
+    background: var(--happy-surface);
+  }
+  .boot-tools::before { display: none; }
   .boot-row::before { left: 30px; top: 15px; }
   .boot-row::after { left: 72px; top: 18px; }
 }

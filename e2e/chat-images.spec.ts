@@ -386,7 +386,7 @@ test("Home and Inbox resolve images from the same session and explain unavailabl
   }
   await mock.install(page);
   await linkAndOpen(page, mock);
-  await page.getByRole("button", { name: "Home", exact: true }).click();
+  await page.getByRole("button", { name: /^Home\b/ }).click();
   await page.getByRole("link", { name: /Investigate why the daemon/ }).click();
   const sheet = page.getByRole("dialog");
   await expect(sheet.getByAltText("Session screenshot")).toBeVisible();

@@ -1,8 +1,9 @@
 import { Button, Menu, Tooltip, VisuallyHidden } from "@mantine/core";
 import { useMediaQuery } from "@mantine/hooks";
-import { useVirtualizer } from "@tanstack/react-virtual";
-import { Archive, ArchiveRestore, BookOpenText, Check, CircleAlert, CircleCheckBig, Command, Ellipsis, FolderInput, FolderPlus, House, MessagesSquare, SearchX, SlidersHorizontal, Square, SquarePen, Trash2, X } from "lucide-react";
+import { defaultRangeExtractor, useVirtualizer, type Range } from "@tanstack/react-virtual";
+import { Archive, ArchiveRestore, BookOpenText, Check, CircleAlert, CircleCheckBig, Command, Ellipsis, FolderInput, FolderPlus, MessagesSquare, SearchX, Square, SquarePen, Trash2, X } from "lucide-react";
 import { memo, startTransition, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState, type ReactNode, type Ref } from "react";
+import { flushSync } from "react-dom";
 import { useAccount } from "@/app/auth";
 import { useStore } from "@/app/hooks";
 import { useLink } from "@/components/shell/connection";
@@ -28,6 +29,8 @@ import { FleetStrip, STRIP_HEIGHT, STRIP_HEIGHT_COMPACT } from "./FleetStrip";
 import { FOLDER_HEIGHT, FOLDER_HEIGHT_COMPACT, FolderRow } from "./FolderRow";
 import { HEADER_HEIGHT, HEADER_HEIGHT_COMPACT, ROW_HEIGHT, ROW_HEIGHT_COMPACT, SessionRow, SLIM_HEIGHT, SLIM_HEIGHT_COMPACT, type RowSelect } from "./SessionRow";
 import classes from "./sessions.module.css";
+import { Places, QUEUE_LABEL, type Anchor, type Queue } from "./Places";
+import { RollUpBadges, useRollUp } from "./RollUp";
 import { useFolderDrop, type FolderDrop } from "./folderDrop";
 import { useTouchDrag, type TouchPress } from "./touchDrag";
 import { useOrderHold } from "./useOrderHold";
@@ -36,6 +39,9 @@ import { rowsOf, useReadViews, useSessionViews } from "./useSessionViews";
 const PALETTE_KEY = /Mac|iPhone|iPad/.test(navigator.platform) ? "⌘K" : "Ctrl K";
 const RUNTIME_LABEL: Record<Runtime, string> = { local: "Local", kubernetes: "Kubernetes" };
 const GROUPING_LABEL: Record<Grouping, string> = { project: "Project", status: "Status" };
+/** What scrolls above the phone's rows: the bar (--happy-bar-height) and the filter chips. */
+const BAR_HEIGHT = 52;
+const CHIPS_HEIGHT = 34;
 const GROUPING_KEY = "happy.sessionGrouping";
 const ARCHIVED_KEY = "happy.sessions.archived";
 /** Where archived sessions go: nowhere, their own section, or their folders and parents. Search always finds them. */
@@ -88,28 +94,29 @@ function rowKey(r: ListRow): string {
 const isItem = (r: ListRow | undefined) => r?.type === "session" || r?.type === "folder" || r?.type === "fleet";
 const NONE: ReadonlySet<string> = new Set();
 
-// Collapsed folders survive reloads (per browser; the tree itself is synced).
+// Closed folders and projects survive reloads (per browser; the folder tree itself is synced).
 const COLLAPSED_KEY = "happy.folders.collapsed";
-function loadCollapsed(): Set<string> {
+const CLOSED_KEY = "happy.projects.collapsed";
+function loadIds(key: string): Set<string> {
   try {
-    const v: unknown = JSON.parse(localStorage.getItem(COLLAPSED_KEY) ?? "[]");
+    const v: unknown = JSON.parse(localStorage.getItem(key) ?? "[]");
     return new Set(Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : []);
   } catch {
     return new Set();
   }
 }
 
+function saveIds(key: string, ids: ReadonlySet<string>): void {
+  try {
+    localStorage.setItem(key, JSON.stringify([...ids]));
+  } catch {
+    // Private mode: the state just doesn't persist.
+  }
+}
+
 // Open fleets survive reloads and a trip into a chat; the oldest are forgotten.
 const FLEETS_KEY = "happy.fleets.open";
 const FLEETS_KEPT = 50;
-function loadFleets(): Set<string> {
-  try {
-    const v: unknown = JSON.parse(localStorage.getItem(FLEETS_KEY) ?? "[]");
-    return new Set(Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : []);
-  } catch {
-    return new Set();
-  }
-}
 
 type Fleets = ReadonlyMap<string, Extract<ListRow, { type: "fleet" }>>;
 /** `ids` and the unarchived members of the closed fleets among them. */
@@ -139,7 +146,7 @@ function initialScope(): Scope {
   }
 }
 
-type Scope = "home" | "all" | "attention" | "unread";
+type Scope = "home" | "all" | Queue;
 
 interface Props {
   ref?: Ref<ListNavigation>;
@@ -148,10 +155,14 @@ interface Props {
   onOpen: (id: string, messageId?: string) => void;
   onPalette: () => void;
   onRetry?: (() => void) | undefined;
+  /** The bar's two ends; on phones the search field takes their place. */
+  title: ReactNode;
+  actions: ReactNode;
+  onNew?: (() => void) | undefined;
 }
 
 /** Grouped, searchable, virtualized session list with keyboard navigation. */
-export const SessionList = memo(function SessionList({ ref, error, activeId, onOpen, onPalette, onRetry }: Props) {
+export const SessionList = memo(function SessionList({ ref, error, activeId, onOpen, onPalette, onRetry, title, actions, onNew }: Props) {
   const account = useAccount();
   const [preferredScope, setScope] = useState<Scope>(initialScope);
   const link = useLink(account);
@@ -194,20 +205,21 @@ export const SessionList = memo(function SessionList({ ref, error, activeId, onO
   const usualAgent = complete && options.agents.length > 1 ? options.agents[0] : undefined;
   const folders = useStore(account.folders.state);
   const folderActions = useFolderActions();
-  const [collapsed, setCollapsed] = useState(loadCollapsed);
+  const [collapsed, setCollapsed] = useState(() => loadIds(COLLAPSED_KEY));
+  const [closed, setClosedState] = useState<ReadonlySet<string>>(() => loadIds(CLOSED_KEY));
+  const setClosed = (next: ReadonlySet<string>) => {
+    setClosedState(next);
+    saveIds(CLOSED_KEY, next);
+  };
   const toggleFolder = useCallback((id: string) => {
     setCollapsed((prev) => {
       const next = new Set(prev);
       if (!next.delete(id)) next.add(id);
-      try {
-        localStorage.setItem(COLLAPSED_KEY, JSON.stringify([...next]));
-      } catch {
-        // Private mode: the state just doesn't persist.
-      }
+      saveIds(COLLAPSED_KEY, next);
       return next;
     });
   }, []);
-  const [openFleets, setOpenFleets] = useState(loadFleets);
+  const [openFleets, setOpenFleets] = useState(() => loadIds(FLEETS_KEY));
   const canEditFolders = folders.status === "ready" || folders.status === "error";
   // Keep folders created during this tab visible even while empty so filing into them works smoothly.
   useEffect(() => {
@@ -247,6 +259,16 @@ export const SessionList = memo(function SessionList({ ref, error, activeId, onO
     }
     return { attention, unread };
   }, [views, query, agent, runtime]);
+  // Home's badge ignores the search and the filters: Home does too.
+  const waiting = useMemo(() => {
+    const n = { attention: 0, unread: 0 };
+    for (const v of views) {
+      if (v.item.archived) continue;
+      if (v.attention) n.attention++;
+      if (v.unread) n.unread++;
+    }
+    return n;
+  }, [views]);
   const home = useMemo(() => {
     if (scope !== "home") return null;
     const offline = new Set(allMachines.filter((m) => !isMachineOnline(m, now)).map((m) => m.id));
@@ -260,10 +282,10 @@ export const SessionList = memo(function SessionList({ ref, error, activeId, onO
     const known = (all: ListRow[]) => (complete && !hideArchived ? all : withoutArchive(all));
     // With or without folders, so that fleets work the same; search is flat.
     if (!searching)
-      return known(folderRows(views, folders.doc, { agent, runtime }, { collapsed, archivedOpen, grouping, archivedInFolders, showEmptyFolders, keepEmptyFolders, openFleets, activeId }));
+      return known(folderRows(views, folders.doc, { agent, runtime }, { collapsed, closed, archivedOpen, grouping, archivedInFolders, showEmptyFolders, keepEmptyFolders, openFleets, activeId }));
     const grouped = groupViews(views, { query, agent, runtime });
     return known(flattenSections(grouping === "project" ? projectSections(grouped) : statusSections(grouped), { archivedOpen: true }));
-  }, [complete, hideArchived, rowsKnown, scope, home, queues, openFleets, activeId, views, folders.doc, query, agent, runtime, collapsed, archivedOpen, searching, grouping, archivedInFolders, showEmptyFolders, keepEmptyFolders]);
+  }, [complete, hideArchived, rowsKnown, scope, home, queues, openFleets, activeId, views, folders.doc, query, agent, runtime, collapsed, closed, archivedOpen, searching, grouping, archivedInFolders, showEmptyFolders, keepEmptyFolders]);
   const setGrouping = (g: Grouping) => {
     setGroupingState(g);
     try {
@@ -274,8 +296,6 @@ export const SessionList = memo(function SessionList({ ref, error, activeId, onO
   };
   const setArchivedMode = (next: ArchivedMode) => {
     setArchivedModeState(next);
-    // Bulk actions must not reach rows this just hid.
-    clearSelection();
     try {
       localStorage.setItem(ARCHIVED_KEY, next);
     } catch {
@@ -310,10 +330,12 @@ export const SessionList = memo(function SessionList({ ref, error, activeId, onO
   const selecting = selected.size > 0;
   const clearSelection = useCallback(() => setSelected(NONE), []);
   const byId = useMemo(() => new Map(views.map((v) => [v.id, v])), [views]);
-  // Sessions deleted elsewhere drop out of the selection.
+  // Bulk actions must not reach what the list no longer shows: a row hidden by a closed project,
+  // folder or fleet, by a filter or a search, or deleted elsewhere drops out of the selection.
   useEffect(() => {
-    setSelected((prev) => (prev.size === 0 || [...prev].every((id) => byId.has(id)) ? prev : new Set([...prev].filter((id) => byId.has(id)))));
-  }, [byId]);
+    const { at } = sessionIndex;
+    setSelected((prev) => ([...prev].every((id) => at.has(id)) ? prev : new Set([...prev].filter((id) => at.has(id)))));
+  }, [sessionIndex]);
   const sessionActions = useSessionActions();
   const filings = (ids: Iterable<string>): Filing[] => [...ids].flatMap((id) => (byId.has(id) ? [filing(byId.get(id)!.item)] : []));
   // Row callbacks stay stable (rows are memoized), so they read the latest state through a ref.
@@ -322,21 +344,11 @@ export const SessionList = memo(function SessionList({ ref, error, activeId, onO
     live.current = { ids: sessionIndex.ids, selected, filings, fleets };
   });
   const toggleFleet = useCallback((id: string) => {
-    const row = live.current.fleets.get(id);
-    // Bulk actions must not reach rows this hides.
-    if (row?.open) {
-      const members = new Set(row.members.map((m) => m.id));
-      setSelected((prev) => ([...prev].some((x) => members.has(x)) ? new Set([...prev].filter((x) => !members.has(x))) : prev));
-    }
     setOpenFleets((prev) => {
       const next = new Set(prev);
       if (!next.delete(id)) next.add(id);
       const kept = new Set([...next].slice(-FLEETS_KEPT));
-      try {
-        localStorage.setItem(FLEETS_KEY, JSON.stringify([...kept]));
-      } catch {
-        // Private mode: the state just doesn't persist.
-      }
+      saveIds(FLEETS_KEY, kept);
       return kept;
     });
   }, []);
@@ -511,8 +523,24 @@ export const SessionList = memo(function SessionList({ ref, error, activeId, onO
     const frame = requestAnimationFrame(() => startTransition(() => setOverscan(10)));
     return () => cancelAnimationFrame(frame);
   }, [painted]);
+  const queue = scope === "attention" || scope === "unread" ? scope : null;
+  // Phones: the bar scrolls away with the list. It stays while it holds the search field or
+  // the way out of a queue.
+  const [searchOpen, setSearchOpen] = useState(false);
+  const filtered = !home && (!!agent || !!runtime);
+  const lead = compact ? BAR_HEIGHT + (filtered ? CHIPS_HEIGHT : 0) : 0;
+  // The section being read keeps its header in view: its own slot turns sticky.
+  const pins = useMemo(() => rows.flatMap((r, i) => (r.type === "header" || r.type === "folders" || (r.type === "folder" && r.depth === 0) ? [i] : [])), [rows]);
+  const pinOf = (first: number | undefined) => (searchOpen || first === undefined ? undefined : pins.findLast((i) => i <= first));
   const virtualizer = useVirtualizer({
     count: rows.length,
+    scrollMargin: lead,
+    scrollPaddingStart: !searchOpen && !queue ? headerH : compact ? BAR_HEIGHT : 0,
+    rangeExtractor: (range: Range) => {
+      const shown = defaultRangeExtractor(range);
+      const pin = pinOf(range.startIndex);
+      return pin === undefined || pin >= shown[0]! ? shown : [pin, ...shown];
+    },
     getScrollElement: () => scrollRef.current,
     estimateSize: (i) => {
       const r = rows[i];
@@ -530,16 +558,79 @@ export const SessionList = memo(function SessionList({ ref, error, activeId, onO
     virtualizer.measure();
   }, [virtualizer, compact, rowH]);
 
+  const slots = virtualizer.getVirtualItems();
+  const pinned = pinOf(virtualizer.range?.startIndex);
+
+  const startOf = (key: string) => virtualizer.measurementsCache.find((m) => m.key === key)?.start;
+  /** Folding from a pinned header must not land the reader in some later section. */
+  const holdHeader = (key: string) => {
+    const start = startOf(key);
+    if (start !== undefined && (virtualizer.scrollOffset ?? 0) > start) virtualizer.scrollToOffset(start);
+  };
+  const toggleClosed = (key: string) => {
+    holdHeader(`h:${key}`);
+    const next = new Set(closed);
+    if (!next.delete(key)) next.add(key);
+    setClosed(next);
+  };
+  const foldFolder = useRef(toggleFolder);
+  useEffect(() => {
+    foldFolder.current = (id) => {
+      holdHeader(`f:${id}`);
+      toggleFolder(id);
+    };
+  });
+  const onToggleFolder = useCallback((id: string) => foldFolder.current(id), []);
+  const anchors = useMemo(() => (scope === "all" && !searching ? rows.filter((r): r is Anchor => r.type === "header" || (r.type === "folder" && r.depth === 0)) : []), [rows, scope, searching]);
+  const [landed, setLanded] = useState<string | null>(null);
+  const jumpTo = (to: Anchor) => {
+    const key = rowKey(to);
+    if (!to.open)
+      flushSync(() => {
+        if (to.type === "folder") toggleFolder(to.id);
+        else if (to.group === "archived") setArchivedOpen(true);
+        else toggleClosed(to.key);
+      });
+    // Near the end there is too little below to bring it to the top, so it also blinks.
+    virtualizer.scrollToOffset(startOf(key) ?? 0);
+    setLanded(key);
+  };
+  const foldAll = (fold: boolean) => {
+    virtualizer.scrollToOffset(0);
+    setClosed(new Set(fold ? anchors.flatMap((a) => (a.type === "header" && a.project !== undefined ? [a.key] : [])) : []));
+    const next = new Set(fold ? anchors.flatMap((a) => (a.type === "folder" ? [a.id] : [])) : []);
+    setCollapsed(next);
+    saveIds(COLLAPSED_KEY, next);
+  };
+
+  // Where the reader was before searching; Cancel returns there.
+  const before = useRef(0);
+  const openSearch = () => {
+    if (!searchOpen) {
+      before.current = virtualizer.scrollOffset ?? 0;
+      // In the same tap: iOS only raises the keyboard for a focus() inside it.
+      flushSync(() => setSearchOpen(true));
+      virtualizer.scrollToOffset(0);
+    }
+    searchRef.current?.focus({ preventScroll: true });
+    searchRef.current?.select();
+  };
+  const closeSearch = () => {
+    flushSync(() => {
+      setSearchOpen(false);
+      setQuery("");
+      setCursor(null);
+    });
+    virtualizer.scrollToOffset(before.current);
+  };
+
   const openResult = useCallback((id: string) => {
     const { views, at } = rowsOf(readViews());
     onOpen(id, scope === "attention" ? views[at.get(id) ?? -1]?.attention?.messageId : home?.events.get(id)?.messageId);
   }, [onOpen, scope, readViews, home]);
 
   useImperativeHandle(ref, () => ({
-    search() {
-      searchRef.current?.focus();
-      searchRef.current?.select();
-    },
+    search: openSearch,
     step(delta) {
       const { ids, at } = sessionIndex;
       const from = activeId ? ids.indexOf(activeId) : -1;
@@ -548,7 +639,7 @@ export const SessionList = memo(function SessionList({ ref, error, activeId, onO
       virtualizer.scrollToIndex(at.get(id)!, { align: "auto" });
       openResult(id);
     },
-  }), [sessionIndex, virtualizer, activeId, openResult]);
+  }));
 
   const move = useCallback(
     (delta: number, focusRow: boolean, fromId?: string) => {
@@ -562,7 +653,13 @@ export const SessionList = memo(function SessionList({ ref, error, activeId, onO
       const index = at.get(id)!;
       virtualizer.scrollToIndex(index, { align: "auto" });
       if (focusRow) {
-        requestAnimationFrame(() => scrollRef.current?.querySelector<HTMLAnchorElement>(`[data-index="${index}"] a`)?.focus({ preventScroll: true }));
+        const focus = () => {
+          const row = scrollRef.current?.querySelector<HTMLAnchorElement>(`[data-index="${index}"] a`);
+          row?.focus({ preventScroll: true });
+          return !!row;
+        };
+        // At once if it is there: the next key press must start from it.
+        if (!focus()) requestAnimationFrame(focus);
       }
     },
     [sessionIndex, cursor, activeId, virtualizer],
@@ -577,8 +674,8 @@ export const SessionList = memo(function SessionList({ ref, error, activeId, onO
       const id = cursor && sessionIndex.at.has(cursor) ? cursor : sessionIndex.ids[0];
       if (id) openResult(id);
     } else if (e.key === "Escape") {
-      if (query) setQuery("");
-      else e.currentTarget.blur();
+      e.preventDefault();
+      closeSearch();
     }
   };
 
@@ -620,8 +717,9 @@ export const SessionList = memo(function SessionList({ ref, error, activeId, onO
     setCursor(null);
     clearSelection();
     virtualizer.scrollToOffset(0);
+    setSearchOpen(false);
+    setQuery("");
     if (next === "home") {
-      setQuery("");
       setAgent(null);
       setRuntime(null);
     }
@@ -635,58 +733,38 @@ export const SessionList = memo(function SessionList({ ref, error, activeId, onO
   // Without folders there is no "in their folders": those sessions are in the section.
   const archivedShown = archivedMode === "inline" && !hasFolders(folders.doc) ? "section" : archivedMode;
   const onlyArchived = hideArchived && scope === "all" && !agent && !runtime && views.length > 0;
-  const filtered = !home && (!!agent || !!runtime);
   const cursorVisible = cursor && sessionIndex.at.has(cursor) ? cursor : null;
 
-  return (
-    <>
-      <div className={classes.toolbar}>
-        <div className={classes.search}>
-          <SearchField
-            ref={searchRef}
-            placeholder="Search"
-            label="Search sessions"
-            hint="/"
-            value={query}
-            onChange={(q) => {
-              if (preferredScope === "home") {
-                clearSelection();
-                virtualizer.scrollToOffset(0);
-              }
-              setQuery(q);
-              setCursor(null);
-            }}
-            onKeyDown={onSearchKey}
-          />
-        </div>
-        {preferredScope !== "home" && (canEditFolders || folders.status === "loading") && (
-          <Tooltip label="New folder" openDelay={400}>
-            <IconButton className={classes.filterButton} disabled={!canEditFolders} label="New folder" icon={<FolderPlus size={15} strokeWidth={2} />} onClick={() => void folderActions.create(null)} />
-          </Tooltip>
+  const listOptions = (
+    <OnDemandMenu
+      position="bottom-end"
+      width={compact ? 260 : 220}
+      closeOnItemClick={false}
+      shadow="md"
+      target={<IconButton className={classes.optionsButton} variant={filtered || queue ? "tinted" : "plain"} label="List options" icon={<Ellipsis size={compact ? 22 : 17} strokeWidth={2} />} />}
+    >
+      <div className={classes.options}>
+        <Menu.Item closeMenuOnClick leftSection={<BookOpenText size={14} />} disabled={!complete} onClick={() => openRecapSheet()}>
+          Catch me up
+        </Menu.Item>
+        {(canEditFolders || folders.status === "loading") && (
+          <Menu.Item closeMenuOnClick leftSection={<FolderPlus size={14} />} disabled={!canEditFolders} onClick={() => void folderActions.create(null)}>
+            New folder…
+          </Menu.Item>
         )}
-        <Tooltip label="Catch me up" openDelay={400}>
-          <IconButton className={classes.filterButton} disabled={!complete} label="Catch me up" icon={<BookOpenText size={15} strokeWidth={2} />} onClick={() => openRecapSheet()} />
-        </Tooltip>
-        <Tooltip label={`Command palette (${PALETTE_KEY})`} openDelay={400}>
-          <IconButton className={classes.filterButton} label="Command palette" icon={<Command size={15} strokeWidth={2} />} onClick={onPalette} />
-        </Tooltip>
-        {preferredScope !== "home" && (
-          <OnDemandMenu
-            position="bottom-end"
-            width={200}
-            closeOnItemClick={false}
-            shadow="md"
-            target={
-              <IconButton
-                className={classes.filterButton}
-                variant={filtered ? "tinted" : "plain"}
-                tone={filtered ? "accent" : "neutral"}
-                label="Filter sessions"
-                title="Filter"
-                icon={<SlidersHorizontal size={15} strokeWidth={2} />}
-              />
-            }
-          >
+        {!compact && (
+          <Menu.Item closeMenuOnClick leftSection={<Command size={14} />} rightSection={<span className={classes.keys}>{PALETTE_KEY}</span>} onClick={onPalette}>
+            Command palette
+          </Menu.Item>
+        )}
+        <Menu.Label>Show only</Menu.Label>
+        {(["attention", "unread"] as const).map((q) => (
+          <Menu.Item key={q} closeMenuOnClick rightSection={scope === q ? <Check size={14} /> : complete ? queues[q].length : null} onClick={() => switchScope(scope === q ? "all" : q)}>
+            {QUEUE_LABEL[q]}
+          </Menu.Item>
+        ))}
+        {!home && (
+          <>
             <Menu.Label>Group by</Menu.Label>
             {(["project", "status"] as const).map((g) => (
               <Menu.Item key={g} rightSection={grouping === g ? <Check size={14} /> : null} onClick={() => setGrouping(g)}>
@@ -732,45 +810,95 @@ export const SessionList = memo(function SessionList({ ref, error, activeId, onO
                 </Menu.Item>
               </>
             )}
-          </OnDemandMenu>
+          </>
         )}
       </div>
-      {(loading || views.length > 0 || scope !== "all") && (
-        <div className={classes.scopes} role="group" aria-label="Session views">
-          {(["home", "all", "attention", "unread"] as const).map((key) => (
-            <button
-              key={key}
-              type="button"
-              data-scope={key}
-              aria-pressed={key === scope}
-              onClick={() => switchScope(key)}
-            >
-              {key === "home" && <House className={classes.homeIcon} size={14} aria-hidden />}
-              {key === "home" ? "Home" : key === "all" ? "All" : key === "attention" ? "Needs you" : "Unread"}
-              {key !== "all" && key !== "home" && <span>{!complete ? "\u00a0" : queues[key].length > 99 ? "99+" : queues[key].length}</span>}
-            </button>
-          ))}
+    </OnDemandMenu>
+  );
+  const searchRow = (
+    <div className={classes.searchRow}>
+      <div className={classes.search}>
+        <SearchField
+          ref={searchRef}
+          placeholder="Search sessions"
+          value={query}
+          onChange={(q) => {
+            virtualizer.scrollToOffset(0);
+            setQuery(q);
+            setCursor(null);
+          }}
+          onKeyDown={onSearchKey}
+        />
+      </div>
+      <button type="button" className={classes.textButton} onClick={closeSearch}>Cancel</button>
+    </div>
+  );
+  const showAll = queue && (
+    <button type="button" className={classes.textButton} aria-label="Show all sessions" onClick={() => switchScope("all")}>
+      Show all
+    </button>
+  );
+  const bar = (
+    <div className={classes.bar} data-queue={queue ?? undefined}>
+      {compact && <h1 className={classes.barTitle}>{home ? "Home" : queue ? QUEUE_LABEL[queue] : "Sessions"}</h1>}
+      {title}
+      {compact && showAll}
+      {compact && listOptions}
+      {actions}
+    </div>
+  );
+
+  const chips = filtered && (
+    <div className={classes.chips}>
+      {agent && (
+        <button type="button" className={classes.filterChip} onClick={() => setAgent(null)} aria-label={`Remove ${agentLabel(agent)} filter`}>
+          {agentLabel(agent)} <X size={11} strokeWidth={2.5} />
+        </button>
+      )}
+      {runtime && (
+        <button type="button" className={classes.filterChip} onClick={() => setRuntime(null)} aria-label={`Remove ${RUNTIME_LABEL[runtime]} filter`}>
+          {RUNTIME_LABEL[runtime]} <X size={11} strokeWidth={2.5} />
+        </button>
+      )}
+    </div>
+  );
+
+  return (
+    <>
+      {!compact && bar}
+      {/* The field replaces what is not needed meanwhile: the places here, the title on phones
+          (at the top there, as the keyboard covers the bottom edge). */}
+      {!compact && searchOpen ? searchRow : (
+        <Places
+          compact={compact}
+          hidden={searchOpen || selecting}
+          place={scope}
+          waiting={complete ? waiting : { attention: 0, unread: 0 }}
+          queues={complete ? { attention: queues.attention.length, unread: queues.unread.length } : undefined}
+          anchors={anchors}
+          onPlace={switchScope}
+          onSearch={openSearch}
+          onJump={jumpTo}
+          onTop={() => virtualizer.scrollToOffset(0)}
+          onFoldAll={foldAll}
+          onNew={onNew}
+          tools={compact ? undefined : listOptions}
+        />
+      )}
+      {!compact && queue && (
+        <div className={classes.queueRow}>
+          <h2>{QUEUE_LABEL[queue]}</h2>
+          {showAll}
         </div>
       )}
       <VisuallyHidden role="status">
         {cursorVisible && `${byId.get(cursorVisible)?.title}, ${sessionIndex.ids.indexOf(cursorVisible) + 1} of ${sessionIndex.ids.length}`}
       </VisuallyHidden>
-      {filtered && (
-        <div className={classes.chips}>
-          {agent && (
-            <button type="button" className={classes.filterChip} onClick={() => setAgent(null)} aria-label={`Remove ${agentLabel(agent)} filter`}>
-              {agentLabel(agent)} <X size={11} strokeWidth={2.5} />
-            </button>
-          )}
-          {runtime && (
-            <button type="button" className={classes.filterChip} onClick={() => setRuntime(null)} aria-label={`Remove ${RUNTIME_LABEL[runtime]} filter`}>
-              {RUNTIME_LABEL[runtime]} <X size={11} strokeWidth={2.5} />
-            </button>
-          )}
-        </div>
-      )}
+      {!compact && chips}
 
       <div ref={scrollRef} className={classes.list} onKeyDown={onListKey} {...orderHold} role="navigation" aria-label="Sessions">
+        {compact && (searchOpen ? searchRow : bar)}
+        {compact && chips}
         {loading && <Placeholder />}
         {error && (
           <div className={classes.errorBox}>
@@ -810,11 +938,11 @@ export const SessionList = memo(function SessionList({ ref, error, activeId, onO
           />
         )}
         <div style={{ height: virtualizer.getTotalSize(), position: "relative" }}>
-          {virtualizer.getVirtualItems().map((vi) => {
+          {slots.map((vi) => {
             const r = rows[vi.index]!;
             const rootKey = r.type === "folders" ? "r:" : r.type === "session" && foldered && folderAnchors.has(r.view.id) ? `r:${r.view.id}` : undefined;
             const content = r.type === "header" ? (
-              <GroupHeader row={r} searching={searching} onToggle={() => home ? toggleSection(r.key) : setArchivedOpen((o) => !o)} onNewSessionInDir={r.project && directoryHosts.has(r.project) ? newSessionIn : undefined} />
+              <GroupHeader row={r} searching={searching} onToggle={() => home ? toggleSection(r.key) : r.project !== undefined ? toggleClosed(r.key) : setArchivedOpen((o) => !o)} onNewSessionInDir={r.project && directoryHosts.has(r.project) ? newSessionIn : undefined} />
             ) : r.type === "folders" ? (
               <div className={classes.groupHeader}>
                 <SectionHeader label="Folders" count={r.count} level={3} />
@@ -823,7 +951,7 @@ export const SessionList = memo(function SessionList({ ref, error, activeId, onO
               <FolderRow
                 row={r}
                 readOnly={!canEditFolders}
-                onToggle={toggleFolder}
+                onToggle={onToggleFolder}
                 drop={folderDrop}
                 target={touchOver === `f:${r.id}`}
                 press={canEditFolders ? folderPress : undefined}
@@ -862,7 +990,12 @@ export const SessionList = memo(function SessionList({ ref, error, activeId, onO
                 key={vi.key}
                 data-index={vi.index}
                 className={classes.slot}
-                style={{ position: "absolute", top: 0, left: 0, width: "100%", height: vi.size, transform: `translateY(${vi.start}px)` }}
+                data-pinned={(vi.index === pinned && rows[virtualizer.range?.startIndex ?? 0] !== r) || undefined}
+                data-landed={vi.key === landed || undefined}
+                onAnimationEnd={vi.key === landed ? () => setLanded(null) : undefined}
+                // The pinned slot is the only one in the flow: its negative `top` cancels the
+                // transform, so pinning and unpinning never change the transform (it is animated).
+                style={{ position: vi.index === pinned ? "sticky" : "absolute", top: vi.index === pinned ? lead - vi.start : 0, left: 0, width: "100%", height: vi.size, transform: `translateY(${vi.start - lead}px)` }}
               >
                 {rootKey !== undefined && folderDrop ? (
                   <FolderRoot dropKey={rootKey} drop={folderDrop} target={touchOver === rootKey}>{content}</FolderRoot>
@@ -950,6 +1083,7 @@ function FolderRoot({ children, dropKey, drop, target }: { children: ReactNode; 
 
 function GroupHeader({ row, searching, onToggle, onNewSessionInDir }: { row: Extract<ListRow, { type: "header" }>; searching: boolean; onToggle: () => void; onNewSessionInDir?: ((project: string) => void) | undefined }) {
   const attention = row.group === "attention";
+  const sums = useRollUp(row.open ? undefined : row.members);
   const toggle = row.collapsible && !searching;
   const icon = attention ? <CircleAlert size={12} strokeWidth={2.5} /> : row.project !== undefined ? <ProjectSwatch project={row.project} /> : undefined;
   // A local-directory project (vs. a repo slug) offers "New session in this directory…".
@@ -972,6 +1106,7 @@ function GroupHeader({ row, searching, onToggle, onNewSessionInDir }: { row: Ext
         level={toggle ? undefined : 3}
         open={toggle ? row.open : undefined}
         onToggle={toggle ? onToggle : undefined}
+        badge={<RollUpBadges sums={sums} />}
       />
       {canNewSessionInDir && (
         <Tooltip label="New session in this directory" openDelay={400}>

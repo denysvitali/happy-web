@@ -1,13 +1,34 @@
-/* ---- Search + filters ---- */
-.toolbar {
+/* ---- Bar: title and actions, or the search field in their place. ---- */
+.bar {
   display: flex;
-  align-items: center;
-  gap: 4px;
   flex-shrink: 0;
-  padding: 2px 10px 10px 12px;
+  align-items: center;
+  gap: 6px;
+  box-sizing: border-box;
+  height: var(--happy-bar-height);
+  padding: 0 10px 0 16px;
 }
+.searchRow { display: flex; flex-shrink: 0; align-items: center; box-sizing: border-box; height: 40px; padding: 0 10px 8px 12px; }
 .search { flex: 1; min-width: 0; }
-.filterButton { --ib-color: var(--happy-label-2); }
+.textButton {
+  flex-shrink: 0;
+  height: 32px;
+  padding: 0 4px 0 8px;
+  border: 0;
+  border-radius: var(--happy-radius-sm);
+  background: none;
+  color: var(--happy-accent);
+  font: inherit;
+  font-size: var(--happy-text-subhead);
+  cursor: pointer;
+}
+.textButton:focus-visible { outline: none; box-shadow: var(--happy-focus-ring); }
+.optionsButton { --ib-color: var(--happy-label-2); }
+/* What the list is cut down to, and the way back. */
+.queueRow { display: flex; flex-shrink: 0; align-items: center; justify-content: space-between; height: 32px; padding: 0 12px 0 16px; }
+.queueRow h2 { margin: 0; font-size: var(--happy-text-subhead); font-weight: 600; color: var(--happy-label); }
+.options { max-height: min(70vh, 560px); overflow-y: auto; overscroll-behavior: contain; }
+.keys { font-size: var(--happy-text-caption); color: var(--happy-label-3); }
 
 .chips {
   display: flex;
@@ -35,60 +56,6 @@
 .filterChip:hover { background: var(--happy-accent-tint-hover); }
 .filterChip:focus-visible { outline: none; box-shadow: var(--happy-focus-ring); }
 
-.scopes {
-  display: flex;
-  flex-shrink: 0;
-  gap: 2px;
-  margin: 0 12px 8px;
-  padding: 3px;
-  border-radius: var(--happy-radius-md);
-  background: var(--happy-fill-3);
-}
-.scopes button {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 5px;
-  flex: 1 0 auto;
-  min-height: 28px;
-  padding: 0 3px;
-  border: 0;
-  border-radius: var(--happy-radius-sm);
-  background: transparent;
-  color: var(--happy-label-2);
-  font: inherit;
-  font-size: var(--happy-text-footnote);
-  font-weight: 600;
-  cursor: pointer;
-  transition: background var(--happy-dur-fast);
-}
-.homeIcon { color: var(--happy-accent); }
-@container (width < 340px) { .homeIcon { display: none; } }
-.scopes button:hover { background: var(--happy-hover); }
-.scopes button[aria-pressed="true"] {
-  color: var(--happy-label);
-  background: var(--happy-surface-raised);
-  box-shadow: var(--happy-shadow-sm);
-}
-.scopes button:focus-visible { outline: none; box-shadow: var(--happy-focus-ring); }
-.scopes span {
-  min-width: 16px;
-  padding: 0 4px;
-  border-radius: var(--happy-radius-pill);
-  background: var(--happy-accent-tint);
-  color: var(--happy-accent);
-  font-size: var(--happy-text-caption);
-  font-variant-numeric: tabular-nums;
-}
-@container (width < 270px) {
-  .scopes { margin-inline: 8px; }
-  .scopes button { font-size: var(--happy-text-caption); gap: 3px; }
-}
-@container (width < 285px) {
-  .scopes button { flex: 1 1 auto; padding-inline: 2px; }
-  .scopes span { padding-inline: 2px; min-width: 12px; }
-}
-.scopes [data-scope="attention"] span { color: var(--happy-orange-ink); background: var(--happy-orange-tint); }
 .row[data-attention] .rowMeta { color: var(--happy-orange-ink); }
 
 /* ---- List ---- */
@@ -108,6 +75,11 @@
 /* Virtual row slot: reorders slide instead of teleporting (rows keep their key). */
 .slot { transition: transform var(--happy-dur) var(--happy-ease-out); }
 
+/* The header of the section being read, once its rows pass under it (see `pins`). */
+.slot[data-pinned] { z-index: 2; background: var(--happy-sidebar); box-shadow: 0 0.5px 0 var(--happy-separator-strong); }
+.slot[data-landed] { animation: landed 900ms var(--happy-ease-out); }
+@keyframes landed { 0%, 40% { background-color: var(--happy-accent-tint-hover); } }
+
 .groupHeader {
   position: relative;
   display: flex;
@@ -125,12 +97,11 @@
 .groupHeader .headerActions {
   position: absolute;
   inset-block: 0;
-  right: 6px;
+  right: 26px; /* left of the chevron */
   margin-block: auto;
   opacity: 0;
   transition: opacity var(--happy-dur-fast) var(--happy-ease-out);
 }
-.groupHeader:has(.headerActions) { padding-right: 32px; }
 @media (hover: none) { .groupHeader .headerActions { opacity: 1; } }
 .groupHeader:focus-within .headerActions,
 .groupHeader:hover .headerActions {
@@ -352,15 +323,29 @@
 
 /* ---- Phone: an inset-grouped list (one rounded card per group). ---- */
 @media (width < $mantine-breakpoint-sm) {
-  .toolbar { padding: 0 12px 12px 16px; }
-  .scopes { margin: 0 16px 8px; }
-  .scopes button { min-height: 34px; font-size: var(--happy-text-subhead); }
-  .filterButton { --ib-size: 38px; --ib-color: var(--happy-accent); }
-  .chips { padding: 0 16px 12px; }
-  .list { padding: 0 0 calc(24px + env(safe-area-inset-bottom)); }
+  /* Phones: the title shares the bar with the actions instead of a large
+     title of its own, so the list starts high. */
+  .barTitle {
+    margin: 0;
+    font-family: var(--happy-font-display);
+    font-size: var(--happy-text-title2);
+    font-weight: 700;
+    letter-spacing: var(--happy-tracking-tight);
+    color: var(--happy-label);
+  }
+  /* Scrolls with the list; while searching it stays, over the results. */
+  .bar { padding: 0 8px 0 20px; }
+  .bar[data-queue] { position: sticky; top: 0; z-index: 3; background: var(--happy-bg-grouped); }
+  .searchRow { position: sticky; top: 0; z-index: 3; height: var(--happy-bar-height); padding: 0 12px 0 16px; background: var(--happy-bg-grouped); }
+  .textButton { height: 44px; font-size: var(--happy-text-body); }
+  .slot[data-pinned] { background: var(--happy-bg-grouped); }
+  .optionsButton { --ib-size: 38px; --ib-color: var(--happy-accent); }
+  .chips { box-sizing: border-box; height: 34px; padding: 0 16px 12px; }
+  .list { padding: 0 0 24px; }
   .placeholder { margin: 0; }
   .more { padding: 12px 32px; }
   .groupHeader { padding-bottom: 4px; }
+  .groupHeader .headerActions { right: 56px; }
   .groupHeader > div { padding: 0 16px; }
 
   .row { padding: 0 16px; }
@@ -401,7 +386,8 @@
   /* The menu's "⋯" (shown while it is open) sits centred, where the time is hidden. */
   .rowActions { top: 50%; transform: translateY(-50%); }
   .row[data-selected] .rowLink { --row-bg: color-mix(in srgb, var(--happy-accent) 14%, var(--happy-surface)); }
-  .selectionBar { padding: 10px 16px calc(10px + env(safe-area-inset-bottom)); }
+  /* Takes the bottom bar's place, which keeps the safe area below it. */
+  .selectionBar { order: 1; box-sizing: border-box; height: var(--happy-places-height); padding: 0 16px; background: var(--happy-bg-grouped); }
   .selectionCount { font-size: var(--happy-text-body); }
 }
 

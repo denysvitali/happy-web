@@ -19,7 +19,7 @@ async function open(page: Page, folders: FolderDoc | null = FLEET_FOLDERS) {
 }
 
 async function archivedMode(page: Page, mode: string) {
-  await page.getByRole("button", { name: "Filter sessions" }).click();
+  await page.getByRole("button", { name: "List options" }).click();
   await page.getByRole("menuitem", { name: mode, exact: true }).click();
   await page.keyboard.press("Escape");
 }

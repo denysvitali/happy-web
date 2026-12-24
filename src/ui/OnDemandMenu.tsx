@@ -7,6 +7,8 @@ interface Props extends Omit<MenuProps, "children" | "opened" | "defaultOpened" 
   target: ReactElement<HTMLAttributes<HTMLElement> & RefAttributes<HTMLElement>>;
   opened?: boolean | undefined;
   onChange?: ((opened: boolean) => void) | undefined;
+  /** The target is a plain button for now, without a menu. */
+  disabled?: boolean;
   /** The dropdown's content; rendered only while the menu is open. */
   children: ReactNode;
 }
@@ -17,10 +19,15 @@ interface Props extends Omit<MenuProps, "children" | "opened" | "defaultOpened" 
  * together cost more than the list row they sit in, so menus that repeat per
  * row use this.
  */
-export function OnDemandMenu({ target, opened, onChange, children, ...menu }: Props) {
+export function OnDemandMenu({ target, opened, onChange, disabled = false, children, ...menu }: Props) {
   const [open, setOpen] = useUncontrolled({ value: opened, defaultValue: false, onChange });
   const [clicked, setClicked] = useState(false);
   const [mounted, setMounted] = useState(open);
+  if (disabled && (mounted || clicked)) {
+    setMounted(false);
+    setClicked(false);
+  }
+  if (disabled) return target;
   if (open && !mounted) setMounted(true);
   if (!mounted)
     return cloneElement(target, {

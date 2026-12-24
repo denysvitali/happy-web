@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { demoRecords, opsRecords } from "../src/components/chat/fixtures";
-import { createMock, linkAndOpen, MOCK_SERVER, watchCsp } from "./mock";
+import { createMock, linkAndOpen, MOCK_SERVER, watchCsp, listOption } from "./mock";
 
 async function open(page: import("@playwright/test").Page) {
   const mock = createMock();
@@ -56,7 +56,7 @@ test("palette runs actions: settings sheet and theme toggle", async ({
   page,
 }) => {
   await open(page);
-  await page.getByRole("button", { name: "Command palette" }).click();
+  await listOption(page, /Command palette/);
   const input = page.getByRole("combobox");
   await input.fill("settings");
   await page.keyboard.press("Enter");
@@ -134,9 +134,9 @@ test("overview previews requests and follows Inbox questions through a reply", a
   await home.getByRole("link", { name: /Should the daemon reconnect/ }).click();
   await expect(page).toHaveURL(/#\/inbox\/r4\/i-sleep$/);
   const views = page.getByRole("group", { name: "Session views" });
-  await expect(views.getByRole("button", { name: "Needs you 4" })).toBeVisible();
+  await expect(views.getByRole("button", { name: /^Home, 4 need you/ })).toBeVisible();
   await page.getByRole("button", { name: "Wait for the network" }).click();
-  await expect(views.getByRole("button", { name: "Needs you 3" })).toBeVisible();
+  await expect(views.getByRole("button", { name: /^Home, 3 need you/ })).toBeVisible();
   await page.getByRole("link", { name: "Happy overview" }).click();
   await expect(home.getByRole("button", { name: "Needs you 3" })).toBeVisible();
   await expect(home.getByText(/Should the daemon reconnect/)).toHaveCount(0);
@@ -151,10 +151,10 @@ test("phone focus views reach hidden sessions and preserve folder collapse", asy
   const target = list.getByRole("link", { name: /Phone push navigation/ });
   await folder.click();
   await expect(target).toHaveCount(0);
-  await page.getByRole("button", { name: "Needs you 4" }).click();
+  await listOption(page, /^Needs you/);
   await expect(list.getByRole("link")).toHaveCount(4);
   await expect(target).toHaveAttribute("href", "#/inbox/r5/i-push");
-  await page.getByRole("button", { name: "All", exact: true }).click();
+  await page.getByRole("button", { name: "Show all sessions" }).click();
   await expect(folder).toHaveAttribute("aria-expanded", "false");
   await expect(target).toHaveCount(0);
   await list.getByRole("link", { name: /Fix flaky login/ }).click();
@@ -197,11 +197,12 @@ test("unread session counts follow read state, independently of outstanding requ
   );
   await linkAndOpen(page, mock);
   const sidebar = page.getByRole("complementary");
-  await sidebar.getByRole("button", { name: "Unread 2" }).click();
+  await expect(sidebar.getByRole("button", { name: "Home, 4 need you, 2 unread" })).toBeVisible();
+  await listOption(page, /^Unread/);
   const list = sidebar.getByRole("navigation", { name: "Sessions" });
   await expect(list.getByRole("link")).toHaveCount(2);
   await list.getByRole("link", { name: /Fix flaky login/ }).click();
-  await expect(sidebar.getByRole("button", { name: "Unread 1" })).toHaveAttribute("aria-pressed", "true");
+  await expect(sidebar.getByRole("heading", { name: "Unread" })).toBeVisible();
   await expect(list.getByRole("link")).toHaveCount(1);
-  await expect(sidebar.getByRole("button", { name: "Needs you 4" })).toBeVisible();
+  await expect(sidebar.getByRole("button", { name: "Home, 4 need you, 1 unread" })).toBeVisible();
 });
