@@ -15,6 +15,8 @@ export interface Attachment {
   mime: "image/png" | "image/jpeg";
   /** Base64 payload of the Anthropic `image` block. */
   data: string;
+  width: number;
+  height: number;
 }
 
 const toBase64 = (blob: Blob) =>
@@ -45,7 +47,7 @@ export async function prepareImage(file: Blob): Promise<Attachment> {
     if (scale === 1 && SEND_AS_IS.has(file.type) && file.size * 1.37 < MAX_IMAGE_BASE64) {
       const data = await toBase64(file);
       const mime = file.type as Attachment["mime"];
-      return { url: `data:${mime};base64,${data}`, mime, data };
+      return { url: `data:${mime};base64,${data}`, mime, data, width, height };
     }
     const canvas = document.createElement("canvas");
     canvas.width = Math.max(1, Math.round(width * scale));
@@ -59,7 +61,7 @@ export async function prepareImage(file: Blob): Promise<Attachment> {
       const data = await toBase64(await encode(canvas, "image/jpeg", q));
       if (data.length <= MAX_IMAGE_BASE64 || q < 0.4) {
         if (data.length > MAX_IMAGE_BASE64) throw new Error("Image is too large to send");
-        return { url: `data:image/jpeg;base64,${data}`, mime: "image/jpeg", data };
+        return { url: `data:image/jpeg;base64,${data}`, mime: "image/jpeg", data, width: canvas.width, height: canvas.height };
       }
     }
   } finally {

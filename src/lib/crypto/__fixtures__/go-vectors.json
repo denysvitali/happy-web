@@ -1,11 +1,17 @@
 {
   "base64UrlSample": "-__-AAE",
   "base64UrlSampleHex": "fbfffe0001",
+  "compressedDataKeyCiphertextB64": "ALWaZv8zd9XuyA0M7Dbzq7B5iOF1nHO9cCMQl1kqlCaesEo5++zh5PT244KiAqE3EAjSml9IobQG5r2JrRAsrM9pntw9Bx/NdeLrSJiiLRQQUKj1CMao8Y1LsA==",
+  "compressedLegacyCiphertextB64": "q07YrVdyByGkYVnCekUuCQEZDgYJ4cdTaN7dAzXnZBqaeNVkVOdG78v22DoortgToMWxXxn1TwfwU9xRtRsBPT6oNmoqW2L9zSs2PsajmgmhCZbAuEpZuvb2Pwf+78fI/4z2J5qC",
   "contentPublicKeyHex": "38171c982d63ce12be72dbdc92fd19aa000098e6c863793aee4523074e2ad840",
   "contentSeedHex": "f1499e1e8eda11cace499ecb9a45b1a597303b8ce444cfffd634962cf254e50f",
-  "dataKeyCiphertextB64": "AJorqSjRgIGO6WXobbEkTZeQbensWq7ZksPUs7tC3NsgUzizfff4qFgSOJsd600iAEK1pg/E7cFmeOpBQO34rwqB2fr8lV8aw0IiHNJVduLj/6qClZVQ/FN4",
+  "dataKeyCiphertextB64": "AA2dIKWQ/V3WWWR/IGnkFC8o4PgJBZy2RfJCUXpmKXML3s78+L9/fjCbCnsAzS4EkpVT8GTLuCjBpfWXfW/RqlpSk1IGZshbDBTVWR51ihG5zebGvskXNQcv",
   "dataKeyHex": "a0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebf",
-  "legacyCiphertextB64": "iDWuxDEV9pI9mmygvaxVCwUqRU3kWxqBBvOti2mXtQh4Mb2ki9XzzJKS2LQHHIowgo3MUKPsyCRNcm2Nmd+9gzrCjLN02tf+Jg/B+WRQQk3NnH9Y6o2Indw/gbragAdu/xr16RA=",
+  "legacyCiphertextB64": "UR9bT3sMqylh5n9H7PL2DYGCZtvYqmdQnXVMjCn3Na0ia4gb2N4iVNvw5vZi51s6FXbBRuVoAVlHgZgjIOqyzwzT4i5xPc2Z9HzMI8Z1wnD7p+pXt7UXdE2Pfioi87BEkLay95c=",
+  "longPayload": {
+    "role": "agent",
+    "text": "héllo ✓ héllo ✓ héllo ✓ héllo ✓ héllo ✓ héllo ✓ héllo ✓ héllo ✓ héllo ✓ héllo ✓ héllo ✓ héllo ✓ héllo ✓ héllo ✓ héllo ✓ héllo ✓ héllo ✓ héllo ✓ héllo ✓ héllo ✓ héllo ✓ héllo ✓ héllo ✓ héllo ✓ héllo ✓ héllo ✓ héllo ✓ héllo ✓ héllo ✓ héllo ✓ héllo ✓ héllo ✓ héllo ✓ héllo ✓ héllo ✓ héllo ✓ héllo ✓ héllo ✓ héllo ✓ héllo ✓ héllo ✓ héllo ✓ héllo ✓ héllo ✓ héllo ✓ héllo ✓ héllo ✓ héllo ✓ héllo ✓ héllo ✓ héllo ✓ héllo ✓ héllo ✓ héllo ✓ héllo ✓ héllo ✓ héllo ✓ héllo ✓ héllo ✓ héllo ✓ héllo ✓ héllo ✓ héllo ✓ héllo ✓ héllo ✓ héllo ✓ héllo ✓ héllo ✓ héllo ✓ héllo ✓ héllo ✓ héllo ✓ héllo ✓ héllo ✓ héllo ✓ héllo ✓ héllo ✓ héllo ✓ héllo ✓ héllo ✓ héllo ✓ héllo ✓ héllo ✓ héllo ✓ héllo ✓ héllo ✓ héllo ✓ héllo ✓ héllo ✓ héllo ✓ héllo ✓ héllo ✓ héllo ✓ héllo ✓ héllo ✓ héllo ✓ héllo ✓ héllo ✓ héllo ✓ héllo ✓ héllo ✓ héllo ✓ héllo ✓ héllo ✓ héllo ✓ héllo ✓ héllo ✓ héllo ✓ héllo ✓ héllo ✓ héllo ✓ héllo ✓ héllo ✓ héllo ✓ héllo ✓ héllo ✓ héllo ✓ héllo ✓ héllo ✓ héllo ✓ héllo ✓ héllo ✓ héllo ✓ héllo ✓ héllo ✓ héllo ✓ héllo ✓ héllo ✓ héllo ✓ héllo ✓ héllo ✓ héllo ✓ héllo ✓ héllo ✓ héllo ✓ héllo ✓ héllo ✓ héllo ✓ héllo ✓ héllo ✓ héllo ✓ héllo ✓ héllo ✓ héllo ✓ héllo ✓ héllo ✓ héllo ✓ héllo ✓ héllo ✓ héllo ✓ héllo ✓ héllo ✓ héllo ✓ héllo ✓ héllo ✓ héllo ✓ héllo ✓ héllo ✓ héllo ✓ héllo ✓ héllo ✓ héllo ✓ héllo ✓ héllo ✓ héllo ✓ héllo ✓ héllo ✓ héllo ✓ héllo ✓ héllo ✓ héllo ✓ héllo ✓ héllo ✓ héllo ✓ héllo ✓ héllo ✓ héllo ✓ héllo ✓ héllo ✓ héllo ✓ héllo ✓ héllo ✓ héllo ✓ héllo ✓ héllo ✓ héllo ✓ héllo ✓ héllo ✓ héllo ✓ héllo ✓ héllo ✓ héllo ✓ héllo ✓ héllo ✓ héllo ✓ héllo ✓ héllo ✓ héllo ✓ héllo ✓ héllo ✓ "
+  },
   "masterSecretHex": "0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f20",
   "payload": {
     "content": {
@@ -14,5 +20,5 @@
     },
     "role": "user"
   },
-  "wrappedDataKeyB64": "AIVfgcYT3/4cxfdEXyKjpPkbVVP0lR68Y9mX5iv2lIYOgHT8mrBSRl8YX09yL+hZaFPPbKPRoBzZDaRwmSi1uTwVpRizIILGwwIPvM/LLku12gW3Wlu7OW6goKcjs3h0jC/VhHsjiZq+"
+  "wrappedDataKeyB64": "APs+IDfsmsYxFFPcyEUSmT3tsqZ/+pckDt0pb1nEwvU7+9r0lOX93/cVwG+vZh6ySkeCnLyilNwAWr3Gv1v9B0fK0pvw3JYynkdrVlG4CX6d/67cX8ZDA3v+eWgG2XvtOqH1RCdOr9KL"
 }

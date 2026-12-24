@@ -117,7 +117,8 @@ Then open the Happy app → **Settings → Account → Link New Device** and sca
   token, and a running daemon registers it again.
 - **Storage.** The master secret and token live in IndexedDB only, never in URLs,
   `localStorage` or logs. The same database caches the session list as the server's
-  ciphertext rows (never decrypted data). **Forget this device** deletes the database.
+  ciphertext rows (never decrypted data); a second one holds up to 100 MB of image ciphertext.
+  **Forget this device** deletes both.
 - **CSP** (meta tag): `default-src 'self'`, `script-src 'self'`, `style-src 'self'`,
   `connect-src` limited to `https:`/`wss:` and narrowed at startup to the configured server
   origin. No inline scripts or styles, no CDNs, no analytics. Mantine runs without runtime

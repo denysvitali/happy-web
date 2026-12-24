@@ -10,6 +10,7 @@ import {
   addMessages,
   addPending,
   addPreview,
+  extendPreview,
   ChatViewer,
   clearPreviews,
   emptyChat,
@@ -46,8 +47,9 @@ export type OutgoingImage = ImageData;
 /** The decrypted user record `send()` writes. Plain text keeps the legacy
  * single-block shape (the daemon special-cases it for slash commands); with
  * images the content becomes a block array the daemon forwards verbatim to
- * the agent (as happy_flutter sends it). */
-export function userRecord(text: string, opts?: SendOptions, images: readonly OutgoingImage[] = []) {
+ * the agent (as happy_flutter sends it). `blobs` names the images that were
+ * stored apart, by index. */
+export function userRecord(text: string, opts?: SendOptions, images: readonly OutgoingImage[] = [], blobs: readonly (string | undefined)[] = []) {
   const meta: Record<string, unknown> = { sentFrom: "web" };
   if (opts) {
     meta.permissionMode = opts.permissionMode;
@@ -58,8 +60,20 @@ export function userRecord(text: string, opts?: SendOptions, images: readonly Ou
   }
   if (images.length === 0) return { role: "user", content: { type: "text", text }, meta };
   const content: object[] = text.trim() ? [{ type: "text", text }] : [];
-  for (const i of images) content.push({ type: "image", source: { type: "base64", media_type: i.mime, data: i.data } });
+  for (const [i, { mime, data }] of images.entries()) {
+    const url = blobs[i];
+    content.push({ type: "image", source: url ? { type: "happy-blob", media_type: mime, url } : { type: "base64", media_type: mime, data } });
+  }
   return { role: "user", content, meta };
+}
+
+/** What an agent that reads the compact formats allows (happy-cli-go
+ * docs/operations/compact-wire.md). */
+export interface CompactWire {
+  /** Asked per message: a restarted agent may be newer, or older. */
+  enabled(): boolean;
+  /** Stores images apart; undefined for each that has to go inline. */
+  upload(images: readonly OutgoingImage[]): Promise<(string | undefined)[]>;
 }
 
 export class ChatStore {
@@ -72,6 +86,7 @@ export class ChatStore {
   /** Context windows Claude reported per model (`result.modelUsage`). */
   readonly windows = new Store<Record<string, number>>({});
   private chain: Promise<void> = Promise.resolve();
+  private live: Promise<void> = Promise.resolve();
   private loaded = false;
   /** Oldest after_seq of the initial window; undefined until open(). */
   private start: number | undefined;
@@ -89,6 +104,7 @@ export class ChatStore {
     private readonly cipher: Cipher,
     /** Writes images into the session, returning their paths. */
     private readonly storeImages: (images: readonly OutgoingImage[]) => Promise<string[]>,
+    private readonly compact?: CompactWire,
   ) {}
 
   private serial(fn: () => Promise<void>): Promise<void> {
@@ -239,45 +255,52 @@ export class ChatStore {
     return this.fill("chat.catch_up");
   }
 
-  /** Socket `new-message`; a seq gap triggers an HTTP catch-up. */
-  async onSocketMessage(row: MessageRow): Promise<void> {
-    if (this.start === undefined) return;
-    this.apply(await this.decryptRows([row]));
-    if (row.seq === this.forward + 1) this.forward = row.seq;
-    else if (row.seq > this.forward && !this.gapQueued) {
-      this.gapQueued = true;
-      void this.fill("chat.catch_up", true);
-    }
+  /** Applies live packets in the order they arrived, however long each took to
+   * open: a delta must follow its snapshot, and a final row its previews. */
+  private inOrder<T>(opened: Promise<T>, apply: (v: T) => void): Promise<void> {
+    const done = this.live.then(async () => apply(await opened));
+    this.live = done.catch(() => undefined);
+    return done;
   }
 
-  /** Ephemeral `message-stream`: Codex `model-output` and ACP/OpenCode `message` snapshots. */
-  async onStream(message: string): Promise<void> {
-    let rec: unknown;
-    try {
-      rec = await this.cipher.decrypt(message);
-    } catch {
-      return;
-    }
-    const r = rec as { role?: unknown; content?: { type?: unknown; data?: Record<string, unknown> } };
-    const d = r.content?.data;
-    if (r.role !== "agent" || !d) return;
+  /** Socket `new-message`; a seq gap triggers an HTTP catch-up. */
+  onSocketMessage(row: MessageRow): Promise<void> {
+    if (this.start === undefined) return Promise.resolve();
+    return this.inOrder(this.decryptRows([row]), (msgs) => {
+      this.apply(msgs);
+      if (row.seq === this.forward + 1) this.forward = row.seq;
+      else if (row.seq > this.forward && !this.gapQueued) {
+        this.gapQueued = true;
+        void this.fill("chat.catch_up", true);
+      }
+    });
+  }
+
+  /** Ephemeral `message-stream`: Codex `model-output` and ACP/OpenCode `message`
+   * bodies, each the full text so far or (`n`, `delta`) what follows the last one. */
+  onStream(message: string): Promise<void> {
+    return this.inOrder(this.cipher.decrypt(message).catch(() => undefined), (rec) => this.preview(rec));
+  }
+
+  private preview(rec: unknown): void {
+    const r = rec as { role?: unknown; content?: { type?: unknown; data?: Record<string, unknown> } } | undefined;
+    const d = r?.content?.data;
+    if (r?.role !== "agent" || !d) return;
     const ctype = r.content?.type;
+    const parent = typeof d.parentToolUseId === "string" ? d.parentToolUseId : undefined;
+    const show = (streamId: string, text: unknown) => {
+      const n = Number.isSafeInteger(d.n) ? (d.n as number) : undefined;
+      const at = Date.now();
+      if (typeof text === "string") this.state.update((s) => addPreview(s, { streamId, text, parent, at, n }));
+      else if (typeof d.delta === "string" && n !== undefined) this.state.update((s) => extendPreview(s, streamId, n, d.delta as string, at));
+    };
     if (ctype === "codex" && d.type === "model-output") {
-      if (d.isStreaming !== true || typeof d.streamId !== "string" || typeof d.fullText !== "string") return;
+      if (d.isStreaming !== true || typeof d.streamId !== "string") return;
       if (d.streamId.length < 1 || d.streamId.length > 128) return;
-      const parent = typeof d.parentToolUseId === "string" ? d.parentToolUseId : undefined;
-      this.state.update((s) => addPreview(s, { streamId: d.streamId as string, text: d.fullText as string, parent, at: Date.now() }));
-      return;
-    }
-    if (ctype === "acp" || ctype === "opencode") {
-      if (d.type === "turn-complete") {
-        this.state.update(clearPreviews);
-        return;
-      }
-      if (d.type === "message" && typeof d.message === "string") {
-        const parent = typeof d.parentToolUseId === "string" ? d.parentToolUseId : undefined;
-        this.state.update((s) => addPreview(s, { streamId: acpPreviewId(parent), text: d.message as string, parent, at: Date.now() }));
-      }
+      show(d.streamId, d.fullText);
+    } else if (ctype === "acp" || ctype === "opencode") {
+      if (d.type === "turn-complete") this.state.update(clearPreviews);
+      else if (d.type === "message") show(acpPreviewId(parent), d.message);
     }
   }
 
@@ -291,9 +314,11 @@ export class ChatStore {
         "chat.send",
         { attributes: { "happy.component": "chat", "happy.session.id": this.sessionId, "happy.chat.images": images.length } },
         async (span) => {
-          let content = await this.cipher.encrypt(userRecord(text, opts, images));
+          const compact = this.compact?.enabled() ?? false;
+          const blobs = compact && images.length ? await this.compact!.upload(images) : [];
+          let content = await this.cipher.encrypt(userRecord(text, opts, images, blobs), compact);
           if (content.length > MAX_MESSAGE_CONTENT && images.length) {
-            content = await this.cipher.encrypt(userRecord(withImageFiles(text, await this.storeImages(images)), opts));
+            content = await this.cipher.encrypt(userRecord(withImageFiles(text, await this.storeImages(images)), opts), compact);
           }
           if (content.length > MAX_MESSAGE_CONTENT) throw new Error("This message is too long to send");
           await this.api.sendMessage(this.sessionId, content, localId, span.context);

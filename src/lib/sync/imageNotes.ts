@@ -12,6 +12,9 @@ const NOTE = new RegExp(String.raw`^\[Image attached by the user, open this file
 export interface ImageData {
   mime: string;
   data: string;
+  /** Pixels, when known. */
+  width?: number;
+  height?: number;
 }
 
 export function withImageFiles(text: string, paths: readonly string[]): string {

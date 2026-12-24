@@ -1,6 +1,6 @@
 import { z } from "zod/mini";
 import type { SpanContext } from "../trace/tracer";
-import { HttpError, READ_RETRY_AFTER_MS, requestJson, type RequestOptions } from "./http";
+import { DEFAULT_HTTP_TIMEOUT_MS, HttpError, READ_RETRY_AFTER_MS, requestBytes, requestJson, type RequestOptions } from "./http";
 import {
   accountSettingsResponse,
   activeSessionsResponse,
@@ -25,7 +25,7 @@ export const MESSAGE_PAGE_BYTES = 256 * 1024;
 
 /** Pages per batched read: a slow link still shows the first ones early. */
 const QUERY_BATCH = 25;
-/** How long a server without the /v3/query routes is not asked again. */
+/** How long a server without the /v3/query or blob routes is not asked again. */
 const QUERY_RETRY_MS = 60 * 60_000;
 
 /** One GET /v3 page: messages strictly after `afterSeq`. */
@@ -53,6 +53,7 @@ export class ApiClient {
   /** Whether the server has answered a /v3/query route; background reads find out. */
   private queryKnown = false;
   private queryOffUntil = 0;
+  private blobsOffUntil = 0;
 
   /** A read with its parameters in the body (POST /v3/query/…): browsers cache
    * a CORS preflight per URL, so a cursor in the URL would cost a round trip
@@ -215,6 +216,32 @@ export class ApiClient {
       body: { messages: [{ content, localId }] },
       traceParent,
     });
+  }
+
+  /** One image blob's ciphertext (lib/sync/blobs.ts). A fixed URL, so
+   * browsers reuse one CORS preflight for all of them. */
+  async getBlob(sessionId: string, id: string, signal?: AbortSignal): Promise<Uint8Array> {
+    const blob = await requestBytes(this.baseUrl, "/v3/query/blob", { method: "POST", token: this.token, body: { sessionId, id }, signal, retries: 1 });
+    return blob ?? new Uint8Array();
+  }
+
+  /** Stores an image blob under its hash; idempotent. Throws at once while the
+   * server is known to lack the route. */
+  async putBlob(sessionId: string, id: string, blob: Uint8Array): Promise<void> {
+    if (Date.now() < this.blobsOffUntil) throw new Error("This server does not store images");
+    try {
+      await requestBytes(this.baseUrl, `/v3/sessions/${encodeURIComponent(sessionId)}/blobs/${id}`, {
+        method: "PUT",
+        token: this.token,
+        body: blob,
+        retries: 1,
+        // No answer comes before the last byte is up: allow for ~200 kbit/s.
+        timeoutMs: DEFAULT_HTTP_TIMEOUT_MS + blob.length / 25,
+      });
+    } catch (e) {
+      if (e instanceof HttpError && [404, 405, 501].includes(e.status)) this.blobsOffUntil = Date.now() + QUERY_RETRY_MS;
+      throw e;
+    }
   }
 
   archiveSession(sessionId: string, archived: boolean) {

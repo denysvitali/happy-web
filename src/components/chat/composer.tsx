@@ -98,7 +98,7 @@ export function Composer({
   const stoppable = canAbort && !!onAbort;
   const send = () => {
     if (!ready || draft.state.get().pending) return;
-    onSend(text.trim(), images.map(({ mime, data }) => ({ mime, data })));
+    onSend(text.trim(), images);
     edit("");
     if (images.length) draft.clear();
   };

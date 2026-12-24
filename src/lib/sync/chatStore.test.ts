@@ -235,3 +235,84 @@ describe("ChatStore images", () => {
     expect(sent).toEqual([]);
   });
 });
+
+describe("ChatStore compact wire", () => {
+  const image = { mime: "image/png", data: "A".repeat(MAX_MESSAGE_CONTENT) };
+  const uri = `happy-blob:${"ab".repeat(32)}?mime=image%2Fpng&bytes=5`;
+
+  it("compresses and references images only while the agent reads that", async () => {
+    let wire = true;
+    const sent: { compact: boolean; content: unknown }[] = [];
+    const api = {
+      getMessages: async () => ({ messages: [], hasMore: false }),
+      sendMessage: async (_id: string, content: string) => void sent.push(JSON.parse(content) as (typeof sent)[number]),
+    } as unknown as ApiClient;
+    const enc = { encrypt: async (v: { content: unknown }, compact = false) => JSON.stringify({ compact, content: v.content }) } as unknown as Cipher;
+    const upload = vi.fn(async (images: readonly unknown[]) => images.map(() => uri as string | undefined));
+    const chat = new ChatStore("s", api, enc, async () => ["/tmp/happy-image-a1/image-1.png"], { enabled: () => wire, upload });
+    await chat.send("look", undefined, [image]);
+    expect(sent[0]).toEqual({ compact: true, content: [{ type: "text", text: "look" }, { type: "image", source: { type: "happy-blob", media_type: "image/png", url: uri } }] });
+
+    // The upload failed: too big for inline, so it goes into the session as before.
+    upload.mockResolvedValueOnce([undefined]);
+    await chat.send("look", undefined, [image]);
+    expect(sent[1]).toMatchObject({ compact: true, content: { type: "text", text: expect.stringContaining("happy-image-a1") as string } });
+
+    wire = false;
+    await chat.send("look", undefined, [{ ...image, data: "AAAA" }]);
+    expect(sent[2]).toMatchObject({ compact: false, content: [{ type: "text" }, { source: { type: "base64", data: "AAAA" } }] });
+    expect(upload).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("ChatStore live previews", () => {
+  /** Opens packets after `delay` ms, as a slow inflate would. */
+  const slow = { decrypt: async (s: string) => {
+    const { delay, rec } = JSON.parse(s) as { delay: number; rec: unknown };
+    await new Promise((r) => setTimeout(r, delay));
+    return rec;
+  } } as unknown as Cipher;
+  const packet = (type: string, data: object, delay = 0) => JSON.stringify({ delay, rec: { role: "agent", content: { type, data } } });
+  const codex = (data: object, delay = 0) => packet("codex", { type: "model-output", isStreaming: true, streamId: "a", ...data }, delay);
+  const acp = (data: object) => packet("acp", { type: "message", ...data });
+  const create = () => new ChatStore("s", { getMessages: async () => ({ messages: [], hasMore: false }) } as unknown as ApiClient, slow, noImages);
+  const shown = (c: ChatStore) => [...c.state.get().previews.values()].map((p) => p.text);
+
+  it("appends deltas in arrival order even when the snapshot opens last", async () => {
+    const chat = create();
+    await Promise.all([chat.onStream(codex({ n: 4, fullText: "Hel" }, 30)), chat.onStream(codex({ n: 5, delta: "lo" })), chat.onStream(codex({ n: 6, delta: " you" }))]);
+    expect(shown(chat)).toEqual(["Hello you"]);
+  });
+
+  it("ignores deltas after a gap until the next snapshot, which always replaces", async () => {
+    const chat = create();
+    await chat.onStream(codex({ n: 2, delta: "lost start" }));
+    expect(shown(chat)).toEqual([]);
+    for (const d of [{ n: 3, fullText: "one two" }, { n: 5, delta: " four" }, { n: 6, delta: " five" }]) await chat.onStream(codex(d));
+    expect(shown(chat)).toEqual(["one two"]);
+    await chat.onStream(codex({ n: 7, fullText: "short" }));
+    await chat.onStream(codex({ n: 8, delta: "er" }));
+    expect(shown(chat)).toEqual(["shorter"]);
+  });
+
+  it("keeps ACP streams apart by parent and still takes plain snapshots", async () => {
+    const chat = create();
+    await chat.onStream(acp({ n: 1, message: "main" }));
+    await chat.onStream(acp({ n: 1, message: "child", parentToolUseId: "t1" }));
+    await chat.onStream(acp({ n: 2, delta: "!", parentToolUseId: "t1" }));
+    await chat.onStream(acp({ n: 2, delta: "?" }));
+    expect(shown(chat)).toEqual(["main?", "child!"]);
+    await chat.onStream(packet("acp", { type: "turn-complete" }));
+    await chat.onStream(acp({ message: "ab" }));
+    await chat.onStream(acp({ message: "a" }));
+    expect(shown(chat)).toEqual(["ab"]);
+  });
+
+  it("does not bring a preview back after its final row", async () => {
+    const chat = create();
+    await chat.open(0);
+    const final = { id: "m1", seq: 1, localId: null, createdAt: 1, content: packet("acp", { type: "message", message: "done" }) };
+    await Promise.all([chat.onStream(packet("acp", { type: "message", n: 1, message: "do" }, 30)), chat.onSocketMessage(final)]);
+    expect(shown(chat)).toEqual([]);
+  });
+});

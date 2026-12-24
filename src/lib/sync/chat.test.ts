@@ -92,11 +92,7 @@ describe("stream previews", () => {
   });
 
   it("streams ACP/OpenCode previews, resets on durable flush, and clears on turn-complete", async () => {
-    const cipher: Cipher = {
-      variant: "legacy",
-      encrypt: async (v) => JSON.stringify(v),
-      decrypt: async (s) => JSON.parse(s),
-    };
+    const cipher = { decrypt: async (s: string) => JSON.parse(s) as unknown } as unknown as Cipher;
     const store = new ChatStore("s1", {} as ApiClient, cipher, async () => []);
 
     await store.onStream(JSON.stringify({ role: "agent", content: { type: "acp", data: { type: "message", message: "Checking " } } }));

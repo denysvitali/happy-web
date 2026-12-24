@@ -2,9 +2,11 @@
 //
 // - Legacy:   nonce(24) || secretbox(json)                (NaCl secretbox)
 // - Data key: 0x00 || nonce(12) || AES-256-GCM(json)||tag  (WebCrypto)
+// - Plaintext may be compressed (compress.ts).
 // - Box:      ephemeralPub(32) || nonce(24) || box(msg)   (NaCl box)
 import nacl from "tweetnacl";
 import { concatBytes } from "./base64";
+import { COMPRESSED, inflate } from "./compress";
 
 /** Matches cryptoutil.maxDecodedJSONBytes: refuse to parse huge plaintexts. */
 export const MAX_DECODED_JSON_BYTES = 4 * 1024 * 1024;
@@ -25,6 +27,13 @@ function parseBoundedJson(plain: Uint8Array): unknown {
   return JSON.parse(dec.decode(plain));
 }
 
+/** Decodes a message plaintext: JSON, or compressed JSON (compress.ts). */
+export async function parsePlain(plain: Uint8Array): Promise<unknown> {
+  return parseBoundedJson(plain[0] === COMPRESSED ? await inflate(plain.subarray(1), MAX_DECODED_JSON_BYTES) : plain);
+}
+
+export const jsonBytes = (value: unknown): Uint8Array => enc.encode(JSON.stringify(value));
+
 // ---- Legacy (NaCl secretbox) ------------------------------------------------
 
 export function encryptLegacyBytes(plain: Uint8Array, key: Uint8Array): Uint8Array {
@@ -40,9 +49,10 @@ export function decryptLegacyBytes(data: Uint8Array, key: Uint8Array): Uint8Arra
 }
 
 export function encryptLegacyJson(value: unknown, key: Uint8Array): Uint8Array {
-  return encryptLegacyBytes(enc.encode(JSON.stringify(value)), key);
+  return encryptLegacyBytes(jsonBytes(value), key);
 }
 
+/** For the account's own documents, which are never compressed; so it stays synchronous. */
 export function decryptLegacyJson(data: Uint8Array, key: Uint8Array): unknown {
   return parseBoundedJson(decryptLegacyBytes(data, key));
 }
@@ -57,9 +67,12 @@ export async function importAesKey(raw: Uint8Array): Promise<CryptoKey> {
   return crypto.subtle.importKey("raw", raw as BufferSource, "AES-GCM", false, ["encrypt", "decrypt"]);
 }
 
-export async function encryptDataKeyJson(value: unknown, key: CryptoKey): Promise<Uint8Array> {
+export function encryptDataKeyJson(value: unknown, key: CryptoKey): Promise<Uint8Array> {
+  return encryptDataKeyBytes(jsonBytes(value), key);
+}
+
+export async function encryptDataKeyBytes(plain: Uint8Array, key: CryptoKey): Promise<Uint8Array> {
   const nonce = randomBytes(GCM_NONCE);
-  const plain = enc.encode(JSON.stringify(value));
   const sealed = new Uint8Array(
     await crypto.subtle.encrypt({ name: "AES-GCM", iv: nonce as BufferSource }, key, plain as BufferSource),
   );
@@ -67,12 +80,15 @@ export async function encryptDataKeyJson(value: unknown, key: CryptoKey): Promis
 }
 
 export async function decryptDataKeyJson(data: Uint8Array, key: CryptoKey): Promise<unknown> {
+  return parsePlain(await decryptDataKeyBytes(data, key));
+}
+
+export async function decryptDataKeyBytes(data: Uint8Array, key: CryptoKey): Promise<Uint8Array> {
   if (data.length < 1 || data[0] !== 0) throw new Error("unsupported data-key payload version");
   if (data.length < 1 + GCM_NONCE) throw new Error("ciphertext too short");
   const nonce = data.subarray(1, 1 + GCM_NONCE);
   const body = data.subarray(1 + GCM_NONCE);
-  const plain = await crypto.subtle.decrypt({ name: "AES-GCM", iv: nonce as BufferSource }, key, body as BufferSource);
-  return parseBoundedJson(new Uint8Array(plain));
+  return new Uint8Array(await crypto.subtle.decrypt({ name: "AES-GCM", iv: nonce as BufferSource }, key, body as BufferSource));
 }
 
 // ---- Ephemeral NaCl box -----------------------------------------------------

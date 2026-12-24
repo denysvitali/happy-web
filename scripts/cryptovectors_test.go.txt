@@ -10,6 +10,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"os"
+	"strings"
 	"testing"
 )
 
@@ -46,6 +47,24 @@ func TestHappyWebVectors(t *testing.T) {
 		t.Fatal(err)
 	}
 	wrapped := append([]byte{0}, sealed...)
+	// Compressed plaintext (docs/operations/compact-wire.md), long enough to be worth it.
+	long := map[string]any{"role": "agent", "text": strings.Repeat("héllo ✓ ", 200)}
+	longJSON, err := json.Marshal(long)
+	if err != nil {
+		t.Fatal(err)
+	}
+	packed := Compress(longJSON)
+	if len(packed) >= len(longJSON) {
+		t.Fatal("sample did not compress")
+	}
+	legacyPacked, err := EncryptLegacy(packed, &legacyKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gcmPacked, err := EncryptDataKey(packed, dataKey)
+	if err != nil {
+		t.Fatal(err)
+	}
 	urlSample := []byte{0xfb, 0xff, 0xfe, 0x00, 0x01}
 
 	v := map[string]any{
@@ -56,6 +75,9 @@ func TestHappyWebVectors(t *testing.T) {
 		"legacyCiphertextB64": EncodeBase64(legacy),
 		"dataKeyHex":          hex.EncodeToString(dataKey),
 		"dataKeyCiphertextB64": EncodeBase64(gcm),
+		"longPayload":                   long,
+		"compressedLegacyCiphertextB64":  EncodeBase64(legacyPacked),
+		"compressedDataKeyCiphertextB64": EncodeBase64(gcmPacked),
 		"wrappedDataKeyB64":   EncodeBase64(wrapped),
 		"base64UrlSampleHex":  hex.EncodeToString(urlSample),
 		"base64UrlSample":     EncodeBase64URL(urlSample),

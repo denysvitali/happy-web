@@ -5,7 +5,7 @@ import { expect, type Locator, type Page } from "@playwright/test";
 import nacl from "tweetnacl";
 import { DEMO_IMAGE, demoAgentState, demoRecords, opsAgentState, opsRecords, opsTodos } from "../src/components/chat/fixtures";
 import { decodeBase64, encodeBase64 } from "../src/lib/crypto/base64";
-import { decryptLegacyJson, encryptDataKeyJson, encryptForPublicKey, encryptLegacyJson, importAesKey } from "../src/lib/crypto/primitives";
+import { decryptLegacyBytes, decryptLegacyJson, encryptDataKeyJson, encryptForPublicKey, encryptLegacyJson, importAesKey, parsePlain } from "../src/lib/crypto/primitives";
 import type { FolderDoc } from "../src/lib/sync/folders";
 
 export const MOCK_SERVER = "https://mock.happy.test";
@@ -175,6 +175,11 @@ export function createMock() {
     return encodeBase64(new TextEncoder().encode(JSON.stringify(env)));
   }
 
+  /** Image blobs by id; `blobMisses` answers that many reads with 404 first. */
+  const blobs = new Map<string, Buffer>();
+  const blobReads: string[] = [];
+  const state = { blobMisses: 0 };
+
   const sent: { sessionId: string; localId: string; record: unknown }[] = [];
   const rpcCalls: { method: string; params: unknown }[] = [];
   const archives: { sessionId: string; archived: boolean }[] = [];
@@ -266,8 +271,19 @@ export function createMock() {
       }
       if (m && req.method() === "POST") {
         const body = req.postDataJSON() as { messages: { content: string; localId: string }[] };
-        for (const x of body.messages) sent.push({ sessionId: m[1]!, localId: x.localId, record: dec(x.content) });
+        for (const x of body.messages) sent.push({ sessionId: m[1]!, localId: x.localId, record: await parsePlain(decryptLegacyBytes(decodeBase64(x.content), secret)) });
         return json({ messages: body.messages.map((x, i) => ({ id: `n${sent.length}-${i}`, seq: 1000 + sent.length + i, localId: x.localId, createdAt: Date.now() })) });
+      }
+      const blobId = url.pathname.match(/^\/v3\/sessions\/[^/]+\/blobs\/([0-9a-f]{64})$/)?.[1];
+      if (blobId && req.method() === "PUT") {
+        blobs.set(blobId, req.postDataBuffer()!);
+        return route.fulfill({ status: 204 });
+      }
+      if (url.pathname === "/v3/query/blob") {
+        const { id } = req.postDataJSON() as { id: string };
+        blobReads.push(id);
+        const body = state.blobMisses-- > 0 ? undefined : blobs.get(id);
+        return body ? route.fulfill({ status: 200, contentType: "application/octet-stream", body }) : route.fulfill({ status: 404, contentType: "application/json", body: '{"error":"not found"}' });
       }
       const a = url.pathname.match(/^\/v1\/sessions\/([^/]+)\/archive$/);
       if (a) {
@@ -556,7 +572,7 @@ export function createMock() {
     if (!up) await Promise.all([...links].map((l) => l.close()));
   }
 
-  return { install, bash: defaultRpc.bash!, sent, rpcCalls, archives, approvals, socketAuth: () => socketAuth, setSocketUp, enc, dec, sessions, machines, messages, secret, kv, settings };
+  return { install, bash: defaultRpc.bash!, sent, blobs, blobReads, state, rpcCalls, archives, approvals, socketAuth: () => socketAuth, setSocketUp, enc, dec, sessions, machines, messages, secret, kv, settings };
 }
 
 export function createMockWithReply(fullText: string) {

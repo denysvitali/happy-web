@@ -8,6 +8,11 @@ const num = z.catch(z.optional(z.number()), undefined);
 
 export const sessionMetadata = z.catch(
   z.object({
+    /** Compact formats its agent can read (happy-cli-go docs/operations/compact-wire.md). */
+    wire: num,
+    /** The `version` of the agent that published `wire`. */
+    wireBy: str,
+    version: str,
     path: str,
     host: str,
     name: str,

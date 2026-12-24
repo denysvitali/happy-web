@@ -1,6 +1,7 @@
 // Low-level JSON over fetch with bounded request timeouts and W3C traceparent
 // propagation. Never logs request or response bodies: they can carry tokens or
 // ciphertext.
+import { concatBytes } from "../crypto/base64";
 import type { SessionToken } from "../auth/sessionToken";
 import { normalizeApiPath, tracer, type SpanContext } from "../trace/tracer";
 
@@ -51,8 +52,9 @@ export class TimeoutError extends Error {
 }
 
 export interface RequestOptions {
-  method?: "GET" | "POST" | "DELETE";
+  method?: "GET" | "POST" | "PUT" | "DELETE";
   token?: string | SessionToken | undefined;
+  /** Sent as JSON, or as is when it is a Uint8Array. */
   body?: unknown;
   query?: Record<string, string | number | boolean | undefined>;
   signal?: AbortSignal | undefined;
@@ -96,14 +98,20 @@ function backoff(ms: number, signal: AbortSignal | undefined): Promise<void> {
 }
 
 export async function requestJson(baseUrl: string, path: string, opts: RequestOptions = {}): Promise<unknown> {
+  const body = await requestBytes(baseUrl, path, opts);
+  return body && (JSON.parse(new TextDecoder().decode(body)) as unknown);
+}
+
+/** The raw response body; null for 204. */
+export async function requestBytes(baseUrl: string, path: string, opts: RequestOptions = {}): Promise<Uint8Array | null> {
   if (typeof opts.token === "object") {
     const source = opts.token;
     const token = await source.get();
     try {
-      return await requestJson(baseUrl, path, { ...opts, token });
+      return await requestBytes(baseUrl, path, { ...opts, token });
     } catch (err) {
       if (!(err instanceof HttpError && err.status === 401) || opts.signal?.aborted) throw err;
-      return requestJson(baseUrl, path, { ...opts, token: await source.get(token) });
+      return requestBytes(baseUrl, path, { ...opts, token: await source.get(token) });
     }
   }
   const method = opts.method ?? (opts.body === undefined ? "GET" : "POST");
@@ -120,7 +128,7 @@ export async function requestJson(baseUrl: string, path: string, opts: RequestOp
   }
 }
 
-async function attempt(baseUrl: string, path: string, method: string, opts: RequestOptions, timeoutMs: number): Promise<unknown> {
+async function attempt(baseUrl: string, path: string, method: string, opts: RequestOptions, timeoutMs: number): Promise<Uint8Array | null> {
   const url = new URL(path, baseUrl);
   for (const [k, v] of Object.entries(opts.query ?? {})) {
     if (v !== undefined) url.searchParams.set(k, String(v));
@@ -141,7 +149,8 @@ async function attempt(baseUrl: string, path: string, method: string, opts: Requ
     traceparent: span.traceparent(),
   };
   if (opts.token) headers.Authorization = `Bearer ${opts.token}`;
-  if (opts.body !== undefined) headers["Content-Type"] = "application/json";
+  const raw = opts.body instanceof Uint8Array;
+  if (opts.body !== undefined) headers["Content-Type"] = raw ? "application/octet-stream" : "application/json";
 
   const ctrl = new AbortController();
   let timedOut = false;
@@ -175,7 +184,7 @@ async function attempt(baseUrl: string, path: string, method: string, opts: Requ
     const res = await fetch(url, {
       method,
       headers,
-      body: opts.body === undefined ? null : JSON.stringify(opts.body),
+      body: opts.body === undefined ? null : raw ? (opts.body as BufferSource) : JSON.stringify(opts.body),
       signal: ctrl.signal,
       keepalive: opts.keepalive ?? false,
       credentials: "omit",
@@ -201,7 +210,7 @@ async function attempt(baseUrl: string, path: string, method: string, opts: Requ
       span.recordError(err);
       throw err;
     }
-    const out = res.status === 204 ? null : (JSON.parse(await readBody(res, progress)) as unknown);
+    const out = res.status === 204 ? null : await readBody(res, progress);
     span.setOk();
     return out;
   } catch (err) {
@@ -221,16 +230,15 @@ async function attempt(baseUrl: string, path: string, method: string, opts: Requ
   }
 }
 
-/** Reads the body as text, calling `progress` on every received chunk. */
-async function readBody(res: Response, progress: () => void): Promise<string> {
-  if (!res.body) return await res.text();
+/** Reads the body, calling `progress` on every received chunk. */
+async function readBody(res: Response, progress: () => void): Promise<Uint8Array> {
+  if (!res.body) return new Uint8Array(await res.arrayBuffer());
   const reader = res.body.getReader();
-  const decoder = new TextDecoder();
-  let text = "";
+  const chunks: Uint8Array[] = [];
   for (;;) {
     const { done, value } = await reader.read();
-    if (done) return text + decoder.decode();
+    if (done) return concatBytes(...chunks);
     progress();
-    text += decoder.decode(value, { stream: true });
+    chunks.push(value);
   }
 }

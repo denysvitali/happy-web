@@ -1,9 +1,11 @@
 // Device credentials live in IndexedDB only (never localStorage, URLs or
 // logs). "Forget this device" deletes the whole database, which also holds
-// the encrypted session-list cache (src/lib/sync/listCache.ts).
+// the encrypted session-list cache (src/lib/sync/listCache.ts), and BLOB_DB.
 import type { Decrypted } from "../decrypted";
 
 const DB = "happy-web";
+/** Image ciphertext (src/lib/sync/blobCache.ts). */
+export const BLOB_DB = "happy-web-blobs";
 const STORES = ["credentials", "cache"] as const;
 export type StoreName = (typeof STORES)[number];
 const KEY = "account";
@@ -51,9 +53,15 @@ export async function saveCredentials(c: StoredCredentials): Promise<void> {
   await tx("credentials", "readwrite", (s) => s.put(c, KEY));
 }
 
-export function forgetDevice(): Promise<void> {
+export async function forgetDevice(): Promise<void> {
+  // Credentials first: without them no late download is cached again.
+  await deleteDatabase(DB);
+  await deleteDatabase(BLOB_DB);
+}
+
+function deleteDatabase(name: string): Promise<void> {
   return new Promise((resolve, reject) => {
-    const req = indexedDB.deleteDatabase(DB);
+    const req = indexedDB.deleteDatabase(name);
     req.onsuccess = () => resolve();
     req.onblocked = () => resolve();
     req.onerror = () => reject(req.error ?? new Error("indexedDB delete failed"));

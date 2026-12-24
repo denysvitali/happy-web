@@ -3,6 +3,7 @@ import nacl from "tweetnacl";
 import flutter from "./__fixtures__/flutter-vectors.json";
 import vectors from "./__fixtures__/go-vectors.json";
 import { decodeBase64, decodeBase64Url, decodeHex, encodeBase64, encodeBase64Url, encodeHex } from "./base64";
+import { compress, COMPRESSED, inflate } from "./compress";
 import { deriveAccountKeys, deriveKey, openDataEncryptionKey } from "./keys";
 import {
   decryptDataKeyJson,
@@ -177,4 +178,45 @@ describe("createCipher", () => {
     expect(legacy.variant).toBe("legacy");
     expect(await legacy.decrypt(vectors.legacyCiphertextB64)).toEqual(vectors.payload);
   });
+
+  it("opens Go-compressed payloads with both variants", async () => {
+    const { createCipher } = await import("./cipher");
+    const keys = await deriveAccountKeys(decodeHex(vectors.masterSecretHex));
+    expect(await (await createCipher(keys, vectors.wrappedDataKeyB64)).decrypt(vectors.compressedDataKeyCiphertextB64)).toEqual(vectors.longPayload);
+    expect(await (await createCipher(keys, null)).decrypt(vectors.compressedLegacyCiphertextB64)).toEqual(vectors.longPayload);
+  });
+
+  it("compresses only when asked and only when it helps", async () => {
+    const { createCipher } = await import("./cipher");
+    const keys = await deriveAccountKeys(decodeHex(vectors.masterSecretHex));
+    const text = { text: "the same words ".repeat(200) };
+    const noise = { text: encodeBase64(nacl.randomBytes(300)) + encodeHex(new Uint8Array(1)) };
+    for (const dek of [vectors.wrappedDataKeyB64, null]) {
+      const c = await createCipher(keys, dek);
+      const plain = await c.encrypt(text);
+      const small = await c.encrypt(text, true);
+      expect(small.length * 5).toBeLessThan(plain.length);
+      expect(await c.decrypt(small)).toEqual(text);
+      for (const v of [{ a: 1 }, noise]) expect(await c.decrypt(await c.encrypt(v, true))).toEqual(v);
+      const image = nacl.randomBytes(5000);
+      expect(await c.openBytes(await c.sealBytes(image))).toEqual(image);
+    }
+  });
+});
+
+describe("compressed plaintext", () => {
+  const json = (v: unknown) => new TextEncoder().encode(JSON.stringify(v));
+
+  it("leaves short and incompressible plaintexts alone", async () => {
+    for (const p of [json("x".repeat(500)), nacl.randomBytes(4000)]) expect(await compress(p)).toBe(p);
+    expect((await compress(json("x".repeat(510))))[0]).toBe(COMPRESSED);
+  });
+
+  it("rejects truncated input and stops at the size limit", async () => {
+    const packed = (await compress(json("x".repeat(100_000)))).subarray(1);
+    expect((await inflate(packed, 100_002)).length).toBe(100_002);
+    await expect(inflate(packed, 100_001)).rejects.toThrow("too large");
+    await expect(inflate(packed.subarray(0, packed.length - 3), 200_000)).rejects.toThrow();
+  });
+  // Trailing data: Node 22 lets it pass, browsers must not. e2e/blobs.spec.ts checks that.
 });

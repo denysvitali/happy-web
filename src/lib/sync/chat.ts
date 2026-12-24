@@ -30,6 +30,8 @@ export interface Preview {
   text: string;
   parent?: string | undefined;
   at: number;
+  /** Counter of the last body applied; none from agents that send only snapshots. */
+  n?: number | undefined;
 }
 
 export interface ChatState {
@@ -128,11 +130,19 @@ export function addPreview(state: ChatState, p: Preview): ChatState {
   if (state.finalStreams.has(p.streamId)) return state;
   if (!p.text || p.text.length > MAX_PREVIEW_BYTES) return state;
   const prev = state.previews.get(p.streamId);
-  if (prev && p.text.length <= prev.text.length) return state;
+  // Unnumbered snapshots may overtake each other: only a longer one is news.
+  if (prev && p.n === undefined && p.text.length <= prev.text.length) return state;
   if (!prev && state.previews.size >= MAX_PREVIEWS) return state;
   const previews = new Map(state.previews);
   previews.set(p.streamId, p);
   return { ...state, previews };
+}
+
+/** Appends a `message-stream` delta. One that does not follow the text shown is
+ * dropped; the agent sends a snapshot again within seconds. */
+export function extendPreview(state: ChatState, streamId: string, n: number, delta: string, at: number): ChatState {
+  const prev = state.previews.get(streamId);
+  return prev?.n !== undefined && n === prev.n + 1 ? addPreview(state, { ...prev, text: prev.text + delta, n, at }) : state;
 }
 
 /** A session went `ready`/stopped: previews that never finalised are stale. */

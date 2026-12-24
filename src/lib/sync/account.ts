@@ -16,7 +16,8 @@ import { createCipher, type Cipher } from "../crypto/cipher";
 import type { AccountKeys } from "../crypto/keys";
 import { Realtime, RpcError, type RealtimeStatus } from "../realtime/socket";
 import { parseAuthBegin, parseAuthStatus, type AuthAgent } from "./agentAuth";
-import { ChatStore, userRecord } from "./chatStore";
+import type { BlobRef } from "./blobRef";
+import { ChatStore, userRecord, type CompactWire } from "./chatStore";
 import {
   agentState as agentStateSchema,
   machineMetadata,
@@ -1044,7 +1045,21 @@ export class Account {
     const known = this.knownCipher(session.id);
     if (!known) throw new Error("This session isn't loaded yet; try again in a moment");
     const cipher = await known;
-    await this.api.sendMessage(session.id, await cipher.encrypt(userRecord(text)), crypto.randomUUID());
+    await this.api.sendMessage(session.id, await cipher.encrypt(userRecord(text), this.readsCompact(session.id)), crypto.randomUUID());
+  }
+
+  /** Whether the session's agent takes compressed messages and image references. */
+  private readsCompact(sessionId: string): boolean {
+    const meta = this.findSession(sessionId)?.meta;
+    // An older agent that resumes the session keeps `wire` but not `version`.
+    return (meta?.wire ?? 0) >= 1 && meta?.wireBy !== undefined && meta.wireBy === meta.version;
+  }
+
+  /** An image stored apart from its message, as a `data:` URL. */
+  async blobImage(sessionId: string, ref: BlobRef, signal?: AbortSignal): Promise<string> {
+    const [{ loadBlob }, cipher] = await Promise.all([import("./blobs"), this.knownCipher(sessionId)]);
+    if (!cipher) throw new Error("This session isn't loaded yet");
+    return loadBlob(this.api, cipher, sessionId, ref, signal);
   }
 
   /** Ref-counted; call release() when the chat view unmounts. */
@@ -1055,7 +1070,11 @@ export class Account {
       // A concurrent open may have won the await; share its store.
       entry = this.chats.get(session.id);
       if (!entry) {
-        entry = { store: new ChatStore(session.id, this.api, cipher, (images) => this.storeImages(session.id, images)), refs: 0 };
+        const compact: CompactWire = {
+          enabled: () => this.readsCompact(session.id),
+          upload: async (images) => (await import("./blobs")).uploadImages(this.api, cipher, session.id, images),
+        };
+        entry = { store: new ChatStore(session.id, this.api, cipher, (images) => this.storeImages(session.id, images), compact), refs: 0 };
         this.chats.set(session.id, entry);
         void entry.store.open(session.lastSeq);
         if (!session.agentStateLoaded) void this.loadAgentState(session.id);

@@ -1,5 +1,6 @@
 // Pure helpers for tool views: argument/result shaping, MCP names, diffs.
 // No React here so the logic stays unit-testable.
+import { imageString, imageUrl } from "@/lib/sync/blobRef";
 import { AGENT_TOOLS, TASK_TERMINAL, type Block, type ToolBlock } from "@/lib/sync/chat";
 
 export type Obj = Record<string, unknown>;
@@ -39,12 +40,14 @@ function unwrapContentBlock(b: unknown): unknown {
   return b;
 }
 
+const IMAGE_BLOCKS = new Set(["image", "input_image", "image_url"]);
+
 function blockAsText(b: unknown): string | undefined {
   const inner = unwrapContentBlock(b);
   if (typeof inner === "string") return inner;
   if (!isObj(inner)) return undefined;
   if (typeof inner.text === "string") return inner.text;
-  if (inner.type === "image") return "[image]";
+  if (IMAGE_BLOCKS.has(String(inner.type))) return "[image]";
   if (inner.type === "diff") return `Changed ${str(inner.path) ?? "file"}`;
   if (inner.type === "resource") {
     const r = isObj(inner.resource) ? inner.resource : inner;
@@ -113,7 +116,7 @@ export function humanize(id: string): string {
 export type ResultPart =
   | { kind: "text"; text: string }
   | { kind: "json"; value: unknown }
-  | { kind: "image"; mime: string; /** `data:` URL when the block carries inline base64 (CSP admits data: images only). */ url?: string }
+  | { kind: "image"; mime: string; /** For ImageStrip: a `data:` URL or a blob URI (CSP admits no remote images). */ url?: string }
   | { kind: "resource"; label: string };
 
 function jsonOf(text: string): unknown {
@@ -126,7 +129,11 @@ function jsonOf(text: string): unknown {
   }
 }
 
+const imagePart = (url: string | undefined, mime = "image"): ResultPart => (url ? { kind: "image", mime, url } : { kind: "image", mime });
+
 function textPart(text: string): ResultPart {
+  const image = imageString(text);
+  if (image) return imagePart(image);
   const j = jsonOf(text);
   return j === undefined ? { kind: "text", text } : { kind: "json", value: j };
 }
@@ -140,10 +147,12 @@ function blockPart(b: unknown): ResultPart | undefined {
     case "image": {
       const src = isObj(b.source) ? b.source : b;
       const mime = field(src, "media_type", "mimeType", "mime_type") ?? "image";
-      const data = typeof src.data === "string" ? src.data : undefined;
-      const url = mime.startsWith("image/") && data && /^[A-Za-z0-9+/=\s]+$/.test(data) ? `data:${mime};base64,${data.replace(/\s+/g, "")}` : undefined;
-      return url ? { kind: "image", mime, url } : { kind: "image", mime };
+      return imagePart(imageUrl(mime, src.data, src.url, src.uri), mime);
     }
+    // Codex and OpenAI-style blocks: the image is one string.
+    case "input_image":
+    case "image_url":
+      return imagePart(imageString(isObj(b.image_url) ? b.image_url.url : b.image_url));
     case "content":
       // ACP ToolCallContent wrapper.
       return blockPart(b.content);

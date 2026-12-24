@@ -3,6 +3,7 @@
 // renders: Claude `output`, `codex`, `acp`/`opencode`/`grok`, `event`, the
 // `session` protocol and user text. Anything else becomes an `unknown` item
 // (shown collapsed) rather than being dropped silently.
+import { imageUrl } from "./blobRef";
 import { imageFilesOf } from "./imageNotes";
 import { acpTool } from "./acpTools";
 import { signInOf, type SignInRequest } from "./signIn";
@@ -123,18 +124,14 @@ export function withoutImageNotes(text: string): string {
   return text.split("\n").filter((l) => !IMAGE_NOTE.test(l)).join("\n").trim();
 }
 
-/** Inline image blocks of a user content array, as `data:` URLs. URL
- * sources are left out: the CSP only admits self/data/blob images. */
+/** Images of a user content array, for ImageStrip. URL sources are left out:
+ * the CSP only admits self/data/blob images. */
 function imagesOf(content: unknown): string[] {
   if (!Array.isArray(content)) return [];
-  const out: string[] = [];
-  for (const b of content) {
-    if (!isObj(b) || b.type !== "image" || !isObj(b.source) || b.source.type !== "base64") continue;
-    const mime = s(b.source.media_type);
-    const data = s(b.source.data);
-    if (mime?.startsWith("image/") && data && /^[A-Za-z0-9+/=]+$/.test(data)) out.push(`data:${mime};base64,${data}`);
-  }
-  return out;
+  return content.flatMap((b) => {
+    if (!isObj(b) || b.type !== "image" || !isObj(b.source)) return [];
+    return imageUrl(s(b.source.media_type), b.source.type === "base64" && b.source.data, b.source.url) ?? [];
+  });
 }
 
 // ---- Claude `output` (stream-json SDK messages) ---------------------------

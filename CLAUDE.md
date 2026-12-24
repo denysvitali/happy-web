@@ -250,6 +250,14 @@ Server wins over Flutter; record every discrepancy in README.md.
   renders diagrams locally via `pele/lazy` as SVG images. File previews (images, links, Read
   cards) check the file's checksum on every mount (`checkFile`) and re-read only a changed one;
   a link's Download goes through `components/files/downloads.ts`, whatever the size.
+- Compact wire (happy-cli-go `docs/operations/compact-wire.md`): every reader takes compressed plaintext
+  (`crypto/compress.ts`), image blobs and preview deltas (`n`). User messages use them only while the session's
+  metadata says `wire >= 1` and `wireBy` equals `version` (`Account.readsCompact`). The account's own documents (KV, list cache) stay plain:
+  `decryptLegacyJson` is synchronous and rejects compressed input.
+  Blob images travel as `happy-blob:` URIs (`sync/blobRef.ts`) wherever a `data:` URL could; only `ImageStrip`
+  resolves them, near the screen, in a box of the final size (`sync/blobs.ts`; ciphertext cached in the
+  `happy-web-blobs` database, ≤100 MB, deleted by "Forget this device"). A failed upload goes inline.
+  Live packets apply in arrival order (`ChatStore.inOrder`): a delta must follow its snapshot.
 - Image attachments follow happy_flutter: user content becomes a block array with base64
   `image` blocks (≤1568px, ≤3.4 MB base64); Har/OpenCode are text-only.
   A message over the server's 2 MiB cap has its images written to `/tmp` in the session instead

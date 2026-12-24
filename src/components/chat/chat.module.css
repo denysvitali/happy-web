@@ -1275,6 +1275,20 @@
 .thumbButton:focus-visible { outline: none; box-shadow: var(--happy-focus-ring); }
 /* Natural aspect, never cropped: screenshots are often tall. Tap for full size. */
 .thumbButton img { display: block; width: auto; height: auto; max-height: 260px; max-width: min(100%, 320px); object-fit: contain; }
+/* Stored apart from the message: the box has the image's size before it is here. */
+.thumbButton[data-boxed] { max-width: 100%; }
+.thumbButton[data-boxed] img { width: 100%; height: 100%; max-width: none; max-height: none; }
+.thumbEmpty {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  width: 100%;
+  height: 100%;
+  font-size: var(--happy-text-footnote);
+  color: var(--happy-label-2);
+}
+.thumbButton:not([data-boxed]) .thumbEmpty { width: 160px; height: 120px; }
 .images[data-inline] { margin: 0.4em 0; }
 .images[data-inline]:only-child { margin: 0; }
 .images[data-inline] :is(.thumb, .thumbButton, img) { max-width: 100%; }
