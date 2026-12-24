@@ -268,7 +268,17 @@ test("Claude counts down to a limit reset about to be lost, on the chip and in t
   await page.goto("/#/s/s1");
   const meter = page.getByRole("button", { name: /^Claude .*usage \d+%/ });
   await expect(meter).toHaveAccessibleName(/4 resets available · Next expires in 1d 2h/);
+  await expect(meter.getByText("26h", { exact: true })).toBeVisible();
+  // It must not push the chip onto a row of its own.
+  const model = page.getByRole("button", { name: /^Model/ }).first();
+  for (const width of [360, 390]) {
+    await page.setViewportSize({ width, height: 740 });
+    const [a, b] = [await meter.boundingBox(), await model.boundingBox()];
+    expect(Math.abs(a!.y - b!.y), `one row at ${width}px`).toBeLessThan(10);
+  }
+  await page.setViewportSize({ width: 1280, height: 740 });
   await expect(meter.getByText("Reset ends 1d 2h")).toBeVisible();
+  await page.setViewportSize({ width: 320, height: 740 });
   await expect(meter).toBeInViewport({ ratio: 1 });
   await meter.click();
   const card = page.getByRole("dialog");
@@ -279,6 +289,6 @@ test("Claude counts down to a limit reset about to be lost, on the chip and in t
   await expect(card.getByRole("button", { name: /reset/i })).toHaveCount(0);
   await page.clock.fastForward(27 * 3_600_000);
   await expect(meter).toHaveAccessibleName(/3 resets available/);
-  await expect(meter.getByText(/Reset ends/)).toHaveCount(0);
+  await expect(meter.getByText(/Reset ends|^\d+h$/)).toHaveCount(0);
   expect(violations).toEqual([]);
 });

@@ -3,6 +3,7 @@ import { normalizeRecord } from "./normalize";
 import {
   availableResets,
   resetCountdown,
+  shortCountdown,
   contextMeter,
   contextUsageOf,
   defaultContextWindow,
@@ -135,6 +136,7 @@ describe("usage limits", () => {
     expect(availableResets(usage?.resets, NOW + 172_800_000)).toBeUndefined();
     expect(resetCountdown(NOW + 7_380_000, NOW)).toBe("2h 3m");
     expect(resetCountdown(NOW + 59_000, NOW)).toBe("<1m");
+    expect([47.5 * 60, 60, 42, 0].map((m) => shortCountdown(NOW + m * 60_000, NOW))).toEqual(["47h", "1h", "42m", "<1m"]);
   });
 
   it("shows a count without inventing missing reset deadlines", () => {

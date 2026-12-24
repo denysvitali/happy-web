@@ -93,6 +93,13 @@
 .meterReset { font-weight: 600; font-variant-numeric: tabular-nums; }
 .meterReset[data-urgency="warn"] { color: var(--happy-orange-ink); }
 .meterReset[data-urgency="critical"] { color: var(--happy-red); }
+.meterResetShort { display: none; }
+/* Compact toolbar (selection.module.css): the countdown takes the window label's
+   place, or the chip wraps onto a row of its own. */
+@container (max-width: 620px) {
+  .meterResetLong, .meterReset + .meterLabel { display: none; }
+  .meterResetShort { display: inline; }
+}
 
 .usageCard { display: flex; flex-direction: column; gap: 12px; }
 .usageHead { display: flex; align-items: center; justify-content: space-between; gap: 8px; }

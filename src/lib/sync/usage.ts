@@ -463,6 +463,12 @@ export function resetCountdown(expiresAt: number, now: number): string {
   return mins < 1 ? "<1m" : formatDuration(mins);
 }
 
+/** One unit, for tight spots: "19h", "42m". */
+export function shortCountdown(expiresAt: number, now: number): string {
+  const mins = Math.floor((expiresAt - now) / 60_000);
+  return mins < 60 ? resetCountdown(expiresAt, now) : `${Math.floor(mins / 60)}h`;
+}
+
 function formatDuration(mins: number): string {
   const d = Math.floor(mins / 1440);
   const h = Math.floor((mins % 1440) / 60);

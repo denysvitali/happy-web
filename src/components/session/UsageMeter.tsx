@@ -5,7 +5,7 @@ import { useAccount } from "@/app/auth";
 import { useNow } from "@/app/hooks";
 import { openUsage } from "@/components/account/open";
 import type { Account, SessionItem } from "@/lib/sync/account";
-import { UsageFailure, availableResets, formatResetIn, headlineWindow, resetCountdown, shortWindowLabel, usageLevel, type UsageProvider, type UsageWindow } from "@/lib/sync/usage";
+import { UsageFailure, availableResets, formatResetIn, headlineWindow, resetCountdown, shortCountdown, shortWindowLabel, usageLevel, type UsageProvider, type UsageWindow } from "@/lib/sync/usage";
 import { useUsageLimits, type usePlanUsage } from "./hooks";
 import classes from "./session.module.css";
 
@@ -179,7 +179,12 @@ export function UsageMeter({ session }: { session: SessionItem }) {
           <ChartNoAxesColumn size={15} className={classes.meterIcon} data-reset={resets && (urgency(next, now) ?? "available")} aria-hidden="true">
             {resets && <circle cx="5" cy="6" r="3.5" fill="currentColor" stroke="none" />}
           </ChartNoAxesColumn>
-          {next && urgency(next, now) && <span className={classes.meterReset} data-urgency={urgency(next, now)}>Reset ends {resetCountdown(next, now)}</span>}
+          {next && urgency(next, now) && (
+            <span className={classes.meterReset} data-urgency={urgency(next, now)}>
+              <span className={classes.meterResetLong}>Reset ends {resetCountdown(next, now)}</span>
+              <span className={classes.meterResetShort}>{shortCountdown(next, now)}</span>
+            </span>
+          )}
           {head && <span className={classes.meterLabel}>{shortWindowLabel(head.label)}</span>}
           <span>{head ? `${pct}%` : query.isFetching ? "…" : "—"}{stale && "!"}</span>
         </button>
