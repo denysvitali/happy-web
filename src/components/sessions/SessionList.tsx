@@ -29,7 +29,7 @@ import { FleetStrip, STRIP_HEIGHT, STRIP_HEIGHT_COMPACT } from "./FleetStrip";
 import { FOLDER_HEIGHT, FOLDER_HEIGHT_COMPACT, FolderRow } from "./FolderRow";
 import { HEADER_HEIGHT, HEADER_HEIGHT_COMPACT, ROW_HEIGHT, ROW_HEIGHT_COMPACT, SessionRow, SLIM_HEIGHT, SLIM_HEIGHT_COMPACT, type RowSelect } from "./SessionRow";
 import classes from "./sessions.module.css";
-import { Places, QUEUE_LABEL, type Anchor, type Queue } from "./Places";
+import { Places, QUEUE_LABEL, UnreadButton, type Anchor, type Queue } from "./Places";
 import { RollUpBadges, useRollUp } from "./RollUp";
 import { useFolderDrop, type FolderDrop } from "./folderDrop";
 import { useTouchDrag, type TouchPress } from "./touchDrag";
@@ -848,7 +848,7 @@ export const SessionList = memo(function SessionList({ ref, error, activeId, onO
     <div className={classes.bar} data-queue={queue ?? undefined}>
       {compact && <h1 className={classes.barTitle}>{home ? "Home" : queue ? QUEUE_LABEL[queue] : "Sessions"}</h1>}
       {title}
-      {compact && showAll}
+      {compact && (showAll || <UnreadButton compact count={complete ? queues.unread.length : 0} pressed={false} onPlace={switchScope} />)}
       {compact && listOptions}
       {actions}
     </div>

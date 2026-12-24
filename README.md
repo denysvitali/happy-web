@@ -41,7 +41,8 @@ list is open for a menu: the two views below, then every folder and project to j
 "Collapse all". A project closes from its header; closed, it still shows what waits or runs
 inside. When three or more projects have had no news for three days, they fold into "Quiet for days"
 below the others. Everything else (grouping, filters, archived sessions, "New folder…", "Catch me up") is in the
-"⋯" menu. While a view is on, the title names it and "Show all" leaves it.
+"⋯" menu. While a view is on, the title names it and "Show all" leaves it. **Unread** is also one tap
+away: next to the title on a phone, the speech bubble in the sidebar.
 
 **Needs you** collects approvals, questions and blockers across projects and collapsed
 folders. Each session appears once. Open an Inbox request from this view to reply

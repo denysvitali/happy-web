@@ -26,7 +26,9 @@
 .place:focus-visible { outline: none; box-shadow: var(--happy-focus-ring); }
 .place[aria-pressed="true"] { color: var(--happy-label); background: var(--happy-fill-2); }
 .place:disabled { opacity: 0.35; cursor: default; }
-.place[data-search] { flex-shrink: 0; width: 32px; margin-left: auto; padding: 0; border-radius: var(--happy-radius-pill); }
+.place[data-search], .place[data-unread] { flex-shrink: 0; width: 32px; padding: 0; border-radius: var(--happy-radius-pill); }
+.place[data-unread] { margin-left: auto; }
+.place[data-unread][aria-pressed="true"] { color: var(--happy-accent); background: var(--happy-accent-tint); }
 .place svg { flex-shrink: 0; }
 .glyph { display: inline-flex; align-items: center; justify-content: center; }
 .badge {
@@ -41,11 +43,54 @@
 }
 .badge[data-tone="needs"] { color: var(--happy-orange-ink); background: var(--happy-orange-tint); }
 .badge[data-tone="unread"] { color: var(--happy-accent); background: var(--happy-accent-tint); }
-/* Dragged narrow: the words stay, the glyphs go. */
-@container (width < 285px) {
-  .place { gap: 4px; padding: 0 6px; }
+.place[data-unread] .badge {
+  position: absolute;
+  top: 0;
+  right: 0;
+  border: 1.5px solid var(--happy-sidebar);
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 13px;
+  color: var(--happy-on-accent);
+  background: var(--happy-accent);
+}
+/* The usual width has no room for both words and glyphs: the words stay. */
+@container (width < 345px) {
+  .place { padding: 0 8px; }
   .place[aria-pressed] > .glyph { display: none; }
 }
+/* Dragged narrow: Home is its glyph. */
+@container (width < 285px) {
+  .places { padding: 0 6px 8px 8px; }
+  .place { gap: 4px; padding: 0 6px; }
+  .place[data-home] > .glyph { display: inline-flex; }
+  .place[data-home] > [data-word], .chevron { display: none; }
+}
+
+/* Phone, in the title bar: the whole word fits. */
+.unreadPill {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 6px;
+  height: 32px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: var(--happy-radius-pill);
+  background: var(--happy-accent-tint);
+  color: var(--happy-accent);
+  font: inherit;
+  font-size: var(--happy-text-footnote);
+  font-weight: 600;
+  cursor: pointer;
+  position: relative;
+  -webkit-tap-highlight-color: transparent;
+}
+.unreadPill::after { content: ""; position: absolute; inset: -6px 0; } /* 44px to the finger */
+.unreadPill:active { opacity: 0.5; }
+.unreadPill:focus-visible { outline: none; box-shadow: var(--happy-focus-ring); }
+.unreadPill[data-none] { background: var(--happy-fill-3); color: var(--happy-label-2); }
+.unreadPill .badge.badge { position: static; border: 0; line-height: 16px; min-width: 0; padding: 0; font-size: inherit; color: inherit; background: none; }
 
 /* ---- The menu under "Sessions" ---- */
 .jump { max-height: min(40vh, 360px); overflow-y: auto; overscroll-behavior: contain; }

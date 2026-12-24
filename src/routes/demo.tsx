@@ -15,7 +15,7 @@ import { QrCode } from "@/components/qr";
 import { ConnectionStrip } from "@/components/shell/ConnectionBanner";
 import { openSpawnModal } from "@/components/shell/spawn";
 import { AttentionBadge, PodBadge, ProjectSwatch, SessionAvatar, StatusDot, UnreadBadge } from "@/components/status";
-import { PlacesView, type Queue } from "@/components/sessions/Places";
+import { PlacesView, UnreadButton, type Queue } from "@/components/sessions/Places";
 import { RollUpBadges } from "@/components/sessions/RollUp";
 import { useCompact } from "@/components/shell/nav";
 import { FleetMark, StripView } from "@/components/sessions/FleetStrip";
@@ -378,6 +378,9 @@ export function DemoScreen() {
           <Box style={{ maxWidth: 390, borderRadius: "var(--happy-radius-lg)", background: "var(--happy-sidebar)", containerType: "inline-size", padding: "8px 0 0" }}>
             <SectionHeader label="some-project" count={8} open={false} onToggle={() => undefined} badge={<RollUpBadges sums={{ approvals: 0, running: 3, unread: "2" }} />} />
             <SectionHeader label="infra" count={4} open={false} onToggle={() => undefined} badge={<RollUpBadges sums={{ approvals: 2, running: 0, unread: "" }} />} />
+            <Box p="xs">
+              <UnreadButton compact count={5} pressed={false} onPlace={setPlace} />
+            </Box>
             <PlacesView
               compact={compact}
               hidden={false}

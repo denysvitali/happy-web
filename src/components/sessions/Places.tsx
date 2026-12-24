@@ -95,6 +95,25 @@ function JumpMenu({ place, queues, anchors, onPlace, onJump, onTop, onFoldAll }:
   );
 }
 
+/** One tap to the unread sessions, and in the sidebar one tap back. */
+export function UnreadButton({ compact, count, pressed, onPlace }: { compact: boolean; count: number; pressed: boolean; onPlace: Props["onPlace"] }) {
+  return (
+    <button
+      type="button"
+      className={compact ? classes.unreadPill : classes.place}
+      data-unread
+      data-none={!count || undefined}
+      aria-pressed={pressed}
+      aria-label={count ? `Show unread, ${count}` : "Show unread"}
+      title={compact ? undefined : "Unread"}
+      onClick={() => onPlace(pressed ? "all" : "unread")}
+    >
+      {compact ? "Unread" : <MessageCircle size={16} strokeWidth={2} aria-hidden />}
+      {count > 0 && <span className={classes.badge} data-tone="unread">{capped(count)}</span>}
+    </button>
+  );
+}
+
 /** Presentational, so the components demo can show it. */
 export function PlacesView({ compact, hidden, place, waiting, inbox, onPlace, onSearch, onNew, tools, ...menu }: Props & { inbox: InboxBadge }) {
   const [open, setOpen] = useState(false);
@@ -107,9 +126,9 @@ export function PlacesView({ compact, hidden, place, waiting, inbox, onPlace, on
   const homeLabel = ["Home", needs && `${needs} need${needs === 1 ? "s" : ""} you`, unread && `${unread} unread`].filter(Boolean).join(", ");
   return (
     <div className={classes.places} data-hidden={(compact && hidden) || undefined} role="group" aria-label="Session views">
-      <button type="button" className={classes.place} aria-pressed={!listed} aria-label={homeLabel} onClick={() => onPlace("home")}>
+      <button type="button" className={classes.place} data-home aria-pressed={!listed} aria-label={homeLabel} onClick={() => onPlace("home")}>
         <span className={classes.glyph}><House size={size} strokeWidth={stroke} aria-hidden /></span>
-        <span>Home</span>
+        <span data-word>Home</span>
         {needs + unread > 0 && <span className={classes.badge} data-tone={needs ? "needs" : "unread"}>{capped(needs || unread)}</span>}
       </button>
       <OnDemandMenu
@@ -132,7 +151,7 @@ export function PlacesView({ compact, hidden, place, waiting, inbox, onPlace, on
               {listed && compact && <Chevron size={14} strokeWidth={2.5} aria-hidden />}
             </span>
             <span>{name}</span>
-            {listed && !compact && <Chevron size={13} strokeWidth={2.5} aria-hidden />}
+            {listed && !compact && <Chevron className={classes.chevron} size={13} strokeWidth={2.5} aria-hidden />}
           </button>
         }
       >
@@ -145,6 +164,7 @@ export function PlacesView({ compact, hidden, place, waiting, inbox, onPlace, on
           {inbox.waiting + inbox.news > 0 && <span className={classes.badge} data-tone={inbox.waiting ? "needs" : "unread"} data-dot={!inbox.waiting || undefined}>{inbox.waiting ? capped(inbox.waiting) : null}</span>}
         </Link>
       )}
+      {!compact && <UnreadButton compact={false} count={menu.queues?.unread ?? 0} pressed={place === "unread"} onPlace={onPlace} />}
       <button type="button" className={classes.place} data-search aria-label="Search sessions" title={compact ? undefined : "Search ( / )"} onClick={onSearch}>
         <span className={classes.glyph}><Search size={compact ? size : 16} strokeWidth={stroke} aria-hidden /></span>
         {compact && <span>Search</span>}

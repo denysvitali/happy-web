@@ -112,6 +112,22 @@ for (const [name, size] of [["phone", { width: 390, height: 844 }], ["desktop", 
       await expect(page.getByRole("complementary").getByRole("heading", { name: "Unread" })).toHaveCount(0);
     });
 
+    test("Unread is one tap away, also from Home", async ({ page }) => {
+      await open(page);
+      await places(page).getByRole("button", { name: /^Home/ }).click();
+      const unread = page.getByRole("button", { name: "Show unread, 2" });
+      await unread.click();
+      await expect(page.getByRole("complementary").getByRole("heading", { name: "Unread" })).toBeVisible();
+      await expect(list(page).getByRole("link")).toHaveCount(2);
+      // In the sidebar the same button leaves it; a phone has "Show all" in its place.
+      if (name === "desktop") await unread.click();
+      else {
+        await expect(unread).toHaveCount(0);
+        await page.getByRole("button", { name: "Show all sessions" }).click();
+      }
+      await expect(list(page).getByRole("link", { name: /^Release 2.4/ })).toBeVisible();
+    });
+
     test("cancelling a search returns to where it began", async ({ page }) => {
       await open(page, { folders: false });
       await list(page).getByRole("button", { name: /started by Release 2.4/ }).click();
@@ -177,14 +193,15 @@ test("phone: 44px targets above the safe area; the selection bar takes the bar's
   expect([selection.y, selection.height].map(Math.round)).toEqual([bar.y, bar.height - 34].map(Math.round));
 });
 
-test("a 240px sidebar fits every place, also in a queue", async ({ page }) => {
+for (const width of [240, 300, 345])
+  test(`a ${width}px sidebar fits every place, also in a queue`, async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 700 });
-  await page.addInitScript(() => localStorage.setItem("happy.sidebar", JSON.stringify({ width: 240, collapsed: false })));
+  await page.addInitScript((width) => localStorage.setItem("happy.sidebar", JSON.stringify({ width, collapsed: false })), width);
   await open(page, { calm: false });
-  const spills = () => places(page).evaluate((el) => {
+  const spills = () => places(page).evaluate((el, width) => {
     const all = [...el.querySelectorAll("button")];
-    return all.filter((b, i) => b.scrollWidth > b.clientWidth || (all[i + 1]?.getBoundingClientRect().left ?? Infinity) < b.getBoundingClientRect().right || b.getBoundingClientRect().right > 240).length;
-  });
+    return all.filter((b, i) => b.scrollWidth > b.clientWidth || (all[i + 1]?.getBoundingClientRect().left ?? Infinity) < b.getBoundingClientRect().right || b.getBoundingClientRect().right > width).length;
+  }, width);
   expect(await spills()).toBe(0);
   await listOption(page, /^Needs you/);
   expect(await spills()).toBe(0);

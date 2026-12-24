@@ -129,7 +129,8 @@ Server wins over Flutter; record every discrepancy in README.md.
   re-skins every session.
 - The list's frame (`sessions/Places.tsx`): Home, Sessions and Search are one row under the sidebar's title and,
   with Inbox and New, the phone's bottom bar (same DOM, `order`). While the list shows, "Sessions" is a menu: "Needs you"/"Unread"
-  (queues, not tabs; the title names an active one), then a jump to any folder or project. Rare actions live in "⋯"
+  (queues, not tabs; the title names an active one), then a jump to any folder or project. Unread also has its own button
+  (`UnreadButton`: the sidebar's row, the phone's title bar). Rare actions live in "⋯"
   (`listOptions`). On phones the title bar scrolls with the list (`scrollMargin`), except while it holds the search
   field or a queue's "Show all"; the selection bar takes the bottom bar's place, and only `.places` pads the bottom safe area.
   The section being read keeps its own header row pinned (`pins`: `sticky` with a negative `top`, transform unchanged).
