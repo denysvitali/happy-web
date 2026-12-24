@@ -20,30 +20,36 @@ const resetTime = new Intl.DateTimeFormat(undefined, { weekday: "short", hour: "
 const expiryTime = new Intl.DateTimeFormat(undefined, {
   month: "short", day: "numeric", hour: "numeric", minute: "2-digit", timeZoneName: "short",
 });
-const manageResetsUrl = "https://chatgpt.com/settings/usage";
+/** Where each provider lets the user spend a reset; this app only shows them. */
+const RESET_SITE: Partial<Record<UsageProvider, { name: string; url: string }>> = {
+  claude: { name: "Claude", url: "https://claude.ai/new#settings/usage" },
+  codex: { name: "ChatGPT", url: "https://chatgpt.com/settings/usage" },
+};
 
 function urgency(expiresAt: number | undefined, now: number) {
   if (!expiresAt) return;
   const hours = (expiresAt - now) / 3_600_000;
-  return hours <= 1 ? "critical" : hours <= 24 ? "warn" : undefined;
+  return hours <= 1 ? "critical" : hours <= 48 ? "warn" : undefined;
 }
 
-function ResetDetails({ resets, now }: { resets: NonNullable<ReturnType<typeof availableResets>>; now: number }) {
+function ResetDetails({ resets, provider, now }: { resets: NonNullable<ReturnType<typeof availableResets>>; provider: UsageProvider; now: number }) {
   const { count, dated } = resets;
+  const site = RESET_SITE[provider];
+  const listed = dated.reduce((n, d) => n + (d.count ?? 1), 0);
   return (
     <div className={classes.resetDetails}>
       <strong>{count} {count === 1 ? "reset" : "resets"} available</strong>
-      {dated.map(({ label, expiresAt }, i) => (
+      {dated.map(({ label, expiresAt, count: n = 1 }, i) => (
         <div key={i} className={classes.resetRow} data-urgency={urgency(expiresAt, now)}>
           <div className={classes.usageRowTop}>
-            <span>{label}</span>
+            <span>{label}{n > 1 && ` · ${n}`}</span>
             <strong>Expires in {resetCountdown(expiresAt, now)}</strong>
           </div>
           <time dateTime={new Date(expiresAt).toISOString()}>{expiryTime.format(expiresAt)}</time>
         </div>
       ))}
-      {count > dated.length && <span>Check ChatGPT for {dated.length ? "other " : ""}expiry dates.</span>}
-      <a href={manageResetsUrl} target="_blank" rel="noopener noreferrer">Manage in ChatGPT <ExternalLink size={13} /></a>
+      {site && count > listed && <span>Check {site.name} for {listed ? "other " : ""}expiry dates.</span>}
+      {site && <a href={site.url} target="_blank" rel="noopener noreferrer">Manage in {site.name} <ExternalLink size={13} /></a>}
     </div>
   );
 }
@@ -98,7 +104,7 @@ export function UsageCard({ account, query, provider, machineId, online, title, 
         {!onOpen && !u && query.isFetching && <span className={classes.usageRowReset}>Checking…</span>}
         {!onOpen && u && !issue && minutes >= 2 && <span className={classes.usageRowReset}>Updated {age}</span>}
       </div>
-      {resets && <ResetDetails resets={resets} now={now} />}
+      {resets && <ResetDetails resets={resets} provider={provider} now={now} />}
       {u?.limitReached && <span className={classes.badge}>Limit reached</span>}
       {u?.windows.map((w, i) => <WindowRow key={`${w.label}-${i}`} w={w} now={now} />)}
       {u?.pools?.map((pool, i) => (
@@ -173,6 +179,7 @@ export function UsageMeter({ session }: { session: SessionItem }) {
           <ChartNoAxesColumn size={15} className={classes.meterIcon} data-reset={resets && (urgency(next, now) ?? "available")} aria-hidden="true">
             {resets && <circle cx="5" cy="6" r="3.5" fill="currentColor" stroke="none" />}
           </ChartNoAxesColumn>
+          {next && urgency(next, now) && <span className={classes.meterReset} data-urgency={urgency(next, now)}>Reset ends {resetCountdown(next, now)}</span>}
           {head && <span className={classes.meterLabel}>{shortWindowLabel(head.label)}</span>}
           <span>{head ? `${pct}%` : query.isFetching ? "…" : "—"}{stale && "!"}</span>
         </button>

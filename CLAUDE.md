@@ -167,6 +167,9 @@ Server wins over Flutter; record every discrepancy in README.md.
   unknown keys and profile fields pass through, and every profile written must decode with
   Flutter's `AIBackendProfile.fromJson` (one bad one breaks Flutter's whole settings).
   The model picker's "Custom model…" (Claude/Codex) remembers ids in `customModelModes`.
+- Plan usage (`session/UsageMeter.tsx`, `lib/sync/usage.ts`): resets the user can spend (Claude
+  `cedar_ember` grants, read by the daemon through Claude Code; Codex reset credits) show with a countdown,
+  also on the chip in their last 48 h. Display only: never add a way to spend one.
 - Machine sheet (Settings → Machines, or a session's menu "Machine…"; `account/MachineSheet.tsx`,
   lazy via `account/open.ts`): the Happy daemon
   (`get-daemon-version`/`update-daemon`) and agent CLIs (`get-provider-versions`/`update-provider`),

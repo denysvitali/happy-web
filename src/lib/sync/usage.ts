@@ -50,11 +50,11 @@ export interface UsageWindow {
 
 interface ResetCredits {
   count: number;
-  dated: { label: string; expiresAt: number }[];
+  dated: { label: string; expiresAt: number; count?: number }[];
 }
 
 export interface UsageSummary {
-  /** Redeemable Codex resets, separate from automatic window refreshes. */
+  /** Resets the user can spend (Claude, Codex), separate from automatic window refreshes. */
   resets?: ResetCredits;
   provider: UsageProvider;
   /** Most important first: the header pill shows `windows[0]`. */
@@ -88,6 +88,29 @@ function limitGroupLabel(group: string): string {
 }
 
 const dollars = (n: number) => `$${n.toFixed(2)}`;
+
+/** Anthropic's `cedar_ember`: limit-reset grants. Equal ones (label and expiry) share a row, as on claude.ai. */
+function parseClaudeResets(raw: unknown): ResetCredits | undefined {
+  if (!isObj(raw) || !Array.isArray(raw.grants)) return undefined;
+  const dated: Required<ResetCredits["dated"][number]>[] = [];
+  let count = 0;
+  for (const grant of raw.grants) {
+    if (!isObj(grant)) continue;
+    const left = num(grant.resets_left) ?? 0;
+    if (!Number.isSafeInteger(left) || left <= 0) continue;
+    count += left;
+    const expiresAt = isoMs(grant.ends_at);
+    if (!expiresAt) continue;
+    // `gives_back_weekly` marks a Fable reset whatever its `type` says.
+    const label = grant.gives_back_weekly === true ? "Fable reset" : grant.type === "weekly" ? "Weekly reset" : grant.type === "session" ? "5-hour reset" : "Full reset";
+    const same = dated.find((d) => d.label === label && d.expiresAt === expiresAt);
+    if (same) same.count += left;
+    else dated.push({ label, expiresAt, count: left });
+  }
+  if (!count) return undefined;
+  dated.sort((a, b) => a.expiresAt - b.expiresAt);
+  return { count, dated };
+}
 
 /** `get-claude-usage-limits` → `{success, data: "<json>", error}`. */
 export function parseClaudeUsage(res: unknown): UsageSummary | null {
@@ -127,8 +150,9 @@ export function parseClaudeUsage(res: unknown): UsageSummary | null {
     const value = used === undefined ? "Enabled" : limit === undefined ? dollars(used) : `${dollars(used)} of ${dollars(limit)}`;
     facts.push({ label: "Extra usage", value });
   }
-  if (windows.length === 0 && facts.length === 0) return null;
-  return { provider: "claude", windows, facts, limitReached: windows.some((w) => w.percent >= 100) };
+  const resets = parseClaudeResets(data.cedar_ember);
+  if (windows.length === 0 && facts.length === 0 && !resets) return null;
+  return { provider: "claude", windows, facts, resets, limitReached: windows.some((w) => w.percent >= 100) };
 }
 
 function windowLabel(seconds: number | undefined, fallback: string): string {
@@ -186,7 +210,8 @@ function parseResetCredits(raw: unknown): ResetCredits | undefined {
 export function availableResets(resets: ResetCredits | undefined, now: number) {
   if (!resets) return;
   const dated = resets.dated.filter((credit) => credit.expiresAt > now);
-  const count = resets.count - (resets.dated.length - dated.length);
+  const total = (list: ResetCredits["dated"]) => list.reduce((n, d) => n + (d.count ?? 1), 0);
+  const count = resets.count - (total(resets.dated) - total(dated));
   if (count > 0) return { count, dated };
 }
 

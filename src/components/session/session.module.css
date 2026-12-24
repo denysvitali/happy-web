@@ -89,6 +89,10 @@
 .meter .meterIcon[data-reset="available"] { color: var(--happy-accent); }
 .meter .meterIcon[data-reset="warn"] { color: var(--happy-orange); }
 .meter .meterIcon[data-reset="critical"] { color: var(--happy-red); }
+/* A reset about to be lost: said on the chip, not only in its popup. */
+.meterReset { font-weight: 600; font-variant-numeric: tabular-nums; }
+.meterReset[data-urgency="warn"] { color: var(--happy-orange-ink); }
+.meterReset[data-urgency="critical"] { color: var(--happy-red); }
 
 .usageCard { display: flex; flex-direction: column; gap: 12px; }
 .usageHead { display: flex; align-items: center; justify-content: space-between; gap: 8px; }

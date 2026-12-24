@@ -62,6 +62,21 @@ describe("usage limits", () => {
     expect(u?.limitReached).toBe(false);
   });
 
+  it("lists Claude limit resets by expiry, equal ones together", () => {
+    const grant = (over: object) => ({ resets_left: 1, type: "full", gives_back_weekly: true, ends_at: "2027-03-09T07:59:00+00:00", ...over });
+    const parse = (grants: unknown[]) => parseClaudeUsage({ success: true, data: JSON.stringify({ cedar_ember: { eligible: true, grants } }) })?.resets;
+    const weekly = grant({ type: "weekly", gives_back_weekly: false, ends_at: "2026-12-25T07:59:00+00:00" });
+    const resets = parse([grant({}), weekly, grant({ resets_left: 2 }), grant({ resets_left: 0 }), null]);
+    expect(resets).toEqual({ count: 4, dated: [
+      { label: "Weekly reset", expiresAt: Date.parse("2026-12-25T07:59:00Z"), count: 1 },
+      { label: "Fable reset", expiresAt: Date.parse("2027-03-09T07:59:00Z"), count: 3 },
+    ] });
+    expect(availableResets(resets, Date.parse("2026-12-25T07:59:00Z"))?.count).toBe(3);
+    expect(availableResets(resets, Date.parse("2027-03-09T07:59:00Z"))).toBeUndefined();
+    expect(parse([grant({ ends_at: null })])).toEqual({ count: 1, dated: [] });
+    expect(parse([])).toBeUndefined();
+  });
+
   it("returns null for Claude failures and junk", () => {
     expect(parseClaudeUsage({ success: false, error: "no credentials", data: "" })).toBeNull();
     expect(parseClaudeUsage({ success: true, data: "{not json" })).toBeNull();

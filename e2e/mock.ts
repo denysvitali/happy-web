@@ -460,6 +460,13 @@ export function createMock() {
         seven_day: { utilization: 63, resets_at: new Date(Date.now() + 3 * 24 * 60 * min).toISOString() },
         seven_day_opus: { utilization: 88, resets_at: new Date(Date.now() + 3 * 24 * 60 * min).toISOString() },
         extra_usage: { is_enabled: true, monthly_limit: 50, used_credits: 12.5, utilization: 25 },
+        cedar_ember: {
+          eligible: true,
+          grants: [
+            { type: "weekly", resets_left: 1, gives_back_weekly: false, ends_at: new Date(Date.now() + 26.5 * 60 * min).toISOString() },
+            { type: "full", resets_left: 3, gives_back_weekly: true, ends_at: new Date(Date.now() + 75 * 24 * 60 * min).toISOString() },
+          ],
+        },
         limits: [
           { group: "weekly", percent: 88, resets_at: null, scope: { model: { display_name: "Opus" } } },
           { group: "weekly", percent: 31, resets_at: new Date(Date.now() + 5 * 24 * 60 * min).toISOString(), scope: { model: { display_name: "Fable" } } },

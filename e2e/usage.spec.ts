@@ -257,3 +257,28 @@ test("Codex shows a count without deadlines and highlights same-day expiries aft
   const sheet = page.getByRole("dialog", { name: "Usage", exact: true });
   await expect(sheet.getByText("1 reset available")).toBeVisible();
 });
+
+test("Claude counts down to a limit reset about to be lost, on the chip and in the popup", async ({ page }) => {
+  const violations = watchCsp(page);
+  await page.setViewportSize({ width: 320, height: 740 });
+  const mock = createMock();
+  await page.clock.install();
+  await mock.install(page);
+  await linkAndOpen(page, mock);
+  await page.goto("/#/s/s1");
+  const meter = page.getByRole("button", { name: /^Claude .*usage \d+%/ });
+  await expect(meter).toHaveAccessibleName(/4 resets available · Next expires in 1d 2h/);
+  await expect(meter.getByText("Reset ends 1d 2h")).toBeVisible();
+  await expect(meter).toBeInViewport({ ratio: 1 });
+  await meter.click();
+  const card = page.getByRole("dialog");
+  await expect(card.getByText("Weekly reset")).toBeVisible();
+  await expect(card.getByText("Fable reset · 3")).toBeVisible();
+  // Shown, never spent: the only way out is Claude's own page.
+  await expect(card.getByRole("link", { name: "Manage in Claude" })).toHaveAttribute("href", "https://claude.ai/new#settings/usage");
+  await expect(card.getByRole("button", { name: /reset/i })).toHaveCount(0);
+  await page.clock.fastForward(27 * 3_600_000);
+  await expect(meter).toHaveAccessibleName(/3 resets available/);
+  await expect(meter.getByText(/Reset ends/)).toHaveCount(0);
+  expect(violations).toEqual([]);
+});
