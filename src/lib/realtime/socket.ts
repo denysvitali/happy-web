@@ -71,6 +71,13 @@ export class RpcError extends Error {
   }
 }
 
+/** Past the ping window (a phone waking up) socket.io keeps a request for its own reconnect
+ * and does not fail it on close. Every reconnect here is a new socket, so it would never be
+ * sent and only time out; dropped, it fails with the close and the caller can retry. */
+function dropUnsent(socket: Socket): void {
+  socket.sendBuffer = [];
+}
+
 function bareRpcMethod(method: string): string {
   const i = method.indexOf(":");
   return i >= 0 ? method.slice(i + 1) : method;
@@ -290,6 +297,7 @@ export class Realtime {
 
     socket.on("disconnect", (disconnectReason?: unknown) => {
       if (this.socketGen !== sg) return;
+      dropUnsent(socket);
       this.probeGen++;
       this.probing = false;
       const why = typeof disconnectReason === "string" && disconnectReason ? disconnectReason : "disconnect";
@@ -379,6 +387,7 @@ export class Realtime {
     this.socket = null;
     if (prev) {
       prev.removeAllListeners();
+      dropUnsent(prev);
       prev.io?.removeAllListeners?.();
       prev.disconnect();
     }

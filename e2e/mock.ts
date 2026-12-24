@@ -286,11 +286,16 @@ export function createMock() {
     await page.routeWebSocket(/\/v1\/updates\//, (ws) => {
       if (!socketUp) return void ws.close();
       links.add(ws);
-      ws.onClose(() => links.delete(ws));
-      ws.send(`0${JSON.stringify({ sid: "eio", upgrades: [], pingInterval: 25000, pingTimeout: 20000, maxPayload: 1e6 })}`);
+      // As the server does; without them the client drops the link after a minute.
+      const beat = setInterval(() => ws.send("2"), 15_000);
+      page.once("close", () => clearInterval(beat));
+      ws.onClose(() => {
+        clearInterval(beat);
+        links.delete(ws);
+      });
+      ws.send(`0${JSON.stringify({ sid: "eio", upgrades: [], pingInterval: 15_000, pingTimeout: 45_000, maxPayload: 1e6 })}`);
       ws.onMessage((raw) => {
         const msg = String(raw);
-        if (msg === "2") return ws.send("3");
         if (msg.startsWith("40")) {
           socketAuth = JSON.parse(msg.slice(2));
           ws.send(`40${JSON.stringify({ sid: "sock" })}`);
