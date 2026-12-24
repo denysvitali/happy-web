@@ -27,7 +27,7 @@ import {
   windowLabel,
   type ProfileDraft,
 } from "@/lib/sync/profileEdit";
-import { BUILT_IN_PROFILES, type ProviderProfile } from "@/lib/sync/profiles";
+import { BUILT_IN_PROFILES, type AccountSettings, type ProviderProfile } from "@/lib/sync/profiles";
 import { Callout } from "@/ui/Callout";
 import { FormRow, FormSection } from "@/ui/FormSection";
 import { IconButton } from "@/ui/IconButton";
@@ -38,6 +38,11 @@ import classes from "./providers.module.css";
 const within = { withinPortal: false } as const;
 
 export const failed = (title: string) => (e: unknown) => notifications.show({ color: "red", title, message: e instanceof Error ? e.message : String(e) });
+
+/** Machines whose agents use this profile get the change too, in the background. */
+export const refreshShared = (account: Account, settings: AccountSettings, id: string) =>
+  void account.refreshSharedProvider(settings, id).catch(failed("Agents on a machine still use the old profile"));
+
 const BLANK = "";
 const DEFAULT_WINDOW = "0";
 const windowData = (current: number | undefined, defaultLabel: string) => [
@@ -111,7 +116,8 @@ function Editor({ account, id, profile, close }: { account: Account; id: string 
     const now = Date.now();
     const pid = id ?? newProfileId(now);
     try {
-      await account.updateAccountSettings((s) => upsertProfile(s, profileJson(d, storedProfile(s, pid) ?? (builtIn ? builtInJson(builtIn) : undefined), pid, now)));
+      const saved = await account.updateAccountSettings((s) => upsertProfile(s, profileJson(d, storedProfile(s, pid) ?? (builtIn ? builtInJson(builtIn) : undefined), pid, now)));
+      refreshShared(account, saved, pid);
       close();
     } catch (e) {
       failed("Couldn't save the profile")(e);
@@ -122,7 +128,10 @@ function Editor({ account, id, profile, close }: { account: Account; id: string 
   const reset = () => {
     if (!id) return;
     setSaving(true);
-    account.updateAccountSettings((s) => removeProfile(s, id)).then(close, (e: unknown) => {
+    account.updateAccountSettings((s) => removeProfile(s, id)).then((saved) => {
+      refreshShared(account, saved, id);
+      close();
+    }, (e: unknown) => {
       failed("Couldn't reset the profile")(e);
       setSaving(false);
     });

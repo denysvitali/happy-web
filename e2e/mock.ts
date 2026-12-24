@@ -316,7 +316,7 @@ export function createMock() {
         if (opts.unregistered?.includes(bare)) {
           return ws.send(`43${ev[1]}${JSON.stringify([{ ok: false, error: `no handler registered for ${data.method}`, code: "handler_offline" }])}`);
         }
-        const handler = opts.rpc?.[data.method] ?? opts.rpc?.[bare] ?? defaultRpc[bare];
+        const handler = opts.rpc?.[data.method] ?? opts.rpc?.[bare] ?? defaultRpc[data.method] ?? defaultRpc[bare];
         // Handlers may return a promise (e.g. one that never settles, to hold a transfer open).
         void Promise.resolve(handler?.(params)).then((result) => {
           const ack = handler ? { ok: true, result: enc(result) } : { ok: false, error: "method not mocked", code: "method_unsupported" };
@@ -339,7 +339,21 @@ export function createMock() {
   let codexSignedIn = false;
   let codexPolls = 0;
   const agyStatus = (status: string, error = "") => ({ flowId: "", status, success: !error, authenticated: status === "authenticated", error });
+  // Providers shared with the cluster's agents; the laptop cannot nest sessions.
+  let shared: { id: string; name: string; revision: string }[] = [];
+  const sharedReply = () => ({ success: true, supported: true, providers: shared.map(({ id, name, revision }) => ({ id, name, revision })) });
   const defaultRpc: Record<string, RpcHandler> = {
+    "session-providers-list": () => ({ success: true, supported: false, providers: [] }),
+    "m-k8s:session-providers-list": sharedReply,
+    "m-k8s:session-provider-share": (p) => {
+      const { provider } = p as { provider: (typeof shared)[number] };
+      shared = [...shared.filter((x) => x.id !== provider.id), provider];
+      return sharedReply();
+    },
+    "m-k8s:session-provider-unshare": (p) => {
+      shared = shared.filter((x) => x.id !== (p as { id: string }).id);
+      return sharedReply();
+    },
     "agy-auth-status": () => agyStatus(agySignedIn ? "authenticated" : "signed_out"),
     "agy-auth-begin": () => ({ flowId: "agy-flow", authorizationUrl: "https://accounts.google.com/o/oauth2/auth?client_id=demo&state=s", expiresAt: "0", status: "waiting_for_response" }),
     "agy-auth-complete": (p) => {

@@ -11,6 +11,7 @@ import { useEffect } from "react";
 import { useNow } from "@/app/hooks";
 import { RenameForm } from "@/components/sessions/RenameForm";
 import { AgentSignIns } from "./AgentSignIns";
+import { SharedProviders } from "./SharedProviders";
 import { machinesKey, type Account, type MachineItem } from "@/lib/sync/account";
 import { machineName } from "@/lib/sync/decode";
 import {
@@ -309,6 +310,7 @@ function MachineContent({ account, id, close }: { account: Account; id: string; 
       </FormSection>
       <Software account={account} machine={m} online={online} />
       <AgentSignIns account={account} machine={m} online={online} />
+      <SharedProviders account={account} machine={m} online={online} />
       <Forget account={account} machine={m} online={online} close={close} />
     </SheetBody>
   );

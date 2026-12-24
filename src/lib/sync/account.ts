@@ -27,6 +27,7 @@ import {
 } from "./decode";
 import { normalizeRecord, type Normalized } from "./normalize";
 import { parseDaemon, parseProviderUpdate, parseVersions } from "./machineUpdates";
+import { parseSharedProviders, refreshCopies, type ProviderCopy } from "./sharedProviders";
 import { parseStartupResumeReply } from "./startupResume";
 import { FolderSync } from "./folderSync";
 import { FOLDERS_KV_KEY, forgetSession } from "./folders";
@@ -1154,6 +1155,26 @@ export class Account {
 
   async updateDaemon(machineId: string) {
     return parseDaemon(await this.rpcJson(machineId, "update-daemon", {}, 20_000));
+  }
+
+  // Providers a machine's agents may spawn child sessions on (sharedProviders.ts).
+  async sharedProviders(machineId: string) {
+    return parseSharedProviders(await this.rpcJson(machineId, "session-providers-list", {}, 15_000));
+  }
+
+  async shareProvider(machineId: string, provider: ProviderCopy) {
+    return parseSharedProviders(await this.rpcJson(machineId, "session-provider-share", { provider }, 15_000));
+  }
+
+  async unshareProvider(machineId: string, id: string) {
+    return parseSharedProviders(await this.rpcJson(machineId, "session-provider-unshare", { id }, 15_000));
+  }
+
+  /** Call after editing or deleting profile `id` in the settings. */
+  async refreshSharedProvider(settings: AccountSettings, id: string): Promise<void> {
+    const machines = await this.qc.ensureQueryData({ queryKey: machinesKey, queryFn: ({ signal }) => this.fetchMachines(signal) });
+    const online = machines.filter((m) => m.active).map((m) => m.id);
+    await refreshCopies(this, online, settings, id).finally(() => this.qc.invalidateQueries({ queryKey: ["shared-providers"] }));
   }
 
   // Agent sign-ins run by the daemon (agentAuth.ts).

@@ -590,6 +590,20 @@ for (const vp of VIEWPORTS) {
       await shot(page, "p8-machine-updating-dark");
       await page.emulateMedia({ colorScheme: "light" });
       await page.keyboard.press("Escape");
+      // A cluster: which providers its agents may start child sessions on.
+      await page.getByRole("button", { name: "Account and settings" }).click();
+      await page.getByRole("button", { name: /^happy-daemon \(k8s\)/ }).click();
+      const cluster = page.getByRole("dialog", { name: "happy-daemon (k8s)" });
+      await cluster.getByText("Z.AI GLM (work)", { exact: true }).click();
+      await expect(cluster.getByRole("switch", { name: "Z.AI GLM (work)" })).toBeChecked();
+      await cluster.getByText("Providers for agents").scrollIntoViewIfNeeded();
+      await page.waitForTimeout(300);
+      await shot(page, "p9-machine-providers");
+      await page.emulateMedia({ colorScheme: "dark" });
+      await page.waitForTimeout(200);
+      await shot(page, "p9b-machine-providers-dark");
+      await page.emulateMedia({ colorScheme: "light" });
+      await page.keyboard.press("Escape");
       await page.getByRole("button", { name: "Command palette" }).click();
       await page.getByRole("combobox").fill("shortcuts");
       await page.keyboard.press("Enter");

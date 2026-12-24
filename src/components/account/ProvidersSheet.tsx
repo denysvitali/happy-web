@@ -15,7 +15,7 @@ import { IconButton } from "@/ui/IconButton";
 import { ListRow, ListSkeleton } from "@/ui/List";
 import { openSheet, SheetBody } from "@/ui/Sheet";
 import { showUndo } from "@/ui/undoToast";
-import { failed, openProfileEditor } from "./ProfileEditor";
+import { failed, openProfileEditor, refreshShared } from "./ProfileEditor";
 
 const AGENTS: [keyof ProviderProfile["compatibility"], string][] = [
   ["claude", "Claude"],
@@ -48,7 +48,8 @@ function RowMenu({ account, p, stored }: { account: Account; p: ProviderProfile;
         removed = storedProfile(s, p.id);
         return removeProfile(s, p.id);
       })
-      .then(() => {
+      .then((saved) => {
+        refreshShared(account, saved, p.id);
         const r = removed;
         if (r) showUndo(builtIn ? `${p.name} reset` : `Deleted ${p.name}`, () => void account.updateAccountSettings((s) => upsertProfile(s, r)).catch(failed("Couldn't restore the profile")));
       }, failed("Couldn't delete the profile"));

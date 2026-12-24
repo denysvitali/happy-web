@@ -185,3 +185,32 @@ test("Codex model retries recover and a failed refresh keeps the last catalog", 
   await expect(page.getByText("Refresh failed. Showing saved models.")).toBeVisible();
   await expect(option).toBeVisible();
 });
+
+test("providers: let a machine's agents use one, and keep its copy current", async ({ page }) => {
+  const violations = watchCsp(page);
+  const mock = createMock();
+  await mock.install(page);
+  await linkAndOpen(page, mock);
+  const calls = (name: string) => mock.rpcCalls.filter((c) => c.method === `m-k8s:${name}`).map((c) => c.params);
+  await page.getByRole("button", { name: "Account and settings" }).click();
+  await page.getByRole("button", { name: /^happy-daemon \(k8s\)/ }).click();
+  const sheet = page.getByRole("dialog", { name: "happy-daemon (k8s)" });
+  const toggle = sheet.getByRole("switch", { name: "Z.AI GLM (work)" });
+  await expect(toggle).not.toBeChecked();
+  // The input itself is visually hidden; its label is the row's name.
+  await sheet.getByText("Z.AI GLM (work)", { exact: true }).click();
+  await expect(toggle).toBeChecked();
+  expect(calls("session-provider-share")).toMatchObject([{ provider: { id: "zai-work", agents: { claude: { defaultModel: "glm-5.1" } } } }]);
+  await page.keyboard.press("Escape");
+
+  await page.getByRole("button", { name: "Account and settings" }).click();
+  await page.getByRole("button", { name: /^Providers/ }).click();
+  await page.getByRole("dialog", { name: "Providers" }).getByText("Z.AI GLM (work)").click();
+  const editor = page.getByRole("dialog", { name: "Edit provider" });
+  await editor.getByRole("button", { name: "Add model" }).click();
+  await editor.getByLabel("Model 4", { exact: true }).fill("deepseek/deepseek-flash");
+  await editor.getByRole("button", { name: "Save" }).click();
+  await expect.poll(() => calls("session-provider-share").length).toBe(2);
+  expect(JSON.stringify(calls("session-provider-share")[1])).toContain('"ANTHROPIC_MODEL":"deepseek/deepseek-flash"');
+  expect(violations).toEqual([]);
+});

@@ -587,6 +587,9 @@ function parseModelEntry(raw: string): { model: string; window?: number } {
   return Number.isInteger(n) && n > 0 ? { model: t.slice(0, at), window: n } : { model: t };
 }
 
+/** The id of a profile's model entry, without its `@tokens` window. */
+export const modelId = (entry: string): string => parseModelEntry(entry).model;
+
 /** Flutter's inferredDefaultModelMode. */
 export function inferredDefaultModel(p: ProviderProfile): string | undefined {
   const fromEnv = (n: string) => {
