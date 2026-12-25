@@ -1,5 +1,5 @@
-// "Link this browser" from the Happy app (account auth request/approve flow,
-// happy_flutter auth_service.dart). The browser shows happy:///account?<key>,
+// "Link this browser" from the Happy app (account auth request/approve flow).
+// The browser shows happy:///account?<key>,
 // where <key> is an ephemeral X25519 public key; the approving app sends back
 // box(masterSecret, key) and the server hands us a token.
 import nacl from "tweetnacl";

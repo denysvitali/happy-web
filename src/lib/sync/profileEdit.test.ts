@@ -61,7 +61,7 @@ describe("profileJson", () => {
     expect(decodeProfile(out)?.name).toBe("Renamed");
   });
 
-  it("writes every field Flutter's fromJson needs for a new profile", () => {
+  it("writes every field for a new profile", () => {
     const d = draftFromProfile(undefined);
     d.name = "New";
     const out = profileJson(d, undefined, "custom_9", 9);
@@ -120,7 +120,7 @@ describe("settings edits", () => {
 });
 
 describe("import", () => {
-  it("parses export lines like Flutter", () => {
+  it("parses export lines", () => {
     const env = parseExports(`# comment\nexport ANTHROPIC_BASE_URL="https://x.ai/anthropic"\nANTHROPIC_AUTH_TOKEN='sk-1'\nnot a var\nexport ANTHROPIC_MODEL=vendor/glm-5`);
     expect(env).toEqual([
       { name: "ANTHROPIC_BASE_URL", value: "https://x.ai/anthropic" },

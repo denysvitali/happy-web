@@ -1,4 +1,4 @@
-// One provider profile, as happy_flutter's profile editor: name, agents,
+// One provider profile: name, agents,
 // environment, Codex model providers, models and context windows. Saving
 // writes only this profile into the shared settings blob; fields the editor
 // does not show (structured configs, startup script, …) are kept.

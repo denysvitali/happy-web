@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import nacl from "tweetnacl";
-import flutter from "./__fixtures__/flutter-vectors.json";
+import keyTree from "./__fixtures__/key-tree-vectors.json";
 import vectors from "./__fixtures__/go-vectors.json";
 import { decodeBase64, decodeBase64Url, decodeHex, encodeBase64, encodeBase64Url, encodeHex } from "./base64";
 import { compress, COMPRESSED, inflate } from "./compress";
@@ -15,11 +15,11 @@ import {
   importAesKey,
 } from "./primitives";
 
-describe("flutter vectors", () => {
-  it("derives the same key tree as happy_flutter DeriveKey", async () => {
-    const master = decodeHex(flutter.masterSecretHex);
-    expect(encodeHex(await deriveKey(master, "Happy EnCoder", ["content"]))).toBe(flutter.contentSeedHex);
-    expect(encodeHex(await deriveKey(master, "Happy Coder", ["analytics", "id"]))).toBe(flutter.analyticsIdSeedHex);
+describe("key tree vectors", () => {
+  it("derives the key tree existing accounts were made with", async () => {
+    const master = decodeHex(keyTree.masterSecretHex);
+    expect(encodeHex(await deriveKey(master, "Happy EnCoder", ["content"]))).toBe(keyTree.contentSeedHex);
+    expect(encodeHex(await deriveKey(master, "Happy Coder", ["analytics", "id"]))).toBe(keyTree.analyticsIdSeedHex);
   });
 });
 
@@ -27,7 +27,7 @@ describe("go vectors", () => {
   const secret = decodeHex(vectors.masterSecretHex);
 
   it("derives the content keypair the Go side seals data keys to", async () => {
-    expect(vectors.contentSeedHex).toBe(flutter.contentSeedHex);
+    expect(vectors.contentSeedHex).toBe(keyTree.contentSeedHex);
     const keys = await deriveAccountKeys(secret);
     expect(encodeHex(keys.content.publicKey)).toBe(vectors.contentPublicKeyHex);
   });

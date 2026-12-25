@@ -138,7 +138,7 @@ export function createMock() {
     s6: ops.map((r, i) => ({ id: `o${i + 1}`, seq: i + 1, localId: null, createdAt: now - (ops.length - i) * 15_000, content: JSON.stringify({ t: "encrypted", c: enc(r) }) })),
   };
 
-  // Account settings as the Happy app syncs them (Flutter Settings.toJson):
+  // The synced account settings:
   // the built-in Anthropic profile plus a user-defined Z.AI GLM gateway whose
   // key is a daemon-side reference.
   const accountSettings = {

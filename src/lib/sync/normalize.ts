@@ -1,6 +1,5 @@
-// Turns one decrypted message record into flat, typed items. Mirrors the
-// subset of happy_flutter's message_processor.dart handlers this client
-// renders: Claude `output`, `codex`, `acp`/`opencode`/`grok`, `event`, the
+// Turns one decrypted message record into flat, typed items. Handles
+// Claude `output`, `codex`, `acp`/`opencode`/`grok`, `event`, the
 // `session` protocol and user text. Anything else becomes an `unknown` item
 // (shown collapsed) rather than being dropped silently.
 import { imageUrl } from "./blobRef";
@@ -72,7 +71,7 @@ const first = (o: Obj, ...keys: string[]): string | undefined => {
   return undefined;
 };
 
-/** wire_parsers.dart: the Agent anchor (tool-call id) a row belongs under.
+/** The Agent anchor (tool-call id) a row belongs under.
  * Only explicit tool ids count: a bare sidechain `parentUuid` chains to the
  * previous transcript row, not to an anchor. */
 function parentOf(o: Obj): string | undefined {
@@ -313,7 +312,7 @@ function claudeOutput(data: Obj): Placed[] {
       break;
     }
     // Progress ticks and SDK bookkeeping: the tool row already shows a live
-    // timer (happy_flutter hides these too).
+    // timer.
     case "tool_progress":
     case "tool_use_summary":
     case "streamlined_tool_use_summary":

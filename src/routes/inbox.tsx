@@ -1,7 +1,7 @@
 // The agent Inbox: goals reached, questions and blockers from every session,
 // laid out like a mail client (message list, open thread beside it). Phones
 // push: /inbox is the list, a message fills the screen. Replies go to the
-// session as a user message quoting the subject (as happy_flutter sends them).
+// session as a user message quoting the subject.
 import { Button, SegmentedControl, Textarea, Tooltip, UnstyledButton } from "@mantine/core";
 import { notifications } from "@mantine/notifications";
 import { Link, useNavigate, useParams } from "@tanstack/react-router";

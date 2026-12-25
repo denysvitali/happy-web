@@ -1,4 +1,4 @@
-// Session folders: the pure model shared with happy_flutter and the daemon
+// Session folders: the pure model shared with the daemon
 // (happy-cli-go docs/operations/session-folders.md). A folder lives at
 // account level (anchor null) or among one session's children (anchor = that
 // session); a session may only join a folder anchored at its own parent.

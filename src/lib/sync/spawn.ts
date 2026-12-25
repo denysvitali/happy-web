@@ -1,7 +1,6 @@
 // Pure helpers behind the "New session" flow: which daemon to use, local
 // folder history, repository parsing, branch lookup replies and the
-// spawn-happy-session request. Backend selection mirrors happy_flutter
-// features/sessions/widgets/new_session_resolution.dart.
+// spawn-happy-session request.
 import type { SpawnHappySessionRequest } from "@/gen/daemon_pb";
 import type { MachineItem, SessionItem } from "./account";
 import { sessionStatus, type MachineMetadata } from "./decode";
@@ -377,7 +376,7 @@ function providerFor(o: Pick<SpawnOptions, "agent" | "profile" | "model">): Prov
 export function buildSpawnRequest(o: SpawnOptions, sessionId: string): SpawnRequestInit {
   const provider = providerFor(o);
   const environmentVariables: Record<string, string> = { ...provider.environmentVariables };
-  // Explicit on every Codex spawn, like Flutter: otherwise Codex inherits its
+  // Explicit on every Codex spawn: otherwise Codex inherits its
   // own account-level Fast default.
   if (agentKey(o.agent) === "codex") environmentVariables.HAPPY_CODEX_FAST_MODE = o.codexFastMode ? "1" : "0";
   const prompt = o.initialPrompt?.trim();

@@ -1,4 +1,4 @@
-// Approving another device from this browser (happy_flutter's "scan QR"):
+// Approving another device from this browser:
 // a terminal (`happy auth login`) or another app shows an ephemeral X25519
 // public key; we seal an answer to it and post it, and the server hands the
 // waiting device a token.

@@ -18,8 +18,8 @@ import {
   usesAccountLogin,
 } from "./profiles";
 
-// The shape happy_flutter's Settings.toJson writes (toJsonWithoutApiKeys).
-const flutterSettings = {
+// Settings as stored by older clients, with some malformed entries.
+const storedSettings = {
   schemaVersion: 3,
   themeMode: "system",
   profiles: [
@@ -64,7 +64,7 @@ const flutterSettings = {
   codexFastMode: true,
 };
 
-const settings = decodeAccountSettings(flutterSettings);
+const settings = decodeAccountSettings(storedSettings);
 
 describe("decodeAccountSettings", () => {
   it("keeps usable profiles and drops malformed entries", () => {
@@ -110,7 +110,7 @@ describe("profile lists", () => {
     expect(sessionProfileId({})).toBeUndefined();
   });
 
-  it("mirrors Flutter's eleven built-ins", () => {
+  it("has the eleven built-ins", () => {
     expect(BUILT_IN_PROFILES.map((p) => p.id)).toEqual(["anthropic", "deepseek", "zai", "minimax", "xiaomi-mimo", "qwen", "openrouter", "openai", "azure-openai", "qwen-token-plan-codex", "custom-codex-proxy"]);
   });
 });
@@ -149,7 +149,7 @@ describe("models", () => {
   const zai = findProfile([], "zai")!;
   const glm = findProfile(settings.profiles, "p-glm")!;
 
-  it("infers a profile's default model like Flutter", () => {
+  it("infers a profile's default model", () => {
     expect(inferredDefaultModel(zai)).toBe("GLM-5.1");
     expect(inferredDefaultModel(glm)).toBe("glm-5");
     expect(inferredDefaultModel(findProfile([], "anthropic")!)).toBeUndefined();

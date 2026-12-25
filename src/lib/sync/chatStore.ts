@@ -55,7 +55,7 @@ export type OutgoingImage = ImageData;
 /** The decrypted user record `send()` writes. Plain text keeps the legacy
  * single-block shape (the daemon special-cases it for slash commands); with
  * images the content becomes a block array the daemon forwards verbatim to
- * the agent (as happy_flutter sends it). `blobs` names the images that were
+ * the agent. `blobs` names the images that were
  * stored apart, by index. */
 export function userRecord(text: string, opts?: SendOptions, images: readonly OutgoingImage[] = [], blobs: readonly (string | undefined)[] = []) {
   const meta: Record<string, unknown> = { sentFrom: "web" };

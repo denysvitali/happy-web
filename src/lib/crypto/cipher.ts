@@ -1,7 +1,6 @@
 // Per-session / per-machine cipher. A row with a wrapped dataEncryptionKey
 // uses AES-256-GCM (EncryptionDataKey); without one, or when it does not
-// unwrap, the account secret is the secretbox key (EncryptionLegacy). This
-// mirrors happy_flutter's encryption_manager.dart fallback.
+// unwrap, the account secret is the secretbox key (EncryptionLegacy).
 import { markDecrypted, type Decrypted } from "../decrypted";
 import { decodeBase64, encodeBase64 } from "./base64";
 import { compress } from "./compress";
@@ -49,7 +48,7 @@ export async function createCipher(keys: AccountKeys, wrappedDek: string | null 
         sealBytes: (b) => encryptDataKeyBytes(b, aes),
       };
     } catch {
-      /* Flutter falls back to legacy when the key does not unwrap. */
+      /* The key does not unwrap: fall back to legacy. */
     }
   }
   const secret = keys.secret;

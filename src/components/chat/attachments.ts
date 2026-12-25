@@ -1,7 +1,7 @@
 // Picked/pasted/dropped files into Anthropic base64 image blocks, within the
-// limits happy_flutter uses (the server's JSON cap is the binding one).
+// limits below (the server's JSON cap is the binding one).
 
-/** Long edge after downscaling: the API's sweet spot (as happy_flutter). */
+/** Long edge after downscaling: the API's sweet spot. */
 const MAX_DIMENSION = 1568;
 /** Per-image base64 cap: happy-cli-go's JSON limit is the binding one. */
 export const MAX_IMAGE_BASE64 = 3_400_000;

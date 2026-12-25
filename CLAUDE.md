@@ -1,7 +1,6 @@
 # CLAUDE.md
 
-`happy-web`: small React client for the Happy server. Companion, not a
-feature-parity rewrite of `happy_flutter`. Keep it fast and small (CI budget:
+`happy-web`: small React client for the Happy server. Keep it fast and small (CI budget:
 all JS `index.html` loads, soft guardrail 400 KB gzip; lazy-load heavy, rarely used UI).
 
 ## Commands
@@ -11,14 +10,13 @@ and after bumping the pinned `ref` in buf.gen.yaml; needs access to happy-cli-go
 happy-cli-go checkout).
 
 ## Wire-format sources of truth
-Server wins over Flutter; record every discrepancy in README.md.
+The server wins; record its surprises in README.md ("Server quirks").
 - Protos: happy-cli-go `proto/server/v1`, `proto/rpc/v1` → `src/gen` (generated, gitignored, CI generates it with secret `HAPPY_CLI_GO_TOKEN`).
 - HTTP: grpc-gateway (`internal/server/server.go`) for auth; most session/machine/message
   routes are compat handlers (`internal/server/compat_handlers_*.go`) with non-proto JSON → zod.
 - Realtime: `internal/server/ws/`, `internal/wsapi`.
 - Crypto: `internal/api/cryptoutil`; key derivation is pinned by this repo's vectors (`src/lib/crypto/__fixtures__`).
 - Semantics: happy-cli-go `CLAUDE.md` Key Invariants, `docs/operations/reference.md`.
-- Behaviour: `happy_flutter`.
 
 ## Rules
 - `.githooks/pre-commit` runs lint, typecheck and tests; keep it green, do not bypass it.
@@ -148,7 +146,7 @@ Server wins over Flutter; record every discrepancy in README.md.
 - New session: right-click a project header (local dirs) → "New session in this directory…"
   opens the modal preselected to that directory. MCP options live under Advanced (Kubernetes
   mode); Bypass is the default permission mode for every agent (other modes are switchable).
-- Session folders: one E2E-encrypted KV doc shared with Flutter and agents
+- Session folders: one E2E-encrypted KV doc shared with agents
   (happy-cli-go `docs/operations/session-folders.md`). `src/lib/sync/folders.ts`
   holds the pure model, `folderSync.ts` the optimistic, version-checked sync,
   `folderList.ts` the foldered list (search stays flat). Never write a doc you
@@ -157,7 +155,7 @@ Server wins over Flutter; record every discrepancy in README.md.
   offers Move to…, Archive (Undo toast) and Select all/Stop/Unarchive/Delete (confirmed);
   mice/pens drag onto folder rows with HTML5 drag-and-drop. `pnpm vectors` also regenerates the Go folder envelopes.
 - Inbox (`/inbox`, lazy): agents' `inbox_send` messages from each session's encrypted
-  `metadata.inbox` (`src/lib/sync/inbox.ts`; same rules as happy_flutter). Read/done/replied
+  `metadata.inbox` (`src/lib/sync/inbox.ts`). Read/done/replied
   is the user's triage (Done = acknowledge; filing offers Undo); a reply is a user message `Re: <subject>\n\n<text>`.
   The badge (`inboxBadge`) numbers only what `needsReply` (as "Needs you" has it, so never archived sessions); other unread mail is a dot.
 - Files (`/s/$sessionId/files?path=`, lazy; session menu "Browse files"): the session's
@@ -181,11 +179,10 @@ Server wins over Flutter; record every discrepancy in README.md.
   "New directory" (`mkdir`) and the row menu's Delete (`rm -rf`, confirmed) also go over
   `bash` with the path on stdin; `removePath` refuses `/` and relative paths.
 - Providers (Settings → Providers, or the provider chip's "Manage providers…"; lazy,
-  `account/ProvidersSheet.tsx` + `ProfileEditor.tsx`): edits Flutter's profiles in the
+  `account/ProvidersSheet.tsx` + `ProfileEditor.tsx`): edits the profiles in the
   account settings blob. `Account.updateAccountSettings(edit)` is the only writer: a pure
   edit from `lib/sync/profileEdit.ts`, version-checked, re-run on `version-mismatch`;
-  unknown keys and profile fields pass through, and every profile written must decode with
-  Flutter's `AIBackendProfile.fromJson` (one bad one breaks Flutter's whole settings).
+  unknown keys and profile fields pass through, and every profile is written with all its fields.
   The model picker's "Custom model…" (Claude/Codex) remembers ids in `customModelModes`.
 - Providers for agents (Machine sheet, `account/SharedProviders.tsx`, `lib/sync/sharedProviders.ts`): opt-in per
   machine and profile, so its agents can `session_spawn` children on it. The daemon can't read the settings blob, so
@@ -265,7 +262,7 @@ Server wins over Flutter; record every discrepancy in README.md.
   resolves them, near the screen, in a box of the final size (`sync/blobs.ts`; ciphertext cached in the
   `happy-web-blobs` database, ≤100 MB, deleted by "Forget this device"). A failed upload goes inline.
   Live packets apply in arrival order (`ChatStore.inOrder`): a delta must follow its snapshot.
-- Image attachments follow happy_flutter: user content becomes a block array with base64
+- Image attachments: user content becomes a block array with base64
   `image` blocks (≤1568px, ≤3.4 MB base64); Har/OpenCode are text-only.
   A message over the server's 2 MiB cap has its images written to `/tmp` in the session instead
   and only names the paths (`lib/sync/imageFiles.ts`); that needs a running session.

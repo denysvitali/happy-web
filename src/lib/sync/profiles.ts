@@ -3,17 +3,14 @@
 // built-ins, compatibility, and turning a profile + model into the
 // `profileId` / `environmentVariables` / `model` of spawn-happy-session.
 //
-// Sources: happy_flutter lib/core/models/settings.dart (AIBackendProfile),
-// built_in_profiles.dart, services/_sync_operations_session_profile.dart and
-// _sync_operations_session_model_env.dart; happy-cli-go
-// internal/daemon/spawn_provider_env.go and spawn_model.go (the daemon is the
-// authority on what it accepts).
+// The daemon is the authority on what it accepts: happy-cli-go
+// internal/daemon/spawn_provider_env.go and spawn_model.go.
 //
 // Profiles live in the account settings blob (GET /v1/account/settings,
 // legacy secretbox under the master secret; edits: ./profileEdit.ts). Env values may be literals or
 // `${VAR:-default}` references that the daemon expands from its own
-// environment, which is how built-ins keep API keys on the daemon. Flutter
-// keeps `openaiConfig/azureOpenAIConfig/togetherAIConfig.apiKey` on the device
+// environment, which is how built-ins keep API keys on the daemon. The
+// Happy app kept `openaiConfig/azureOpenAIConfig/togetherAIConfig.apiKey` on the device
 // that created the profile; those never reach this client.
 import { z } from "zod/mini";
 
@@ -65,7 +62,7 @@ export interface AccountSettings {
   /** Profile id (or `anthropic`/`openai` for no profile) → favourite model. */
   favoriteModelsByProfile: Record<string, string>;
   codexFastMode: boolean;
-  /** Model ids typed into a picker, newest first (Flutter `customModelModes`). */
+  /** Model ids typed into a picker, newest first. */
   customModelModes: string[];
 }
 
@@ -158,18 +155,18 @@ export function decodeProfile(raw: unknown): ProviderProfile | null {
     defaultPermissionMode: p.defaultPermissionMode,
     contextWindow: nonNull(p.contextWindow),
     models: p.models.filter((m): m is string => typeof m === "string" && m.trim() !== ""),
-    // Flutter's default is claude/codex/agy on; profiles from the retired
+    // The default is claude/codex/agy on; profiles from the retired
     // Gemini agent carry `gemini` instead of `agy`.
     compatibility: c ? { claude: c.claude, codex: c.codex, agy: c.agy ?? c.gemini ?? true, pi: c.pi } : { claude: true, codex: true, agy: true, pi: true },
   };
 }
 
-/** The decrypted account settings blob (Flutter's `Settings.toJson`). */
+/** The decrypted account settings blob. */
 export function decodeAccountSettings(raw: unknown): AccountSettings {
   const r = rawSettings.safeParse(raw ?? {});
   if (!r.success) return EMPTY_SETTINGS;
   const byAgent = stringsOf(r.data.lastUsedProfilesByAgent);
-  // Flutter migrates the retired `gemini` key to `agy`.
+  // The retired `gemini` key became `agy`.
   if (byAgent.gemini !== undefined) {
     byAgent.agy ??= byAgent.gemini;
     delete byAgent.gemini;
@@ -183,7 +180,7 @@ export function decodeAccountSettings(raw: unknown): AccountSettings {
   };
 }
 
-// ---- built-ins (mirrors happy_flutter built_in_profiles.dart) ----------------
+// ---- built-ins ---------------------------------------------------------------
 
 const CLAUDE_ONLY: Compatibility = { claude: true, codex: false, agy: false, pi: true };
 const CODEX_ONLY: Compatibility = { claude: false, codex: true, agy: false, pi: false };
@@ -196,7 +193,7 @@ const builtIn = (p: Pick<ProviderProfile, "id" | "name" | "description" | "defau
   env: p.env ?? [],
 });
 
-/** Anthropic-compatible gateway env in Flutter's shape for `prefix`. */
+/** Anthropic-compatible gateway env for `prefix`. */
 function gatewayEnv(prefix: string, baseUrl: string, model: string, keyName = "API_KEY", timeout = "3000000"): EnvVar[] {
   return env([
     ["ANTHROPIC_BASE_URL", `\${${prefix}_BASE_URL:-${baseUrl}}`],
@@ -350,7 +347,7 @@ const TOKEN_PLAN_CODEX_MODELS = new Set(["qwen3.8-max-preview", "qwen3.7-max", "
 
 // ---- agents ----------------------------------------------------------------
 
-/** Flutter's normalizeAgentKey: the key of `lastUsedProfilesByAgent`. */
+/** The key of `lastUsedProfilesByAgent`. */
 export function agentKey(agent: string | undefined): string {
   switch (agent) {
     case "codex":
@@ -385,7 +382,7 @@ export function supportsAgent(p: ProviderProfile, agent: string | undefined): bo
 }
 
 /** The user's profiles first, then built-ins they did not override, filtered
- * to `agent` (Flutter's in-session list). */
+ * to `agent`. */
 export function profilesForAgent(custom: readonly ProviderProfile[], agent: string | undefined): ProviderProfile[] {
   const seen = new Set<string>();
   return [...custom, ...BUILT_IN_PROFILES].filter((p) => supportsAgent(p, agent) && !seen.has(p.id) && (seen.add(p.id), true));
@@ -396,7 +393,7 @@ export function findProfile(custom: readonly ProviderProfile[], id: string | und
   return custom.find((p) => p.id === id) ?? BUILT_IN_PROFILES.find((p) => p.id === id);
 }
 
-/** Flutter's resolveSelectedProfileIdForAgent: the remembered profile when it
+/** The remembered profile when it
  * still exists and supports the agent; no entry means "no profile". */
 export function selectedProfileIdForAgent(s: AccountSettings, agent: string | undefined, remembered?: string): string | undefined {
   const id = remembered ?? s.lastUsedProfilesByAgent[agentKey(agent)];
@@ -463,7 +460,7 @@ function openaiBaseUrl(p: ProviderProfile): string | undefined {
   return raw ? expandDefault(raw) || undefined : undefined;
 }
 
-/** Codex profiles that route to their own catalog (Flutter _isCustomCodexProfile). */
+/** Codex profiles that route to their own catalog. */
 export function isCustomCodexProfile(p: ProviderProfile | undefined): boolean {
   if (!p) return false;
   if (p.codexProviders.length || p.models.length || p.azure) return true;
@@ -513,7 +510,7 @@ export function displayEnvValue(e: EnvVar): string {
   return SECRET_NAME.test(e.name) ? "••••••" : e.value;
 }
 
-/** Flutter keeps OpenAI/Azure/Together API keys on the phone that created the
+/** The Happy app kept OpenAI/Azure/Together API keys on the phone that made the
  * profile; such a profile reaches the daemon here without its key. */
 export function needsDeviceKey(p: ProviderProfile | undefined): boolean {
   if (!p) return false;
@@ -521,7 +518,7 @@ export function needsDeviceKey(p: ProviderProfile | undefined): boolean {
   return (!!p.openai && !p.openai.apiKey && !has("OPENAI_API_KEY")) || (!!p.azure && !p.azure.apiKey && !has("AZURE_OPENAI_API_KEY")) || (!!p.together && !p.together.apiKey && !has("TOGETHER_API_KEY"));
 }
 
-/** Flutter's _profileEnvironmentVariables: the profile's routing env. */
+/** The profile's routing env. */
 export function profileEnv(p: ProviderProfile): Record<string, string> {
   const out: Record<string, string> = {};
   for (const e of p.env) out[e.name] = e.value;
@@ -590,7 +587,7 @@ function parseModelEntry(raw: string): { model: string; window?: number } {
 /** The id of a profile's model entry, without its `@tokens` window. */
 export const modelId = (entry: string): string => parseModelEntry(entry).model;
 
-/** Flutter's inferredDefaultModelMode. */
+/** The profile's own default, else the first model its config names. */
 export function inferredDefaultModel(p: ProviderProfile): string | undefined {
   const fromEnv = (n: string) => {
     const v = envValue(p, n);
@@ -609,7 +606,7 @@ export function inferredDefaultModel(p: ProviderProfile): string | undefined {
   );
 }
 
-/** Flutter's favoriteModelProviderKey. */
+/** The `favoriteModelsByProfile` key. */
 function favoriteKey(p: ProviderProfile | undefined, agent: string | undefined): string {
   if (p) return p.id;
   const k = agentKey(agent);
@@ -618,8 +615,7 @@ function favoriteKey(p: ProviderProfile | undefined, agent: string | undefined):
 
 /** Drops a model the target provider cannot serve: Claude models on a
  * gateway, non-Claude ids on plain Claude, unknown Codex slugs on ChatGPT
- * (Flutter _normalizeModelModeForAgent; the daemon refuses the first with
- * `provider_model_mismatch`). */
+ * (the daemon refuses the first with `provider_model_mismatch`). */
 export function normalizeModelForProfile(model: string, p: ProviderProfile | undefined, agent: string | undefined): string {
   const m = model.trim();
   if (!m || m === "default") return "default";
@@ -639,7 +635,7 @@ export function normalizeModelForProfile(model: string, p: ProviderProfile | und
 
 /** The model a session (or a new one) should run after choosing `p`:
  * the current model when the profile lists it, else the favourite for that
- * provider, else the profile's default (Flutter _onProfileChanged). */
+ * provider, else the profile's default. */
 export function modelForProfile(o: { profile: ProviderProfile | undefined; agent: string | undefined; current?: string | undefined; favorites?: Record<string, string> | undefined }): string {
   const { profile: p, agent } = o;
   const current = o.current?.trim();
@@ -661,8 +657,7 @@ export function contextWindowFor(p: ProviderProfile, model: string): number | un
   return p.contextWindow && p.contextWindow > 0 ? p.contextWindow : undefined;
 }
 
-/** Re-points every Claude model knob at `main` on a gateway (Flutter
- * applyModelSelectionToEnv); a distinct fast model the profile set is kept
+/** Re-points every Claude model knob at `main` on a gateway; a distinct fast model the profile set is kept
  * for the haiku-class knobs. */
 function bindClaudeModel(e: Record<string, string>, main: string): Record<string, string> {
   const previous = providerModel(e.ANTHROPIC_MODEL ?? e.ANTHROPIC_DEFAULT_OPUS_MODEL ?? "");
@@ -706,7 +701,7 @@ export function providerSpawn(o: { profile: ProviderProfile | undefined; agent: 
   if (!p) return { profileId: NO_PROFILE, environmentVariables: {}, model: normalizeModelForProfile(requested, undefined, agent) };
   const gateway = k === "claude" && isThirdPartyAnthropic(anthropicBaseUrl(p));
   // A tier alias falls back to the profile default; an explicit Claude id is
-  // a mistake worth saying (Flutter rejectExplicitClaudeModelOnGateway).
+  // a mistake worth saying.
   const slug = slugOf(requested).toLowerCase();
   if (gateway && (slug.startsWith("claude-") || slug.includes("/claude-"))) {
     throw new Error(`${requested} cannot run on ${p.name}: the daemon refuses Claude models on third-party gateways`);

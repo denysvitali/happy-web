@@ -891,8 +891,7 @@ export class Account {
   }
 
   /** Provider profiles and per-agent choices from the account settings
-   * (Flutter's synced Settings blob, legacy secretbox under the master
-   * secret). */
+   * (a synced blob, legacy secretbox under the master secret). */
   async fetchAccountSettings(signal?: AbortSignal): Promise<AccountSettings> {
     const res = await this.api.getAccountSettings(signal);
     if (!res.settings) return EMPTY_SETTINGS;
@@ -1369,7 +1368,7 @@ export class Account {
     try {
       res = await call;
     } catch (e) {
-      // Slow (e.g. Kubernetes) spawns can outlive the RPC; like Flutter, look
+      // Slow (e.g. Kubernetes) spawns can outlive the RPC: look
       // for the session we asked for before reporting failure.
       if (!(e instanceof Error && /timeout|timed out/i.test(e.message))) throw e;
       for (let i = 0; i < 12; i++) {

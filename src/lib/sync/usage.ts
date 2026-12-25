@@ -1,8 +1,7 @@
 // Account usage limits (machine RPCs `get-claude-usage-limits` /
 // `get-codex-usage` / `get-agy-usage`), server usage reports
 // (`POST /v1/usage/query`), and per-session context usage derived from raw
-// decrypted message records. Pure; mirrors happy_flutter's
-// claude_usage_limits.dart / codex_usage_summary.dart.
+// decrypted message records. Pure.
 import type { UsageQueryResponse } from "../api/schemas";
 
 type Obj = Record<string, unknown>;
@@ -564,8 +563,7 @@ function reportedFor(reported: Record<string, number> | undefined, model: string
 /** Assumed when nobody reports or configures a window. */
 const ASSUMED_WINDOW = 190_000;
 
-/** A known window for model ids that carry it (happy_flutter
- * defaultContextWindowForModel), else undefined. */
+/** A known window for model ids that carry it, else undefined. */
 export function knownContextWindow(model: string | undefined): number | undefined {
   const m = (model ?? "").trim().toLowerCase().split("/").pop() ?? "";
   if (!m) return undefined;

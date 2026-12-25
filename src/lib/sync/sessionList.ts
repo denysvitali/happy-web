@@ -90,7 +90,7 @@ export const AGENT_LABEL: Record<string, string> = {
   gemini: "Gemini",
 };
 
-/** Flutter treats a missing flavor as Claude. */
+/** A missing flavor means Claude. */
 export function agentOf(flavor: string | undefined): string {
   const f = (flavor ?? "").trim().toLowerCase();
   if (!f) return "claude";
@@ -122,7 +122,7 @@ export function projectOf(m: SessionMetadata): string {
   return repoSlug(m.repoUrl) || repoSlug(m.gitRemoteUrl) || displayPath(m);
 }
 
-/** Flutter's SessionPodDisplayState, minus "archived" (that is the status). */
+/** The Pod's display state, minus "archived" (that is the status). */
 export function podStateOf(s: SessionItem): PodState | undefined {
   const m = s.meta;
   if (runtimeOf(m) !== "kubernetes" || s.archived) return undefined;
@@ -646,7 +646,7 @@ export function hashString(s: string): number {
 
 // ---- machines -------------------------------------------------------------------
 
-/** Flutter treats a machine as online within MACHINE_PRESENCE_MS of activeAt. */
+/** Online: active, and seen within MACHINE_PRESENCE_MS. */
 export function isMachineOnline(m: MachineItem, now: number): boolean {
   return m.active && now - m.activeAt < MACHINE_PRESENCE_MS;
 }

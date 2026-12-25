@@ -71,7 +71,7 @@ describe("session list helpers", () => {
     expect(projectOf({ path: "/workspace/x", repoUrl: "https://github.com/a/b" })).toBe("a/b");
   });
 
-  it("derives pod state like Flutter", () => {
+  it("derives pod state", () => {
     expect(podStateOf(mk("a", {}))).toBeUndefined();
     expect(podStateOf(mk("a", { runtimeType: "kubernetes", podPaused: true }))).toBe("paused");
     expect(podStateOf(mk("a", { runtimeType: "kubernetes", podPhase: "Failed" }))).toBe("failed");

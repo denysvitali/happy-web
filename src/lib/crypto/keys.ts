@@ -1,8 +1,7 @@
-// Account key material derived from the 32-byte master secret, matching
-// happy_flutter's DeriveKey (lib/core/encryption/derive_key.dart) and
-// libsodium crypto_box_seed_keypair. Daemons seal data keys to the public key
-// the app hands them, so Flutter is the authority here. Note:
-// happy-cli-go's flutter_compat_test.go helper swaps the root HMAC arguments.
+// Account key material derived from the 32-byte master secret, with
+// libsodium's crypto_box_seed_keypair for the content key. Daemons seal data keys
+// to the public key a client hands them, so this order of the root HMAC's
+// arguments is fixed by existing accounts (pinned by key-tree-vectors.json).
 import nacl from "tweetnacl";
 import { concatBytes } from "./base64";
 import { decryptWithEphemeralKey, importBoxSecret, openEphemeralBox } from "./primitives";

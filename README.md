@@ -2,8 +2,7 @@
 
 A fast, lightweight web client for the [Happy](https://github.com/denysvitali/happy-cli-go)
 server: link this browser from the Happy app, then follow, steer and start agent sessions
-(Claude Code, Codex, OpenCode, …). It's a companion client, not a feature-parity rewrite of
-`happy_flutter`.
+(Claude Code, Codex, OpenCode, …).
 
 Live: <https://happyw.denv.it> · UI snapshots of the latest build: <https://happyw.denv.it/screenshots/>
 
@@ -107,7 +106,7 @@ Then open the Happy app → **Settings → Account → Link New Device** and sca
   public key>`, the app answers with `box(masterSecret)`, and the server returns a token.
   Session and machine payloads use AES-256-GCM data keys (sealed to the account content
   key) or legacy NaCl secretbox. Both paths are tested against vectors produced by the Go
-  code and by Flutter's own key derivation.
+  code, and the key tree against a fixed one.
 - **Linking other devices** (Settings → Machines → Link a machine…, or the
   `<webapp>/terminal/connect#key=…` page `happy auth login --method web` opens; set the
   CLI's `HAPPY_WEBAPP_URL` to this app). A terminal (`happy://terminal?<key>`) gets the
@@ -157,7 +156,7 @@ e2e/               Playwright mocks (HTTP + socket.io), smoke test, screenshot c
 It merges without coordination: `seen` takes the max per session, `inbox` keeps the entry
 with the newest `at` (ms; a cleared entry stays as `{ "at": … }`). Writers re-apply on a
 409, drop sessions they no longer list, keep at most 2000 Inbox entries, and never write a
-document they can't read or whose `v` is newer. happy_flutter does not use it yet.
+document they can't read or whose `v` is newer.
 
 A mark costs ~43 bytes, nearly all of it the session's random id, so the document grows with
 the session list and hardly compresses. A second key of the same format, `read-state-recent`,
@@ -222,67 +221,47 @@ overlaps the copy by one row, and if the server's row differs the copy is droppe
 via `localId`. Codex `message-stream` previews are replaced by the final message that has
 the same `streamId`.
 
-## Differences found between Flutter and the Go server
+## Server quirks
 
-The server wins wherever they disagree. Found while building this client:
+Where the Go server and daemon behave differently from what their protos suggest:
 
 1. **Content-key derivation.** The root HMAC is keyed with `"<usage> Master Seed"` and
-   takes the secret as data (Flutter's `derive_key.dart`). Daemons seal data keys to the
-   public key the app sends, so that order is the effective one. Pinned by a vector
-   produced by running Flutter's Dart code.
+   takes the secret as data. Daemons seal data keys to the public key a client sends, so
+   that order is the effective one. Pinned by `key-tree-vectors.json`.
 2. **Most REST routes aren't grpc-gateway JSON.** Sessions, machines and messages come
    from hand-written compat handlers. `GET /v1/machines` returns a bare array, sessions use
    `lifecycleStateCleartext`, and int64 values are JSON numbers. protobuf-es is used only
    for gateway routes (auth) and RPC payloads; everything else is validated with zod.
-3. **`update-machine` carries `machineId`.** Flutter reads `id` and so ignores these
-   updates. This client uses `machineId`.
-4. **Flutter drops `lifecycleStateCleartext`** from REST-loaded sessions; this client uses it.
-5. **Message `content` comes in two shapes:** an object `{t:'encrypted',c}` on the socket,
+3. **`update-machine` carries `machineId`**, not `id`.
+4. **Message `content` comes in two shapes:** an object `{t:'encrypted',c}` on the socket,
    and the same object as a JSON *string* from `GET /v3`.
-6. **MCP server list.** The server knows `github-actions`, `loki` and `prometheus`; Flutter
-   lists two, so deselecting one in Flutter also silently disables `prometheus`.
-7. **`kubernetesCheckoutBaseDir` is read by Flutter but never published** by the daemon.
-   Clients fall back to `/workspace`.
-8. **Two meanings of "default" model.** In message meta, `model: null` means "no change";
+5. **`kubernetesCheckoutBaseDir` is never published** by the daemon. Clients fall back to
+   `/workspace`.
+6. **Two meanings of "default" model.** In message meta, `model: null` means "no change";
    in a spawn request, `"default"` means the account default. Going back to Default inside
    a session needs a respawn.
-9. **Codex sessions report no context usage** over the app-server path (token-usage
+7. **Codex sessions report no context usage** over the app-server path (token-usage
    notifications aren't forwarded), and Codex's `safe-yolo` permission mode maps to a
    read-only sandbox.
-10. **Phantom fields.** Flutter sends `startupBashScript` and reads `runtimeType` /
-    `podName` / `phase` from spawn responses; none of these exist in the proto.
-11. **Rename.** Flutter calls `POST /v1/sessions/:id/rename`, which the server doesn't
-    have. This client writes `name` (and `summary`) through
-    `POST /v1/sessions/:id/metadata` with `expectedVersion`, retrying on version mismatch.
-12. **No archived filter on `/v2/sessions`.** All sessions (archived included) are
-    downloaded and decrypted on a full listing (only with an empty cache; deltas and id checks after).
-13. **Codex speed on Claude spawns.** Flutter stamps `HAPPY_CODEX_FAST_MODE` on every
-    spawn; on Claude it is meaningless and, as a non-switchable key, forced every
-    Kubernetes provider switch into a full Pod replacement. The daemon now strips it
-    (`normalizeCodexFastModeEnv`); this client sends it for Codex only.
-14. **OpenRouter's built-in default model is refused.** Flutter's `openrouter` profile
-    defaults to `anthropic/claude-opus-4.6`, a Claude id, and the daemon rejects any Claude
-    model on a third-party `ANTHROPIC_BASE_URL` (`provider_model_mismatch`). This client
-    starts that profile on `default`.
-15. **`model: "default"` on a gateway restore checks the old model.** The daemon's
+8. **No rename route.** This client writes `name` (and `summary`) through
+   `POST /v1/sessions/:id/metadata` with `expectedVersion`, retrying on version mismatch.
+9. **No archived filter on `/v2/sessions`.** All sessions (archived included) are
+   downloaded and decrypted on a full listing (only with an empty cache; deltas and id checks after).
+10. **`HAPPY_CODEX_FAST_MODE` is for Codex spawns only.** Elsewhere it is meaningless; the
+    daemon strips it (`normalizeCodexFastModeEnv`).
+11. **Claude models are refused on a gateway.** The daemon rejects any Claude model on a
+    third-party `ANTHROPIC_BASE_URL` (`provider_model_mismatch`), so the built-in
+    `openrouter` profile starts on `default`.
+12. **`model: "default"` on a gateway restore checks the old model.** The daemon's
     provider/model preflight runs before the restore writes the new model, so a gateway
     profile with no `ANTHROPIC_MODEL` is checked against the session's previous model.
     Switching a session on `opus` to such a profile is refused; this client says so before
     sending.
-16. **In-Pod switch skips `${VAR:-default}` expansion.** Pod spawns expand profile
+13. **In-Pod switch skips `${VAR:-default}` expansion.** Pod spawns expand profile
     references against the daemon environment (`buildSpawnEnvMap`), but the in-Pod
     Claude switch forwards the request env as sent (`kube_inpod_switch.go`). Built-in
     profiles store references, so a Kubernetes switch to one appears to hand Claude the
     literal reference. Server-side; clients cannot expand the daemon's variables.
-17. **Settings write ack.** `POST /v1/account/settings` answers `{success, version}`;
-    Flutter reads `settingsVersion` from it, finds nothing and keeps its old version, so
-    its next write conflicts once and rebases. This client reads `version`, and on a
-    `version-mismatch` re-applies only its own edit (one profile, one custom model) to
-    `currentSettings`, never the whole `profiles` list.
-18. **Profile default from a reference.** Flutter's editor derives `defaultModelMode`
-    from the raw env value, so a built-in edited there can store
-    `${Z_AI_OPUS_MODEL:-glm-5.1}` as its default model. This client stores the fallback
-    (`glm-5.1`).
-19. **Antigravity images and models.** Since happy-cli-go `17e3bad` agy runs over ACP: it
-    takes `image` blocks and publishes `metadata.agyModels` (`{id, name}`). Flutter still
-    refuses images for agy and shows no picker; this client offers both.
+14. **Settings write ack.** `POST /v1/account/settings` answers `{success, version}`. On a
+    `version-mismatch` this client re-applies only its own edit (one profile, one custom
+    model) to `currentSettings`, never the whole `profiles` list.

@@ -141,7 +141,7 @@ export function machineName(m: MachineMetadata, id: string): string {
 // ---- status -----------------------------------------------------------------
 
 /** The server archives a session after 10 minutes without a heartbeat, so
- * `active` with an older activeAt is stale. Flutter treats a machine as
+ * `active` with an older activeAt is stale. A machine counts as
  * online within 120s of activeAt. */
 export const SESSION_STALE_MS = 10 * 60_000;
 export const MACHINE_PRESENCE_MS = 120_000;

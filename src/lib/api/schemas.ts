@@ -82,7 +82,7 @@ export const machineRow = z.object({
 });
 export type MachineRow = z.infer<typeof machineRow>;
 
-/** GET /v1/machines answers a bare array (Flutter also accepts {machines}). */
+/** GET /v1/machines answers a bare array; {machines} is accepted too. */
 export const machinesResponse = z.union([
   z.array(machineRow),
   z.pipe(z.object({ machines: z.array(machineRow) }), z.transform((v) => v.machines)),

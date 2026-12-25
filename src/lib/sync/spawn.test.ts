@@ -46,7 +46,7 @@ const session = (id: string, meta: SessionMetadata, updatedAt: number): SessionI
   undecryptable: false,
 });
 
-describe("spawn helpers (Flutter parity)", () => {
+describe("spawn helpers", () => {
   it("derives the Kubernetes checkout path from the repo URL", () => {
     expect(kubernetesCheckoutPath({}, "https://github.com/acme/My.Repo.git")).toBe("/workspace/my.repo");
     expect(kubernetesCheckoutPath({}, "git@github.com:acme/happy-web")).toBe("/workspace/happy-web");
@@ -70,7 +70,7 @@ describe("spawn helpers (Flutter parity)", () => {
     expect(sessionsInDirectory(items, host, "", now)).toEqual([]);
   });
 
-  it("chooses backends like Flutter", () => {
+  it("chooses backends", () => {
     expect(spawnBackends({})).toEqual(["local"]);
     expect(initialBackend({ spawnBackends: ["kubernetes", "local"] })).toBe("local");
     expect(initialBackend({ spawnBackends: ["kubernetes"] })).toBe("kubernetes");

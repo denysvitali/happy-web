@@ -4,7 +4,7 @@ import type { Presence, SessionItem } from "@/lib/sync/account";
 /** Ephemeral thinking and background flags older than this are ignored. */
 export const THINKING_TTL_MS = 60_000;
 
-/** Both come only from ephemerals (Flutter: ready is not a state). */
+/** Both come only from ephemerals (ready is not a state). */
 export function statusOf(s: SessionItem, presence: ReadonlyMap<string, Presence>, now: number): SessionStatus {
   const p = presence.get(s.id);
   const fresh = !!p && now - p.activeAt < THINKING_TTL_MS;
