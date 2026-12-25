@@ -114,6 +114,8 @@ export class ChatStore {
   private sealedAfter = 0;
   /** `through` of the copy on disk. */
   private savedThrough = -1;
+  /** A read that runs ahead of the socket (`readAhead`). */
+  private ahead: AbortController | undefined;
   private texts = new Map<string, { text: string; opts: SendOptions | undefined; images: readonly OutgoingImage[] }>();
 
   constructor(
@@ -228,13 +230,13 @@ export class ChatStore {
   /** Pages forward from the covered cursor, applying each page as it lands: pages are
    * byte-capped, so a long history streams in instead of arriving as one
    * multi-MB response. */
-  private async pageForward(traceParent?: SpanContext): Promise<number> {
+  private async pageForward(traceParent?: SpanContext, signal?: AbortSignal): Promise<number> {
     let total = 0;
     for (;;) {
       // The first read after a restore overlaps the saved copy by one row.
       const check = this.unchecked;
       const after = check ? check.seq - 1 : this.forward;
-      const res = await this.api.getMessages(this.sessionId, after, PAGE, undefined, traceParent);
+      const res = await this.api.getMessages(this.sessionId, after, PAGE, signal, traceParent);
       if (check) {
         if (res.messages[0]?.id !== check.id) {
           this.discardSaved();
@@ -343,7 +345,25 @@ export class ChatStore {
 
   catchUp(): Promise<void> {
     if (this.start === undefined) return this.chain;
+    this.ahead?.abort();
     return this.fill("chat.catch_up");
+  }
+
+  /** Reads what was missed while the socket is still dialing. Only a head
+   * start: `catchUp` must follow once the socket is up, and cuts this short,
+   * since a request sent before a phone's network is back may never return. */
+  readAhead(): void {
+    if (!this.loaded || this.ahead) return;
+    const ctrl = (this.ahead = new AbortController());
+    void this.serial(async () => {
+      try {
+        if (!ctrl.signal.aborted) await this.pageForward(undefined, ctrl.signal);
+      } catch {
+        /* catchUp reads it, and reports what fails */
+      } finally {
+        this.ahead = undefined;
+      }
+    });
   }
 
   /** Applies live packets in the order they arrived, however long each took to

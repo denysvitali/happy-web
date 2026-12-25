@@ -387,4 +387,17 @@ describe("ChatStore with a saved copy", () => {
     expect([copy.after, copy.through, copy.rows.map((r) => r.seq)]).toEqual([51, 251, range(52, 251)]);
     expect(store.snapshot()).toBeNull();
   });
+
+  it("a read ahead of the socket never delays or replaces the catch-up", async () => {
+    const { api, getMessages } = fakeApi(10, 500);
+    const store = reopen(api, null);
+    await store.open(10);
+    getMessages.mockImplementationOnce((_id, _after, _limit, signal?: AbortSignal) => new Promise((_, no) => signal!.addEventListener("abort", () => no(signal!.reason as Error))));
+    store.readAhead();
+    store.readAhead(); // a wake fires several events
+    await vi.waitFor(() => expect(getMessages).toHaveBeenCalledTimes(2));
+    await store.catchUp();
+    expect(getMessages).toHaveBeenCalledTimes(3);
+    expect(store.meta.get().error).toBeUndefined();
+  });
 });

@@ -215,6 +215,8 @@ arrive over the socket without a gap count as read and are not fetched again.
 
 Realtime events are never trusted to be gapless. Every (re)connect and every seq gap
 triggers a catch-up from the last seq read (closed chats kept warm: only if the list shows they moved).
+A wake with a doubtful socket reads the open chats at once, next to the dial, and again when it
+connects. Folders, read state and machines are refreshed after the chat and the list.
 A chat opens with its saved copy (`messageCache.ts`), still marked as loading, and reads on from it; that read
 overlaps the copy by one row, and if the server's row differs the copy is dropped. Sends are idempotent
 via `localId`. Codex `message-stream` previews are replaced by the final message that has

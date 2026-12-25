@@ -100,6 +100,25 @@ describe("session list", () => {
     });
   });
 
+  it("a wake reads the open chat at once when the socket may have missed something", async () => {
+    const a = (await setup(1)).open();
+    await a.refresh();
+    const getMessages = vi.fn(async () => ({ messages: [], hasMore: false }));
+    (a.account.api as unknown as Record<string, unknown>).getMessages = getMessages;
+    vi.stubGlobal("document", { visibilityState: "visible" });
+    const wake = () => (a.account as unknown as { onVisible(): void }).onVisible();
+    const { store, release } = await a.account.openChat(a.list()[0]!);
+    await store.catchUp();
+    getMessages.mockClear();
+    wake();
+    await vi.waitFor(() => expect(getMessages).toHaveBeenCalledOnce());
+    release();
+    getMessages.mockClear();
+    wake(); // a closed chat waits for the list to say it moved
+    await new Promise((r) => setTimeout(r, 5));
+    expect(getMessages).not.toHaveBeenCalled();
+  });
+
   it("shows a lone event at once", async () => {
     const a = (await setup(2)).open();
     await a.refresh();

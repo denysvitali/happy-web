@@ -148,6 +148,10 @@ export interface Spawning {
 const SPAWN_WAIT_MS = 5 * 60_000;
 /** The server's live list reaches back 15 minutes; clocks differ a little. */
 const ACTIVE_MS = 20 * 60_000;
+/** A socket silent for this long may have missed something: a wake reads ahead of it. */
+const DOUBTFUL_MS = 20_000;
+/** What a reconnect refreshes last waits at most this long for the chat and the list. */
+const RECONNECT_REST_MS = 5_000;
 /** Closed chats kept loaded (and socket-fed) for a quick return. */
 const WARM_CHATS = 3;
 /** Bounds IndexedDB cache hydration so a wedged mobile wake DB open never blocks fetchSessions. */
@@ -553,6 +557,12 @@ export class Account {
     if (chat) void this.messageCache.save(id, chat);
   }
 
+  /** Shows what open chats missed without waiting for the socket's dial. */
+  private readAhead(): void {
+    if (this.realtime.connected && this.realtime.quietMs() < DOUBTFUL_MS) return;
+    for (const { store, refs } of this.chats.values()) if (refs > 0) store.readAhead();
+  }
+
   /** Drops a deleted session (deltas never report deletions). */
   private forgetRow(id: string): void {
     void this.messageCache.prune((x) => x !== id);
@@ -670,6 +680,7 @@ export class Account {
 
   private onOnline = (): void => {
     this.recordLifecycle("online");
+    this.readAhead();
     this.realtime.nudge({ reason: "online", force: true });
     if (this.qc.getQueryState(sessionsKey)?.status === "error") void this.refreshList(0);
   };
@@ -709,6 +720,7 @@ export class Account {
       return void this.reads.flush(true);
     }
     this.recordLifecycle("visible");
+    this.readAhead();
     this.realtime.nudge({ reason: "visible" });
     if (this.qc.getQueryState(sessionsKey)?.status === "error") void this.refreshList(0);
     const list = this.patches.list() ?? [];
@@ -930,15 +942,20 @@ export class Account {
       if (this.folders.state.get().status === "error") void this.folders.load();
       return;
     }
-    void this.folders.load();
-    void this.reads.load();
-    void this.refreshList().then(() => {
+    for (const { store, refs } of this.chats.values()) if (refs > 0) void store.catchUp();
+    const listed = this.refreshList();
+    // One link carries it all, and these say little new: after what is on screen.
+    void atMost(RECONNECT_REST_MS, listed).then(() => {
+      if (this.stopped) return;
+      void this.folders.load();
+      void this.reads.load();
+      void this.qc.invalidateQueries({ queryKey: machinesKey });
+    });
+    void listed.then(() => {
       // Closed chats kept warm: read only those that moved while we were away.
       const seqs = new Map((this.patches.list() ?? []).map((s) => [s.id, s.lastSeq ?? 0]));
       for (const [id, { store, refs }] of this.chats) if (refs <= 0 && (seqs.get(id) ?? 0) > store.state.get().maxSeq) void store.catchUp();
     });
-    void this.qc.invalidateQueries({ queryKey: machinesKey });
-    for (const { store, refs } of this.chats.values()) if (refs > 0) void store.catchUp();
   }
 
   private async onUpdate(b: UpdateBody): Promise<void> {
