@@ -44,6 +44,8 @@ export interface ListRowProps {
   /** Disclosure chevron; in `sidebar` sections it shows only on compact screens. */
   chevron?: boolean;
   dimmed?: boolean;
+  /** The row folds the ones after it: its chevron turns, and assistive tech hears it. */
+  expanded?: boolean;
   /** Renders the row as a link… */
   href?: string;
   /** …or as a button. Neither: static row. */
@@ -51,7 +53,7 @@ export interface ListRowProps {
 }
 
 /** One row: leading icon/avatar, title + optional subtitle, trailing accessory. */
-export function ListRow({ title, subtitle, leading, trailing, accessory, selected, chevron, dimmed, href, onClick }: ListRowProps) {
+export function ListRow({ title, subtitle, leading, trailing, accessory, selected, chevron, dimmed, expanded, href, onClick }: ListRowProps) {
   const content = (
     <>
       {leading && <span className={classes.leading}>{leading}</span>}
@@ -60,7 +62,7 @@ export function ListRow({ title, subtitle, leading, trailing, accessory, selecte
         {subtitle && <span className={classes.subtitle}>{subtitle}</span>}
       </span>
       {trailing && <span className={classes.trailing}>{trailing}</span>}
-      {chevron && <ChevronRight className={classes.chevron} size={16} strokeWidth={2.25} aria-hidden />}
+      {(chevron || expanded !== undefined) && <ChevronRight className={classes.chevron} data-expanded={expanded} size={16} strokeWidth={2.25} aria-hidden />}
     </>
   );
   const interactive = href !== undefined || onClick !== undefined;
@@ -71,7 +73,7 @@ export function ListRow({ title, subtitle, leading, trailing, accessory, selecte
           {content}
         </a>
       ) : onClick ? (
-        <button type="button" className={classes.main} onClick={onClick} aria-current={selected ? "true" : undefined}>
+        <button type="button" className={classes.main} onClick={onClick} aria-current={selected ? "true" : undefined} aria-expanded={expanded}>
           {content}
         </button>
       ) : (

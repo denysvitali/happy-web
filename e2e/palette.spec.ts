@@ -63,7 +63,7 @@ test("palette runs actions: settings sheet and theme toggle", async ({
   const sheet = page.getByRole("dialog", { name: "Settings" });
   await expect(sheet).toBeVisible();
   await expect(sheet.getByTestId("settings-server")).toHaveText(
-    "https://mock.happy.test",
+    "mock.happy.test",
   );
   await sheet.getByText("Dark", { exact: true }).click();
   await expect(page.locator("html")).toHaveAttribute(

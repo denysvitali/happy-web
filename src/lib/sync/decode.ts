@@ -135,7 +135,17 @@ export function displayPath(m: SessionMetadata): string {
 }
 
 export function machineName(m: MachineMetadata, id: string): string {
-  return m.displayName || m.host || id.slice(0, 8);
+  // Daemons name themselves "user@host (go)"; the suffix says nothing here.
+  const name = m.displayNameByUser ? m.displayName : m.displayName?.replace(/ \(go\)$/, "");
+  return name || m.host || id.slice(0, 8);
+}
+
+/** "v0.42.0"; a build between releases ("0.0.0-next+f837fca0") is only its commit. */
+export function daemonVersion(v: string | undefined): string {
+  if (!v) return "";
+  const commit = /^0\.0\.0-[^+]*\+(.+)$/.exec(v)?.[1];
+  if (commit) return `build ${commit}`;
+  return /^\d/.test(v) ? `v${v}` : v;
 }
 
 // ---- status -----------------------------------------------------------------

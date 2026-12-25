@@ -1,6 +1,7 @@
 import { SegmentedControl, Button, useMantineColorScheme } from "@mantine/core";
 import { useQuery } from "@tanstack/react-query";
 import { Gauge, KeyRound, Keyboard, LayoutGrid, Link2, Server } from "lucide-react";
+import { useState } from "react";
 import { useAccountSettingsOf, useNow } from "@/app/hooks";
 import { useLink } from "@/components/shell/connection";
 import { getServerUrl } from "@/lib/config";
@@ -9,10 +10,10 @@ import {
   type Account,
   type MachineItem,
 } from "@/lib/sync/account";
-import { machineName } from "@/lib/sync/decode";
-import { isMachineOnline } from "@/lib/sync/sessionList";
+import { daemonVersion, machineName } from "@/lib/sync/decode";
+import { formatAgo, isMachineOnline } from "@/lib/sync/sessionList";
 import { FormRow, FormSection } from "@/ui/FormSection";
-import { ListRow } from "@/ui/List";
+import { ListRow, ListSkeleton } from "@/ui/List";
 import { openSheet, SheetBody } from "@/ui/Sheet";
 import { PresenceDot } from "@/ui/Status";
 import { openMachine } from "./MachineSheet";
@@ -47,29 +48,44 @@ function Machines({ account, close }: { account: Account; close: () => void }) {
     queryFn: ({ signal }) => account.fetchMachines(signal),
     staleTime: 60_000,
   });
+  const [showOffline, setShowOffline] = useState(false);
   const list = q.data ?? [];
-  const online = list.filter((m) => isMachineOnline(m, now)).length;
+  const online = list.filter((m) => isMachineOnline(m, now));
+  const offline = list.filter((m) => !isMachineOnline(m, now)).sort((a, b) => b.activeAt - a.activeAt);
+  // With nothing online, hiding the rest would leave the section empty.
+  const unfolded = showOffline || online.length === 0;
+  const row = (m: MachineItem, up: boolean) => {
+    const name = machineName(m.meta, m.id);
+    const facts = [
+      !up && m.activeAt > 0 && `Seen ${formatAgo(m.activeAt, now)}`,
+      m.meta.host && !name.includes(m.meta.host) && m.meta.host,
+      m.meta.spawnBackends?.includes("kubernetes") && "Kubernetes",
+      daemonVersion(m.meta.happyCliVersion),
+    ];
+    return (
+      <ListRow
+        key={m.id}
+        title={name}
+        subtitle={facts.filter(Boolean).join(" · ")}
+        dimmed={!up}
+        trailing={<PresenceDot online={up} label={up ? "online" : "offline"} />}
+        chevron
+        onClick={() => {
+          close();
+          openMachine(account, m.id);
+        }}
+      />
+    );
+  };
   return (
-    <FormSection title={`Machines${q.isSuccess && list.length > 0 ? ` · ${online} of ${list.length} online` : ""}`}>
+    <FormSection title="Machines">
+        {q.isPending && <ListSkeleton rows={2} />}
         {q.isError && <ListRow title="Couldn't load machines" />}
-        {list.map((m) => {
-          const up = isMachineOnline(m, now);
-          return (
-            <ListRow
-              key={m.id}
-              title={machineName(m.meta, m.id)}
-              subtitle={[m.meta.host, m.meta.happyCliVersion && `v${m.meta.happyCliVersion}`].filter(Boolean).join(" · ")}
-              trailing={
-                <PresenceDot online={up} label={up ? "online" : "offline"} />
-              }
-              chevron
-              onClick={() => {
-                close();
-                openMachine(account, m.id);
-              }}
-            />
-          );
-        })}
+        {online.map((m) => row(m, true))}
+        {offline.length > 0 && online.length > 0 && (
+          <ListRow title={`${offline.length} offline`} dimmed expanded={unfolded} onClick={() => setShowOffline((v) => !v)} />
+        )}
+        {unfolded && offline.map((m) => row(m, false))}
         <ListRow
           title="Link a device…"
           subtitle="Approve a terminal or another browser"
@@ -101,7 +117,7 @@ function Providers({ account, close }: { account: Account; close: () => void }) 
       />
       <ListRow
         title="Usage"
-        subtitle="Plan limits and token usage for Claude, Codex & Antigravity"
+        subtitle="Plan limits and token usage"
         leading={<Gauge size={16} />}
         chevron
         onClick={() => {
@@ -129,6 +145,10 @@ function SettingsContent({
   };
   return (
     <SheetBody>
+      <Machines account={ctx.account} close={close} />
+
+      <Providers account={ctx.account} close={close} />
+
       <FormSection title="Appearance">
         <FormRow layout="bare">
           <div className={classes.segment}>
@@ -146,24 +166,6 @@ function SettingsContent({
           </div>
         </FormRow>
       </FormSection>
-
-      <FormSection title="Connection">
-        <FormRow label="Server" trailing>
-          <span className={classes.value} data-testid="settings-server">
-            {server || "Not set"}
-          </span>
-        </FormRow>
-        <FormRow label="Status" trailing>
-          <span className={classes.value}>
-            <PresenceDot online={conn === "online"} label={CONN[conn]} />{" "}
-            {CONN[conn]}
-          </span>
-        </FormRow>
-      </FormSection>
-
-      <Machines account={ctx.account} close={close} />
-
-      <Providers account={ctx.account} close={close} />
 
       <FormSection title="Account">
         <ListRow
@@ -191,6 +193,11 @@ function SettingsContent({
       </FormSection>
 
       <FormSection title="About">
+        <FormRow label="Server" hint={<span data-testid="settings-server">{server ? server.replace(/^https:\/\//, "") : "Not set"}</span>} trailing>
+          <span className={classes.value}>
+            <PresenceDot online={conn === "online"} label={CONN[conn]} /> {CONN[conn]}
+          </span>
+        </FormRow>
         <FormRow label="Build" trailing>
           <span className={classes.value}>
             {buildLabel(__HAPPY_BUILD__, import.meta.env.MODE)}

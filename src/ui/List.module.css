@@ -6,17 +6,28 @@
 
 /* ---- Row ---- */
 .row {
-  --row-pad-x: 10px;
+  --row-pad-x: var(--list-row-pad, 10px);
   position: relative;
   display: flex;
   align-items: center;
-  min-height: 36px;
+  min-height: var(--list-row-min, 36px);
   border-radius: var(--happy-radius-md);
   color: var(--happy-label);
   transition: background-color var(--happy-dur-fast) var(--happy-ease-out);
   -webkit-tap-highlight-color: transparent;
 }
 .row[data-two-line] { min-height: 52px; }
+/* A form group asks for hairlines (FormSection.module.css). */
+.row + .row::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  right: 0;
+  left: var(--row-pad-x);
+  height: 1px;
+  background: var(--list-row-separator, transparent);
+  pointer-events: none;
+}
 .row[data-interactive]:hover { background: var(--happy-hover); }
 .row[data-interactive]:active { background: var(--happy-pressed); }
 .row[data-selected],
@@ -52,6 +63,8 @@ a.main, button.main { cursor: pointer; }
 .row[data-dimmed] .title { color: var(--happy-label-2); }
 .trailing { display: inline-flex; align-items: center; gap: 6px; flex-shrink: 0; color: var(--happy-label-2); font-size: var(--happy-text-footnote); font-variant-numeric: tabular-nums; }
 .chevron { flex-shrink: 0; margin-right: -4px; color: var(--happy-label-3); }
+.chevron[data-expanded] { transition: rotate var(--happy-dur-fast) var(--happy-ease-out); }
+.chevron[data-expanded="true"] { rotate: 90deg; }
 .section[data-variant="sidebar"] .chevron { display: none; }
 
 .accessory {

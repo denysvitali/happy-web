@@ -5,6 +5,7 @@
 // Updates run as jobs on the daemon: a call starts one and returns at once,
 // the client polls the cached status until it leaves "running".
 import { z } from "zod/mini";
+import { daemonVersion } from "./decode";
 
 const str = z.catch(z.optional(z.string()), undefined);
 const bool = z.catch(z.boolean(), false);
@@ -80,7 +81,7 @@ type Status = Pick<DaemonStatus, "version" | "latestVersion" | "updateAvailable"
 export function statusLine(s: Status): string {
   if (s.installed === false) return "Not installed";
   if (s.updateStatus === "running") return s.latestVersion ? `Updating to ${s.latestVersion}…` : "Updating…";
-  const v = s.version ? `v${s.version}` : "Unknown version";
+  const v = daemonVersion(s.version) || "Unknown version";
   if (s.updateStatus === "failed") return `${v} · update failed`;
   if (s.updateAvailable && s.latestVersion) return `${v} · ${s.latestVersion} available`;
   if (s.latestVersion) return `${v} · up to date`;

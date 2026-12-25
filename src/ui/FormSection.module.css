@@ -19,6 +19,9 @@
 
 /* Sheets set --form-group-bg so groups sit one step above their backdrop. */
 .group {
+  --list-row-pad: 16px;
+  --list-row-min: 48px;
+  --list-row-separator: var(--happy-separator);
   position: relative;
   border-radius: var(--happy-radius-lg);
   background: var(--form-group-bg, var(--happy-surface));

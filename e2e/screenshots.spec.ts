@@ -4,7 +4,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { DEMO_IMAGE, demoRecords, opsRecords, secretAgentState } from "../src/components/chat/fixtures";
 import { createFleetMock, FLEET_BACKGROUND, FLEET_FOLDERS, FLEET_SEEN, FLEET_THINKING } from "./fleetMock";
-import { createMock, createMockWithReply, linkAndOpen, listOption, MOCK_SERVER, swipeLeft, watchCsp, type RpcHandler } from "./mock";
+import { addOldMachines, createMock, createMockWithReply, linkAndOpen, listOption, MOCK_SERVER, swipeLeft, watchCsp, type RpcHandler } from "./mock";
 
 const VIEWPORTS = [
   { name: "desktop", width: 1440, height: 900 },
@@ -621,8 +621,28 @@ for (const vp of VIEWPORTS) {
       expect(violations).toEqual([]);
     });
 
+    test("settings with old machines", async ({ page }) => {
+      const mock = createMock();
+      addOldMachines(mock);
+      await mock.install(page);
+      await linkAndOpen(page, mock);
+      await page.getByRole("button", { name: "Account and settings" }).click();
+      const fold = page.getByRole("button", { name: "3 offline" });
+      await expect(fold).toBeVisible();
+      await page.waitForTimeout(300);
+      await shot(page, "p11-settings-machines");
+      await page.emulateMedia({ colorScheme: "dark" });
+      await fold.click();
+      await page.waitForTimeout(300);
+      await shot(page, "p11b-settings-machines-open-dark");
+      await page.getByRole("button", { name: "Forget this device…" }).scrollIntoViewIfNeeded();
+      await page.waitForTimeout(200);
+      await shot(page, "p11c-settings-end-dark");
+    });
+
     // ---- palette track: command palette, settings, shortcuts ----
     test("palette and settings", async ({ page }) => {
+      test.slow(); // A dozen screens in one tour.
       const violations = watchCsp(page);
       const mock = createMock();
       await mock.install(page);

@@ -2,7 +2,7 @@ import { expect, test } from "@playwright/test";
 import nacl from "tweetnacl";
 import { decodeBase64, encodeBase64Url } from "../src/lib/crypto/base64";
 import { decryptWithEphemeralKey } from "../src/lib/crypto/primitives";
-import { createMock, linkAndOpen, MOCK_SERVER, watchCsp } from "./mock";
+import { addOldMachines, createMock, linkAndOpen, MOCK_SERVER, watchCsp } from "./mock";
 
 test("machine: check versions, update an agent CLI and the daemon", async ({ page }) => {
   const violations = watchCsp(page);
@@ -304,4 +304,25 @@ test("machine: a daemon without the workspaces RPC says so", async ({ page }) =>
   await page.getByRole("button", { name: /^happy-daemon \(k8s\)/ }).click();
   await page.getByRole("button", { name: "Session workspaces" }).click();
   await expect(page.getByText("Update the Happy daemon")).toBeVisible();
+});
+
+test("settings: online machines first, the rest folded with when they were seen", async ({ page }) => {
+  const violations = watchCsp(page);
+  const mock = createMock();
+  addOldMachines(mock);
+  await mock.install(page);
+  await linkAndOpen(page, mock);
+  await page.getByRole("button", { name: "Account and settings" }).click();
+  const sheet = page.getByRole("dialog", { name: "Settings" });
+  await expect(sheet.getByRole("button", { name: /^pmos@dumpling build 8e180684/ })).toBeVisible();
+  await expect(sheet.getByText("dvitali@dc1")).toHaveCount(0);
+  const fold = sheet.getByRole("button", { name: "3 offline" });
+  await expect(fold).toHaveAttribute("aria-expanded", "false");
+  await fold.click();
+  await expect(fold).toHaveAttribute("aria-expanded", "true");
+  // Last seen first.
+  await expect(sheet.getByRole("button", { name: /Seen / })).toHaveText([/surface-pro-x.*Seen 3d/, /vcnlq.*Seen/, /dc1.*Seen/]);
+  await sheet.getByRole("button", { name: /^dvitali@dc1/ }).click();
+  await expect(page.getByRole("dialog", { name: "dvitali@dc1" })).toBeVisible();
+  expect(violations).toEqual([]);
 });

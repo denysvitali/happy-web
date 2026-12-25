@@ -348,6 +348,7 @@ export function DemoScreen() {
               </ListSection>
               <SectionHeader label="Archived" count={2} open={archivedOpen} onToggle={() => setArchivedOpen((o) => !o)} />
               <ListSection open={archivedOpen}>
+                <ListRow title="2 offline" dimmed expanded={false} onClick={() => undefined} />
                 <ListRow title="old experiment" subtitle="dc1 · ~/tmp" dimmed onClick={() => undefined} />
                 <ListAction onClick={() => undefined}>Show more</ListAction>
               </ListSection>

@@ -15,7 +15,7 @@ import { AgentSignIns } from "./AgentSignIns";
 import { openWorkspaces } from "./WorkspacesSheet";
 import { SharedProviders } from "./SharedProviders";
 import { machinesKey, type Account, type MachineItem } from "@/lib/sync/account";
-import { machineName } from "@/lib/sync/decode";
+import { daemonVersion, machineName } from "@/lib/sync/decode";
 import {
   isRunning,
   isUnsupported,
@@ -140,7 +140,7 @@ function Software({ account, machine, online }: { account: Account; machine: Mac
     : d
       ? statusLine(d)
       : known
-        ? `v${known}`
+        ? daemonVersion(known)
         : online
           ? "Checking…"
           : "Offline";
