@@ -197,7 +197,8 @@ handshake stalls past its deadline (2.5 s, then 5 s, every fourth 10 s for very 
 iOS opened before its network/VPN woke never recovers, so it is replaced, not waited out). `Realtime`
 is the only dialer (socket.io's own reconnection is off): failed dials back off with jitter up to 3 s,
 10 s while the browser reports offline, 30 s while hidden (phones fail every dial of a hidden page).
-A wake resets the backoff and dials at once, or joins a handshake that just started.
+A stalled hidden dial goes straight to the longest backoff. A wake resets the backoff
+and dials at once, or joins a visible handshake that just started.
 HTTP calls carry a 20 s client timeout (message reads ask again after 5 s of silence, once) so
 half-open HTTP/2 connections fail fast and retry instead of wedging session sync. It bounds silence on
 the whole connection: an answer queued behind another download is not given up and asked for again.
@@ -209,6 +210,12 @@ header so `happy-server` links backend spans to the browser action. Set
 for `happy-web` (CSP narrows `connect-src` to that origin only when configured). Recent
 spans are always kept in memory and readable via `window.__happyTrace.summary()` without
 ever recording tokens, secrets, or decrypted payloads.
+
+Use the browser span duration for elapsed time when device and server clocks differ.
+HTTP spans measure time to headers and body separately for each attempt. WebSocket
+RPCs carry their own `traceparent` so `ws.rpc` shows the server route and Redis retries.
+For `websocket.reconnect`, `happy.ws.visible_wait_ms` excludes time in hidden tabs.
+`files.download` counts native reads, shell fallback calls, retries and completed bytes.
 
 **CORS preflights** (`src/lib/api/`): the web app calls the server cross-origin, so a request
 costs an extra round trip unless the browser may reuse an earlier preflight. It does so per

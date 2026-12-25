@@ -3,7 +3,7 @@
 // ciphertext.
 import { concatBytes } from "../crypto/base64";
 import type { SessionToken } from "../auth/sessionToken";
-import { normalizeApiPath, tracer, type SpanContext } from "../trace/tracer";
+import { normalizeApiPath, nowMs, tracer, type SpanContext } from "../trace/tracer";
 
 /** Bounds silence, not total duration: the response headers must arrive, and
  * then the body must keep making progress, within this window. That still
@@ -116,10 +116,10 @@ export async function requestBytes(baseUrl: string, path: string, opts: RequestO
   }
   const method = opts.method ?? (opts.body === undefined ? "GET" : "POST");
   let left = opts.retries ?? (method === "GET" ? 1 : 0);
-  for (;;) {
+  for (let attemptNumber = 1; ; attemptNumber++) {
     try {
       const timeoutMs = left > 0 && opts.retryAfterMs ? opts.retryAfterMs : (opts.timeoutMs ?? DEFAULT_HTTP_TIMEOUT_MS);
-      return await attempt(baseUrl, path, method, opts, timeoutMs);
+      return await attempt(baseUrl, path, method, opts, timeoutMs, attemptNumber);
     } catch (err) {
       if (left <= 0 || opts.signal?.aborted || !isTransient(err)) throw err;
       left--;
@@ -128,7 +128,7 @@ export async function requestBytes(baseUrl: string, path: string, opts: RequestO
   }
 }
 
-async function attempt(baseUrl: string, path: string, method: string, opts: RequestOptions, timeoutMs: number): Promise<Uint8Array | null> {
+async function attempt(baseUrl: string, path: string, method: string, opts: RequestOptions, timeoutMs: number, attemptNumber: number): Promise<Uint8Array | null> {
   const url = new URL(path, baseUrl);
   for (const [k, v] of Object.entries(opts.query ?? {})) {
     if (v !== undefined) url.searchParams.set(k, String(v));
@@ -139,6 +139,8 @@ async function attempt(baseUrl: string, path: string, method: string, opts: Requ
     parent: opts.traceParent,
     attributes: {
       "happy.component": "http",
+      "happy.http.attempt": attemptNumber,
+      "happy.http.visibility": globalThis.document?.visibilityState,
       "http.request.method": method,
       "url.path": normalizedPath,
     },
@@ -178,8 +180,13 @@ async function attempt(baseUrl: string, path: string, method: string, opts: Requ
     connectionProgress(url.origin);
   };
   const peers = inFlight.get(url.origin) ?? new Set();
+  span.setAttribute("happy.http.in_flight", peers.size);
   inFlight.set(url.origin, peers.add(arm));
 
+  // Measure both phases on this device. Browser and server wall clocks
+  // can be farther apart than the whole request takes.
+  const started = nowMs();
+  let received: number | undefined;
   try {
     const res = await fetch(url, {
       method,
@@ -194,6 +201,8 @@ async function attempt(baseUrl: string, path: string, method: string, opts: Requ
       cache: "default",
       referrerPolicy: "no-referrer",
     });
+    received = nowMs();
+    span.setAttribute("happy.http.headers_ms", Math.max(0, Math.round(received - started)));
     progress();
     span.setAttribute("http.response.status_code", res.status);
     if (!res.ok) {
@@ -211,7 +220,7 @@ async function attempt(baseUrl: string, path: string, method: string, opts: Requ
       throw err;
     }
     const out = res.status === 204 ? null : await readBody(res, progress);
-    span.setOk();
+    span.setOk({ "happy.http.decoded_bytes": out?.byteLength ?? 0 });
     return out;
   } catch (err) {
     if (err instanceof HttpError) throw err;
@@ -226,6 +235,7 @@ async function attempt(baseUrl: string, path: string, method: string, opts: Requ
     clearTimeout(timer);
     peers.delete(arm);
     opts.signal?.removeEventListener("abort", onCallerAbort);
+    if (received !== undefined) span.setAttribute("happy.http.body_ms", Math.max(0, Math.round(nowMs() - received)));
     span.end();
   }
 }

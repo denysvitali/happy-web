@@ -15,7 +15,7 @@ interface FakeSocket {
     removeAllListeners: ReturnType<typeof vi.fn>;
     fire: (ev: string, ...args: unknown[]) => void;
   };
-  ack: () => Promise<unknown>;
+  ack: (event: string, data?: unknown) => Promise<unknown>;
   fire: (ev: string, ...args: unknown[]) => void;
   opts: Record<string, unknown>;
 }
@@ -51,7 +51,7 @@ vi.mock("socket.io-client", () => ({
         on.set(ev, fn);
         return wrapped;
       },
-      timeout: () => ({ emitWithAck: () => s.ack() }),
+      timeout: () => ({ emitWithAck: (event: string, data?: unknown) => s.ack(event, data) }),
     });
     fake.sockets.push(s);
     return wrapped;
@@ -178,6 +178,48 @@ describe("Realtime reconnects", () => {
     expect(fake.sockets).toHaveLength(4);
     vi.advanceTimersByTime(1_500);
     expect(fake.sockets).toHaveLength(5);
+  });
+
+  it("backs off after one hidden stall and counts only visible reconnect time", () => {
+    const visibility = { visibilityState: "hidden" };
+    vi.stubGlobal("document", visibility);
+    try {
+      const { rt, s } = start();
+      connect(s);
+      s.connected = false;
+      s.fire("disconnect", "transport close");
+      vi.advanceTimersByTime(12_000);
+      expect(fake.sockets).toHaveLength(2);
+      visibility.visibilityState = "visible";
+      rt.visibilityChanged();
+      rt.nudge({ reason: "visible" });
+      expect(fake.sockets).toHaveLength(3);
+      vi.advanceTimersByTime(85);
+      connect(fake.latest);
+      const span = tracer.recentSpans().find((sp) => sp.name === "websocket.reconnect");
+      expect(span?.attributes).toMatchObject({
+        "happy.ws.start_visibility": "hidden", "happy.ws.visibility": "visible", "happy.ws.visible_wait_ms": 85,
+      });
+      rt.stop();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("does not spend the foreground dial grace waiting on an invisible attempt", () => {
+    const visibility = { visibilityState: "hidden" };
+    vi.stubGlobal("document", visibility);
+    try {
+      const { rt } = start();
+      vi.advanceTimersByTime(200);
+      visibility.visibilityState = "visible";
+      rt.nudge({ reason: "visible" });
+      rt.nudge({ reason: "focus" });
+      expect(fake.sockets).toHaveLength(2);
+      rt.stop();
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it("does not count a dial replaced on purpose as failed", () => {
@@ -309,6 +351,18 @@ describe("Realtime reconnects", () => {
     expect(onStatus).toHaveBeenLastCalledWith("connecting");
     expect(s.disconnect).toHaveBeenCalledOnce();
     expect(fake.sockets).toHaveLength(2);
+  });
+
+  it("links server routing to this RPC without recording the target or payload", async () => {
+    const { rt, s } = start();
+    connect(s);
+    const ack = vi.fn(async () => ({ ok: true, result: "sealed" }));
+    s.ack = ack;
+    await rt.rpc("private-session:readFileRange", "ciphertext");
+    const span = tracer.recentSpans().at(-1)!;
+    expect(ack).toHaveBeenCalledWith("rpc-call", expect.objectContaining({ traceparent: `00-${span.traceId}-${span.spanId}-01` }));
+    expect(span.attributes).toMatchObject({ "happy.rpc.method": "readFileRange", "happy.rpc.request_bytes": 10, "happy.rpc.response_bytes": 6 });
+    expect(JSON.stringify(span)).not.toMatch(/private-session|ciphertext|sealed/);
   });
 
   describe("a call before the first connect", () => {

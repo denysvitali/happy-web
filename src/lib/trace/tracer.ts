@@ -126,7 +126,7 @@ export function normalizeApiPath(pathname: string): string {
     if (!next) continue;
     if (seg === "sessions") {
       if (next !== "active") parts[i + 1] = ":id";
-    } else if (seg === "machines" || seg === "artifacts" || seg === "connect") {
+    } else if (seg === "machines" || seg === "artifacts" || seg === "connect" || seg === "blobs") {
       parts[i + 1] = ":id";
     } else if (seg === "kv") {
       if (next !== "session-folders" && next !== "read-state") parts[i + 1] = ":key";

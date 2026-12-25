@@ -102,6 +102,9 @@ describe("requestJson", () => {
     const p = requestJson("https://h.example", "/v3/sessions/x/messages", { timeoutMs: 5_000, retries: 0 });
     await vi.advanceTimersByTimeAsync(16_000);
     await expect(p).resolves.toEqual({ messages: [1, 2, 3] });
+    expect(tracer.recentSpans().at(-1)?.attributes).toMatchObject({
+      "happy.http.headers_ms": 0, "happy.http.body_ms": 16_000, "happy.http.decoded_bytes": 20, "happy.http.attempt": 1,
+    });
   });
 
   it("times out a body that stops making progress", async () => {

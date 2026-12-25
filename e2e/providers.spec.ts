@@ -117,7 +117,7 @@ test("Codex refreshes the catalog and sends Astra with Persistent on mobile", as
   await page.goto("/#/s/s2");
   await page.getByRole("button", { name: /^Model:/ }).click();
   await page.getByRole("option", { name: "GPT-6.3-Astra" }).click();
-  expect(mock.rpcCalls.find((call) => call.method.endsWith("get-codex-models"))?.params).toMatchObject({ refresh: true, directory: "/workspace/happy-web" });
+  expect(mock.rpcCalls.find((call) => call.method.endsWith("get-codex-models"))?.params).toMatchObject({ refresh: false, directory: "/workspace/happy-web" });
   await page.getByRole("button", { name: /^Reasoning effort:/ }).click();
   const slider = page.getByRole("slider", { name: "Reasoning effort" });
   await expect(slider).toHaveAttribute("aria-valuetext", "Auto");
@@ -184,6 +184,8 @@ test("Codex model retries recover and a failed refresh keeps the last catalog", 
   await page.getByRole("button", { name: "Refresh models" }).click();
   await expect(page.getByText("Refresh failed. Showing saved models.")).toBeVisible();
   await expect(option).toBeVisible();
+  expect(mock.rpcCalls.filter((call) => call.method.endsWith("get-codex-models")).map((call) => call.params))
+    .toMatchObject([{ refresh: false }, { refresh: true }, { refresh: true }]);
 });
 
 test("providers: let a machine's agents use one, and keep its copy current", async ({ page }) => {

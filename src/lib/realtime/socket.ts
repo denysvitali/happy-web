@@ -115,10 +115,13 @@ export class Realtime {
   /** When the handshake now in flight started; 0 while none is (e.g. the
    * backoff after a failed dial runs). Only these are coalesced. */
   private handshakeAt = 0;
+  private dialedHidden = false;
   private probing = false;
   private dialSpan: Span | null = null;
   private reconnectSpan: Span | null = null;
   private reconnectAttempts = 0;
+  private visibleSince: number | undefined;
+  private visibleWaitMs = 0;
   /** Consecutive dials that stalled past their deadline; scales the next deadline. */
   private stalls = 0;
 
@@ -138,6 +141,15 @@ export class Realtime {
   /** Milliseconds since any server packet/ping arrived, or 0 if not yet connected. */
   quietMs(): number {
     return this.heardAt > 0 ? Math.max(0, Date.now() - this.heardAt) : 0;
+  }
+
+  /** Sleeping tabs can spend minutes disconnected. Count only time the
+   * reconnect was visible, including across multiple hide/show cycles. */
+  visibilityChanged(): void {
+    if (!this.reconnectSpan) return;
+    const now = Date.now();
+    if (this.visibleSince !== undefined) this.visibleWaitMs += Math.max(0, now - this.visibleSince);
+    this.visibleSince = browserVisibility() === "visible" ? now : undefined;
   }
 
   /** The tab woke or the network changed: verify a "connected" socket is still
@@ -169,7 +181,8 @@ export class Realtime {
     }
     // Coalesce only onto a handshake actually in flight, and hold it to the
     // fresh patience: it may have been dialed with the long one of earlier stalls.
-    if (!opts.force && this.handshakeAt > 0 && Date.now() - this.handshakeAt < DIAL_GRACE_MS) {
+    const waking = this.dialedHidden && browserVisibility() === "visible";
+    if (!opts.force && !waking && this.handshakeAt > 0 && Date.now() - this.handshakeAt < DIAL_GRACE_MS) {
       this.reconnectSpan?.addEvent("nudge.coalesced", { "happy.ws.reason": reason });
       this.armConnectDeadline(this.socketGen);
       return;
@@ -242,6 +255,7 @@ export class Realtime {
     this.probeGen++;
     this.probing = false;
     this.handshakeAt = Date.now();
+    this.dialedHidden = browserVisibility() === "hidden";
     this.handlers.onStatus("connecting");
     this.startDialSpan(reason, sg);
 
@@ -350,6 +364,9 @@ export class Realtime {
         "happy.ws.visibility": browserVisibility(),
       });
       if (browserVisibility() === "hidden") {
+        // A phone may refuse every background dial. After the first
+        // stalled one, use the full backoff until the tab wakes.
+        this.retryMs = RETRY_HIDDEN_MAX_MS;
         this.teardownSocket();
         this.retry(sg, "dial_stalled");
         return;
@@ -396,22 +413,28 @@ export class Realtime {
   private beginReconnectSpan(reason: string): void {
     if (this.reconnectSpan) return;
     this.reconnectAttempts = 0;
+    this.visibleWaitMs = 0;
+    this.visibleSince = undefined;
     this.reconnectSpan = tracer.startSpan("websocket.reconnect", {
       kind: "internal",
       attributes: {
         "happy.component": "realtime",
         "happy.ws.reason": reason,
+        "happy.ws.start_visibility": browserVisibility(),
         "happy.ws.connected_once": this.connectedOnce,
         "happy.ws.browser_online": browserOnline(),
         "happy.ws.visibility": browserVisibility(),
       },
     });
+    this.visibilityChanged();
   }
 
   private endReconnectSpanOk(): void {
     if (!this.reconnectSpan) return;
+    this.visibilityChanged();
     this.reconnectSpan.setOk({
       "happy.ws.attempts": this.reconnectAttempts,
+      "happy.ws.visible_wait_ms": this.visibleWaitMs,
       "happy.ws.browser_online": browserOnline(),
       "happy.ws.visibility": browserVisibility(),
     });
@@ -545,13 +568,15 @@ export class Realtime {
           "happy.component": "realtime",
           "happy.rpc.method": bare,
           "happy.rpc.request_id": requestId,
+          "happy.ws.visibility": browserVisibility(),
+          "happy.rpc.request_bytes": encryptedParams.length,
         },
       },
       async (span) => {
         const socket = await this.ready();
         let raw: unknown;
         try {
-          raw = await socket.timeout(timeoutMs).emitWithAck("rpc-call", { method, params: encryptedParams, requestId });
+          raw = await socket.timeout(timeoutMs).emitWithAck("rpc-call", { method, params: encryptedParams, requestId, traceparent: span.traceparent() });
         } catch {
           throw new RpcError("RPC timed out", "timeout");
         }
@@ -562,6 +587,7 @@ export class Realtime {
           throw new RpcError(ack.data.error ?? "RPC failed", ack.data.code);
         }
         if (typeof ack.data.result !== "string" || !ack.data.result) throw new RpcError("empty RPC result");
+        span.setAttribute("happy.rpc.response_bytes", ack.data.result.length);
         return ack.data.result;
       },
     );

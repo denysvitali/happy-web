@@ -715,6 +715,7 @@ export class Account {
   };
 
   private onVisible = (): void => {
+    this.realtime.visibilityChanged();
     if (document.visibilityState !== "visible") {
       this.recordLifecycle("hidden");
       this.seenSave.flush();
@@ -1230,8 +1231,8 @@ export class Account {
     return this.api.queryUsage(params, signal);
   }
 
-  codexModels(machineId: string, directory: string | undefined) {
-    return this.rpcJson(machineId, "get-codex-models", { refresh: true, directory }, 30_000);
+  codexModels(machineId: string, directory: string | undefined, profileId: string | undefined, refresh: boolean) {
+    return this.rpcJson(machineId, "get-codex-models", { refresh, directory, profileId }, 30_000);
   }
 
   agyModels(machineId: string) {

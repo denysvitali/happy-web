@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { MAX_DECODED_JSON_BYTES } from "@/lib/crypto/primitives";
+import { tracer } from "@/lib/trace/tracer";
 import { absPath, CHUNK_BYTES, chunkCommand, browsePath, listOutsideDirectory, sessionRelative, DOWNLOAD_LIMIT, checkFile, fetchAnyFile, fetchFile, MEMORY_DOWNLOAD_LIMIT, SPOOL_FROM, sweepSpool, formatSize, imageType, retryTransient, makeDir, parentPath, removePath, UPLOAD_CHUNK, uploadFile, validName, type FileRpc } from "./files";
 
 const b64 = (bytes: Uint8Array) => btoa(String.fromCharCode(...bytes));
@@ -251,6 +252,34 @@ describe("chunk reads", () => {
       await vi.advanceTimersByTimeAsync(5_000);
       expect(await done).toBe(true);
       expect(sent).toBeLessThanOrEqual(4); // the ones already in flight
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("resumes native ranges after a sleeping tab loses the in-flight reads", async () => {
+    vi.useFakeTimers();
+    try {
+      const a = agentOf(f, ["bash", "readFileRange"]);
+      await get(a.rpc);
+      const call = a.agent.call;
+      let asleep = true;
+      a.agent.call = async (method, params, ms) => {
+        if (method === "readFileRange" && asleep) throw Object.assign(new Error("dropped"), { code: "timeout" });
+        return call(method, params, ms);
+      };
+      a.bash.length = 0;
+      const done = get(a.rpc);
+      await vi.advanceTimersByTimeAsync(100);
+      asleep = false;
+      await vi.advanceTimersByTimeAsync(2_000);
+      expect(await done).toBe(true);
+      expect(a.bash.length).toBeLessThan(13);
+      expect(a.calls.filter((c) => c === "rpc-capabilities")).toHaveLength(2);
+      const span = tracer.recentSpans().at(-1)!;
+      expect(span.name).toBe("files.download");
+      expect(span.attributes).toMatchObject({ "happy.file.bytes": f.length, "happy.file.chunks": 13, "happy.file.retries": 4 });
+      expect(JSON.stringify(span)).not.toContain("/r/x");
     } finally {
       vi.useRealTimers();
     }

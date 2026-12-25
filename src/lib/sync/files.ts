@@ -8,6 +8,7 @@
 // `writeFile` for small files, else `dd seek` chunks into a hidden temp file
 // that is size-checked and renamed into place.
 import { decodeBase64, encodeBase64 } from "@/lib/crypto/base64";
+import { tracer } from "@/lib/trace/tracer";
 import { streamSink } from "./streamDownload";
 import type { SessionItem } from "./account";
 
@@ -366,23 +367,25 @@ function servesRanges(agent: NonNullable<FileRpc["agent"]>): boolean {
   return false;
 }
 
-/** Reads chunk after chunk of `path`. Once the agent refuses a range or a call
- * fails, the rest of this file goes through bash, whose answer (or error) is
- * the one that counts. */
-function chunkReader(rpc: FileRpc, path: string): (index: number) => Promise<Uint8Array<ArrayBuffer>> {
+/** A refused range falls back to bash for this file. After a dropped
+ * connection rediscover capabilities so a single timeout doesn't turn
+ * thousands of subsequent reads into shell invocations. */
+function chunkReader(rpc: FileRpc, path: string, stats: { ranges: number; shell: number }): (index: number) => Promise<Uint8Array<ArrayBuffer>> {
   const { agent } = rpc;
   let useRange = true;
   const read = async (index: number) => {
     if (agent && useRange && servesRanges(agent)) {
+      stats.ranges++;
       try {
         const r = (await agent.call("readFileRange", { path, offset: index * CHUNK_BYTES, length: CHUNK_BYTES }, 90_000)) as { success?: unknown; content?: unknown } | null;
         if (r?.success === true && typeof r.content === "string") return decode(r.content);
         useRange = false;
       } catch (e) {
-        useRange = false;
+        if ((e as { code?: string } | null)?.code === "handler_offline") useRange = false;
         throw e;
       }
     }
+    stats.shell++;
     const r = await rpc.bash(chunkCommand(index), `${path}\n`);
     if (!r.success) throw new FileError(r.error || r.stderr || "read failed");
     if (r.stdoutTruncated) throw new FileError("chunk exceeded the daemon output cap");
@@ -400,15 +403,22 @@ function chunkReader(rpc: FileRpc, path: string): (index: number) => Promise<Uin
  * chunks could otherwise mix two versions, or stop short of a longer one. */
 async function fetchChunks<T>(rpc: FileRpc, path: string, { size, stamp }: { size: number; stamp?: string }, sink: Sink<T>, onProgress?: Progress, signal?: AbortSignal): Promise<T> {
   const count = Math.ceil(size / CHUNK_BYTES);
-  const read = chunkReader(rpc, path);
+  const span = tracer.startSpan("files.download");
+  const stats = { ranges: 0, shell: 0 };
+  const read = chunkReader(rpc, path, stats);
   let next = 0;
   let done = 0;
+  let retries = 0;
   let running = 0;
   let limit = PARALLEL.start;
   let failure: { error: unknown } | undefined;
   const chunk = async (i: number) => {
     const asked = performance.now();
-    const bytes = await retryTransient(() => read(i), signal);
+    let attempts = 0;
+    const bytes = await retryTransient(() => {
+      if (attempts++ > 0) retries++;
+      return read(i);
+    }, signal);
     const took = performance.now() - asked;
     if (took < FAST_CHUNK_MS) limit = Math.min(limit + 1, PARALLEL.max);
     else if (took > SLOW_CHUNK_MS) limit = Math.max(limit - 1, PARALLEL.min);
@@ -447,10 +457,19 @@ async function fetchChunks<T>(rpc: FileRpc, path: string, { size, stamp }: { siz
   try {
     if (failure) throw failure.error;
     if (stamp && (await retryTransient(() => statFile(rpc, path), signal)).stamp !== stamp) throw new FileError(CHANGED);
-    return await sink.finish();
+    const result = await sink.finish();
+    span.setOk();
+    return result;
   } catch (e) {
+    // File errors can contain a path or shell output.
+    span.recordError(new Error(signal?.aborted ? "cancelled" : "download failed"));
     await sink.discard();
     throw e;
+  } finally {
+    span.end({
+      "happy.file.bytes": size, "happy.file.completed_bytes": done, "happy.file.chunks": count,
+      "happy.file.range_calls": stats.ranges, "happy.file.shell_calls": stats.shell, "happy.file.retries": retries,
+    });
   }
 }
 

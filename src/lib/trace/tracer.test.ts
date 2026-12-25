@@ -125,6 +125,7 @@ describe("normalizeApiPath", () => {
     expect(normalizeApiPath("/v2/sessions/active")).toBe("/v2/sessions/active");
     expect(normalizeApiPath("/v1/sessions/c2ef783a6123/archive")).toBe("/v1/sessions/:id/archive");
     expect(normalizeApiPath("/v3/sessions/c2ef783a6123/messages")).toBe("/v3/sessions/:id/messages");
+    expect(normalizeApiPath("/v3/sessions/s1/blobs/deadbeef")).toBe("/v3/sessions/:id/blobs/:id");
     expect(normalizeApiPath("/v1/machines/m-123")).toBe("/v1/machines/:id");
     expect(normalizeApiPath("/v1/kv/session-folders")).toBe("/v1/kv/session-folders");
     expect(normalizeApiPath("/v1/kv/read-state")).toBe("/v1/kv/read-state");

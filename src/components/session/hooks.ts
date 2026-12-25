@@ -1,4 +1,4 @@
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useMemo, useState } from "react";
 import { useAccount } from "@/app/auth";
 import { useAccountSettings, useMachines, useNow } from "@/app/hooks";
@@ -67,28 +67,37 @@ class CodexUnavailable extends Error {}
 
 function useCodexCatalog(session: SessionItem, enabled: boolean) {
   const account = useAccount();
+  const client = useQueryClient();
   const machineId = session.meta.machineId;
   const path = session.meta.path;
+  const profileId = sessionProfileId(session.meta);
   // A starting Pod may only see the machine catalog. Fetch again when the
   // project is ready, even if the initial request is still in flight.
   const ready = podStateOf(session) === "ready";
-  return useQuery({
-    queryKey: ["codex-models", machineId, path, sessionProfileId(session.meta), session.meta.podName, ready],
-    queryFn: async () => {
-      const response = await account.codexModels(machineId!, path);
-      if (response && typeof response === "object" && "providerUnavailable" in response && response.providerUnavailable === true) {
-        throw new CodexUnavailable("Install Codex on this machine to load models.");
-      }
-      const catalog = codexCatalog(response);
-      // A failed refresh must leave the last successful query data intact.
-      if (!catalog || catalog.groups.length === 1) throw new Error("Codex returned no available models.");
-      return catalog;
-    },
+  const queryKey = ["codex-models", machineId, path, profileId, session.meta.podName, ready];
+  const load = async (refresh: boolean) => {
+    const response = await account.codexModels(machineId!, path, profileId, refresh);
+    if (response && typeof response === "object" && "providerUnavailable" in response && response.providerUnavailable === true) {
+      throw new CodexUnavailable("Install Codex on this machine to load models.");
+    }
+    const catalog = codexCatalog(response);
+    if (!catalog || catalog.groups.length === 1) throw new Error("Codex returned no available models.");
+    return catalog;
+  };
+  const query = useQuery({
+    queryKey,
+    queryFn: () => load(false),
     enabled: enabled && !!machineId,
     staleTime: 5 * 60_000,
     gcTime: 10 * 60_000,
     retry: false,
   });
+  // Only explicit Refresh / Retry bypass the daemon's catalog cache. Keep
+  // the same query so errors surface beside the last successful catalog.
+  const refresh = () => {
+    void client.fetchQuery({ queryKey, queryFn: () => load(true), staleTime: 0, retry: false }).catch(() => undefined);
+  };
+  return { query, refresh };
 }
 
 export const agyModelsKey = (machineId: string | undefined) => ["agy-models", machineId] as const;
@@ -108,7 +117,7 @@ const EMPTY: Catalog = { groups: [] };
 
 export function useCatalog(session: SessionItem, kind: AgentKind) {
   const account = useAccount();
-  const codex = useCodexCatalog(session, kind === "codex");
+  const { query: codex, refresh: refreshCodex } = useCodexCatalog(session, kind === "codex");
   const m = session.meta;
   const agy = useAgyModels(account, m.machineId, kind === "agy" && !m.agyModels?.length);
   const settings = useAccountSettings();
@@ -137,7 +146,7 @@ export function useCatalog(session: SessionItem, kind: AgentKind) {
     catalog,
     loading: !!remote?.isFetching,
     catalogError: unavailable ? remote.error?.message : failed ? (catalog.groups.length ? "Refresh failed. Showing saved models." : "Couldn’t load models.") : undefined,
-    refreshCatalog: remote && m.machineId ? () => void remote.refetch() : undefined,
+    refreshCatalog: !remote || !m.machineId ? undefined : kind === "codex" ? refreshCodex : () => void remote.refetch(),
   };
 }
 
