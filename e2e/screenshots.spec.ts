@@ -598,6 +598,29 @@ for (const vp of VIEWPORTS) {
       expect(violations).toEqual([]);
     });
 
+    test("session workspaces", async ({ page }) => {
+      const violations = watchCsp(page);
+      const mock = createMock();
+      await mock.install(page);
+      await linkAndOpen(page, mock);
+      await page.getByRole("button", { name: "Account and settings" }).click();
+      await page.getByRole("button", { name: /^happy-daemon \(k8s\)/ }).click();
+      await page.getByRole("button", { name: "Session workspaces" }).click();
+      const workspaces = page.getByRole("dialog", { name: "Session workspaces" });
+      await workspaces.getByRole("checkbox", { name: "Terraform drift report" }).check();
+      await workspaces.getByRole("checkbox", { name: "Spike: websocket fallback" }).check();
+      await page.waitForTimeout(300);
+      await shot(page, "p10-workspaces");
+      await page.emulateMedia({ colorScheme: "dark" });
+      await page.waitForTimeout(200);
+      await shot(page, "p10b-workspaces-dark");
+      await workspaces.getByRole("button", { name: "Delete…" }).click();
+      await expect(page.getByRole("dialog", { name: "Delete 2 workspaces?" })).toBeVisible();
+      await page.waitForTimeout(300);
+      await shot(page, "p10c-workspaces-confirm-dark");
+      expect(violations).toEqual([]);
+    });
+
     // ---- palette track: command palette, settings, shortcuts ----
     test("palette and settings", async ({ page }) => {
       const violations = watchCsp(page);

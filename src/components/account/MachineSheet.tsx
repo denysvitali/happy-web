@@ -7,10 +7,12 @@ import { modals } from "@mantine/modals";
 import { openModal } from "@/ui/modal";
 import { notifications } from "@mantine/notifications";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { HardDrive } from "lucide-react";
 import { useEffect } from "react";
 import { useNow } from "@/app/hooks";
 import { RenameForm } from "@/components/sessions/RenameForm";
 import { AgentSignIns } from "./AgentSignIns";
+import { openWorkspaces } from "./WorkspacesSheet";
 import { SharedProviders } from "./SharedProviders";
 import { machinesKey, type Account, type MachineItem } from "@/lib/sync/account";
 import { machineName } from "@/lib/sync/decode";
@@ -310,6 +312,11 @@ function MachineContent({ account, id, close }: { account: Account; id: string; 
       </FormSection>
       <Software account={account} machine={m} online={online} />
       <AgentSignIns account={account} machine={m} online={online} />
+      {online && m.meta.spawnBackends?.includes("kubernetes") && (
+        <FormSection footer="Files of stopped sessions, when each gets deleted, and freeing the disk sooner.">
+          <ListRow title="Session workspaces" leading={<HardDrive size={18} />} chevron onClick={() => openWorkspaces(account, m.id)} />
+        </FormSection>
+      )}
       <SharedProviders account={account} machine={m} online={online} />
       <Forget account={account} machine={m} online={online} close={close} />
     </SheetBody>

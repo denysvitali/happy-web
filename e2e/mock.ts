@@ -102,7 +102,7 @@ export function createMock() {
     ] }, { ago: 40 * min, active: false }),
     mkSession("s4", { path: "/home/denys/notes", homeDir: "/home/denys", host: "laptop", machineId: "m-laptop", flavor: "claude", summary: { text: "Weekly notes cleanup" }, lifecycleState: "archived", lifecycleStateError: "auto-restart failed: claude exited with status 1 right after launch" }, { archived: true, active: false, ago: 2 * 24 * 60 * min }),
     mkSession("s6", { path: "/root/pmos-gt-p5110", homeDir: "/root", host: "happy", machineId: "m-laptop", flavor: "claude", model: "opus", repoUrl: "https://github.com/acme/pmos-gt-p5110", summary: { text: "pmos-galaxy" }, todos: opsTodos }, { lastSeq: opsRecords.length + 1, agentState: opsAgentState }),
-    mkSession("s5", { path: "/workspace/old", host: "happy-daemon", machineId: "m-k8s", flavor: "codex", runtimeType: "kubernetes", summary: { text: "Spike: websocket fallback" } }, { archived: true, active: false, ago: 6 * 24 * 60 * min }),
+    mkSession("s5", { path: "/workspace/old", host: "happy-daemon", machineId: "m-k8s", flavor: "codex", runtimeType: "kubernetes", summary: { text: "Spike: websocket fallback" }, lastTurn: { text: "The fallback works; branch pushed.", updatedAt: now - 6 * 24 * 60 * min } }, { archived: true, active: false, ago: 6 * 24 * 60 * min }),
     // Real-ish load: one busy repo, long titles, a sub-agent, k8s pod states, a deep archive.
     ...realisticSessions(),
   ];
@@ -388,7 +388,23 @@ export function createMock() {
   // Providers shared with the cluster's agents; the laptop cannot nest sessions.
   let shared: { id: string; name: string; revision: string }[] = [];
   const sharedReply = () => ({ success: true, supported: true, providers: shared.map(({ id, name, revision }) => ({ id, name, revision })) });
+  // Volumes stopped sessions left on the cluster's nodes.
+  const gb = 1024 ** 3;
+  const hour = 60 * min;
+  let volumes = [
+    { sessionId: "s3", node: "talos-21", createdAt: now - 2 * hour, lastActiveAt: now - 40 * min, deleteAt: now + 5.3 * hour, sizeBytes: 9.4 * gb },
+    { sessionId: "s5", node: "talos-21", createdAt: now - 7 * hour, lastActiveAt: now - 6 * hour, deleteAt: now - min, sizeBytes: 21.6 * gb },
+    { sessionId: "r5", node: "talos-21", createdAt: now - 30 * hour, lastActiveAt: now - 26 * hour, deleteAt: now + 46 * hour },
+    { sessionId: "a1", node: "talos-23", createdAt: now - 40 * 24 * hour, lastActiveAt: now - 39 * 24 * hour, sizeBytes: 1.2 * gb },
+  ].map((v) => ({ ...v, claim: `happy-session-${v.sessionId}-workspace`, gone: false }));
   const defaultRpc: Record<string, RpcHandler> = {
+    "session-workspaces-list": () => ({ success: true, supported: true, workspaces: volumes, unidentified: 2 }),
+    "session-workspace-delete": (p) => {
+      const { claim } = p as { claim: string };
+      if (claim.includes("-r5-")) return { success: false, error: "the session is running again; stop it first" };
+      volumes = volumes.filter((v) => v.claim !== claim);
+      return { success: true };
+    },
     "session-providers-list": () => ({ success: true, supported: false, providers: [] }),
     "m-k8s:session-providers-list": sharedReply,
     "m-k8s:session-provider-share": (p) => {

@@ -28,6 +28,7 @@ import {
   type SessionMetadata,
 } from "./decode";
 import { normalizeRecord, type Normalized } from "./normalize";
+import { checkWorkspaceDeleted, parseWorkspaces } from "./workspaces";
 import { parseDaemon, parseProviderUpdate, parseVersions } from "./machineUpdates";
 import { parseSharedProviders, refreshCopies, type ProviderCopy } from "./sharedProviders";
 import { parseStartupResumeReply } from "./startupResume";
@@ -1273,6 +1274,15 @@ export class Account {
     const machines = await this.qc.ensureQueryData({ queryKey: machinesKey, queryFn: ({ signal }) => this.fetchMachines(signal) });
     const online = machines.filter((m) => m.active).map((m) => m.id);
     await refreshCopies(this, online, settings, id).finally(() => this.qc.invalidateQueries({ queryKey: ["shared-providers"] }));
+  }
+
+  // Volumes of stopped Kubernetes sessions (workspaces.ts).
+  async workspaces(machineId: string) {
+    return parseWorkspaces(await this.rpcJson(machineId, "session-workspaces-list", {}, 60_000));
+  }
+
+  async deleteWorkspace(machineId: string, sessionId: string, claim: string): Promise<void> {
+    checkWorkspaceDeleted(await this.rpcJson(machineId, "session-workspace-delete", { sessionId, claim }, 45_000));
   }
 
   // Agent sign-ins run by the daemon (agentAuth.ts).

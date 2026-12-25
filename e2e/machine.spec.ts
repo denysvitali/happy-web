@@ -260,3 +260,47 @@ test("recovery: a forgotten browser gets back in with its recovery key", async (
   await expect(page.getByText("Fix flaky login test").first()).toBeVisible();
   expect(violations).toEqual([]);
 });
+
+test("machine: free the workspaces of stopped sessions", async ({ page }) => {
+  const violations = watchCsp(page);
+  const mock = createMock();
+  await mock.install(page);
+  await linkAndOpen(page, mock);
+  await page.getByRole("button", { name: "Account and settings" }).click();
+  await page.getByRole("button", { name: /^happy-daemon \(k8s\)/ }).click();
+  await page.getByRole("dialog", { name: "happy-daemon (k8s)" }).getByRole("button", { name: "Session workspaces" }).click();
+  const sheet = page.getByRole("dialog", { name: "Session workspaces" });
+  await expect(sheet.getByText("talos-21 · 3 workspaces · 31 GB")).toBeVisible();
+  await expect(sheet.getByText("Kept until you delete it", { exact: false })).toBeVisible();
+  await expect(sheet.getByText("2 more workspaces couldn't be tied to this machine", { exact: false })).toBeVisible();
+
+  // One tap picks only what the session said was pushed.
+  await sheet.getByRole("button", { name: "Select pushed on talos-21" }).click();
+  await expect(sheet.getByRole("checkbox", { name: "Spike: websocket fallback" })).toBeChecked();
+  await expect(sheet.getByRole("checkbox", { name: "Terraform drift report" })).not.toBeChecked();
+  await sheet.getByRole("checkbox", { name: "Phone push navigation polish" }).check();
+  await sheet.getByRole("button", { name: "Delete…" }).click();
+  const confirm = page.getByRole("dialog", { name: "Delete 2 workspaces?" });
+  await expect(confirm.getByText("Phone push navigation polish (unpushed work unknown)")).toBeVisible();
+  const deletes = () => mock.rpcCalls.filter((c) => c.method === "m-k8s:session-workspace-delete").map((c) => c.params);
+  expect(deletes()).toEqual([]);
+  await confirm.getByRole("button", { name: "Delete", exact: true }).click();
+
+  // The daemon refuses one that runs again; the other is gone.
+  await expect(page.getByText("Couldn't delete 1 workspace")).toBeVisible();
+  await expect(page.getByText(/the session is running again/)).toBeVisible();
+  await expect(sheet.getByText("Spike: websocket fallback")).toHaveCount(0);
+  await expect(sheet.getByText("Phone push navigation polish")).toBeVisible();
+  expect(deletes()).toHaveLength(2);
+  expect(violations).toEqual([]);
+});
+
+test("machine: a daemon without the workspaces RPC says so", async ({ page }) => {
+  const mock = createMock();
+  await mock.install(page, { unregistered: ["session-workspaces-list"] });
+  await linkAndOpen(page, mock);
+  await page.getByRole("button", { name: "Account and settings" }).click();
+  await page.getByRole("button", { name: /^happy-daemon \(k8s\)/ }).click();
+  await page.getByRole("button", { name: "Session workspaces" }).click();
+  await expect(page.getByText("Update the Happy daemon")).toBeVisible();
+});
