@@ -629,6 +629,7 @@ export function addOldMachines(mock: ReturnType<typeof createMock>) {
     mock.machines.push({ ...mock.machines[0]!, id, metadata: mock.enc({ host, displayName, happyCliVersion, spawnBackends: ["local"] }), active: days === 0, activeAt: Date.now() - days * day });
   add("m-phone", "pmos@dumpling (go)", "dumpling", "0.0.0-next+8e180684", 0);
   add("m-old", "dvitali@dc1 (go)", "dc1", "0.0.0-next+b335a3a4", 40);
+  add("m-panther", "root@panther (go)", "panther", "0.0.0-next+8e180684", 55);
   add("m-surface", "dvitali@surface-pro-x (go)", "surface-pro-x", "0.0.0-next+e2912e60", 3);
   add("m-pod", "workspace@workspace-local-b4cc89798-vcnlq (go)", "workspace-local-b4cc89798-vcnlq", "dev", 12);
 }

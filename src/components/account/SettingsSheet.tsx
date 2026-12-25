@@ -1,5 +1,7 @@
-import { SegmentedControl, Button, useMantineColorScheme } from "@mantine/core";
-import { useQuery } from "@tanstack/react-query";
+import { SegmentedControl, Button, Text, useMantineColorScheme } from "@mantine/core";
+import { modals } from "@mantine/modals";
+import { notifications } from "@mantine/notifications";
+import { useMutation, useQuery } from "@tanstack/react-query";
 import { Gauge, KeyRound, Keyboard, LayoutGrid, Link2, Server } from "lucide-react";
 import { useState } from "react";
 import { useAccountSettingsOf, useNow } from "@/app/hooks";
@@ -41,6 +43,48 @@ function buildLabel(build: string, mode: string): string {
   return mode === "production" ? id : `${id} (${mode})`;
 }
 
+const STALE_DAYS = 30;
+
+/** Unlists every machine not seen for a month; their sessions stay. */
+function ForgetStale({ account, machines, now }: { account: Account; machines: MachineItem[]; now: number }) {
+  const forget = useMutation({
+    mutationFn: async (list: MachineItem[]) => {
+      const done = await Promise.allSettled(list.map((m) => account.forgetMachine(m.id)));
+      return done.filter((r) => r.status === "rejected").length;
+    },
+    onSuccess: (failed, list) => {
+      if (failed > 0) notifications.show({ color: "red", title: `Couldn't forget ${failed} of ${list.length} machines`, message: "They are still listed; try again." });
+    },
+  });
+  const count = `${machines.length} machine${machines.length === 1 ? "" : "s"}`;
+  const confirm = () =>
+    modals.openConfirmModal({
+      title: `Forget ${count}?`,
+      children: (
+        <Text size="sm" component="div">
+          They leave your machine list; their sessions stay. One that starts again comes back by itself.
+          <ul className={classes.names}>
+            {machines.map((m) => (
+              <li key={m.id}>
+                {machineName(m.meta, m.id)} (seen {formatAgo(m.activeAt, now)})
+              </li>
+            ))}
+          </ul>
+        </Text>
+      ),
+      labels: { confirm: "Forget", cancel: "Cancel" },
+      confirmProps: { color: "red" },
+      onConfirm: () => forget.mutate(machines),
+    });
+  return (
+    <FormRow layout="bare">
+      <Button className={classes.danger} color="red" variant="subtle" fullWidth loading={forget.isPending} onClick={confirm}>
+        Forget {count} not seen for {STALE_DAYS} days…
+      </Button>
+    </FormRow>
+  );
+}
+
 function Machines({ account, close }: { account: Account; close: () => void }) {
   const now = useNow();
   const q = useQuery<MachineItem[]>({
@@ -52,6 +96,8 @@ function Machines({ account, close }: { account: Account; close: () => void }) {
   const list = q.data ?? [];
   const online = list.filter((m) => isMachineOnline(m, now));
   const offline = list.filter((m) => !isMachineOnline(m, now)).sort((a, b) => b.activeAt - a.activeAt);
+  // No known last-seen time is no proof of age.
+  const stale = offline.filter((m) => m.activeAt > 0 && now - m.activeAt > STALE_DAYS * 86_400_000);
   // With nothing online, hiding the rest would leave the section empty.
   const unfolded = showOffline || online.length === 0;
   const row = (m: MachineItem, up: boolean) => {
@@ -86,6 +132,7 @@ function Machines({ account, close }: { account: Account; close: () => void }) {
           <ListRow title={`${offline.length} offline`} dimmed expanded={unfolded} onClick={() => setShowOffline((v) => !v)} />
         )}
         {unfolded && offline.map((m) => row(m, false))}
+        {unfolded && stale.length > 0 && <ForgetStale account={account} machines={stale} now={now} />}
         <ListRow
           title="Link a device…"
           subtitle="Approve a terminal or another browser"

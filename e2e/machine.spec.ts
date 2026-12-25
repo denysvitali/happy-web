@@ -316,13 +316,33 @@ test("settings: online machines first, the rest folded with when they were seen"
   const sheet = page.getByRole("dialog", { name: "Settings" });
   await expect(sheet.getByRole("button", { name: /^pmos@dumpling build 8e180684/ })).toBeVisible();
   await expect(sheet.getByText("dvitali@dc1")).toHaveCount(0);
-  const fold = sheet.getByRole("button", { name: "3 offline" });
+  const fold = sheet.getByRole("button", { name: "4 offline", exact: true });
   await expect(fold).toHaveAttribute("aria-expanded", "false");
   await fold.click();
   await expect(fold).toHaveAttribute("aria-expanded", "true");
   // Last seen first.
-  await expect(sheet.getByRole("button", { name: /Seen / })).toHaveText([/surface-pro-x.*Seen 3d/, /vcnlq.*Seen/, /dc1.*Seen/]);
+  await expect(sheet.getByRole("button", { name: /Seen / })).toHaveText([/surface-pro-x.*Seen 3d/, /vcnlq.*Seen/, /dc1.*Seen/, /panther.*Seen/]);
   await sheet.getByRole("button", { name: /^dvitali@dc1/ }).click();
   await expect(page.getByRole("dialog", { name: "dvitali@dc1" })).toBeVisible();
+  expect(violations).toEqual([]);
+});
+
+test("settings: forget every machine not seen for a month at once", async ({ page }) => {
+  const violations = watchCsp(page);
+  const mock = createMock();
+  addOldMachines(mock);
+  await mock.install(page);
+  await linkAndOpen(page, mock);
+  await page.getByRole("button", { name: "Account and settings" }).click();
+  const sheet = page.getByRole("dialog", { name: "Settings" });
+  await sheet.getByRole("button", { name: "4 offline", exact: true }).click();
+  await sheet.getByRole("button", { name: "Forget 2 machines not seen for 30 days…" }).click();
+  const confirm = page.getByRole("dialog", { name: "Forget 2 machines?" });
+  await expect(confirm.getByRole("listitem")).toHaveText([/^dvitali@dc1/, /^root@panther/]);
+  expect(mock.machines).toHaveLength(7);
+  await confirm.getByRole("button", { name: "Forget", exact: true }).click();
+  await expect(sheet.getByRole("button", { name: "2 offline", exact: true })).toBeVisible();
+  await expect(sheet.getByRole("button", { name: /not seen for 30 days/ })).toHaveCount(0);
+  expect(mock.machines.map((m) => m.id).sort()).toEqual(["m-k8s", "m-laptop", "m-phone", "m-pod", "m-surface"]);
   expect(violations).toEqual([]);
 });

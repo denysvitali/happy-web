@@ -627,7 +627,7 @@ for (const vp of VIEWPORTS) {
       await mock.install(page);
       await linkAndOpen(page, mock);
       await page.getByRole("button", { name: "Account and settings" }).click();
-      const fold = page.getByRole("button", { name: "3 offline" });
+      const fold = page.getByRole("button", { name: "4 offline", exact: true });
       await expect(fold).toBeVisible();
       await page.waitForTimeout(300);
       await shot(page, "p11-settings-machines");
@@ -635,6 +635,11 @@ for (const vp of VIEWPORTS) {
       await fold.click();
       await page.waitForTimeout(300);
       await shot(page, "p11b-settings-machines-open-dark");
+      await page.getByRole("button", { name: /not seen for 30 days/ }).click();
+      await expect(page.getByRole("dialog", { name: "Forget 2 machines?" })).toBeVisible();
+      await page.waitForTimeout(300);
+      await shot(page, "p11d-settings-forget-old-dark");
+      await page.getByRole("dialog", { name: "Forget 2 machines?" }).getByRole("button", { name: "Cancel" }).click();
       await page.getByRole("button", { name: "Forget this device…" }).scrollIntoViewIfNeeded();
       await page.waitForTimeout(200);
       await shot(page, "p11c-settings-end-dark");

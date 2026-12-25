@@ -191,7 +191,7 @@ The server wins; record its surprises in README.md ("Server quirks").
 - Plan usage (`session/UsageMeter.tsx`, `lib/sync/usage.ts`): resets the user can spend (Claude
   `cedar_ember` grants, read by the daemon through Claude Code; Codex reset credits) show with a countdown,
   also on the chip in their last 48 h. Display only: never add a way to spend one.
-- Settings → Machines lists the online ones; the rest fold into "N offline" (newest first). Names go through
+- Settings → Machines lists the online ones; the rest fold into "N offline" (newest first; those unseen for 30 days can be forgotten at once). Names go through
   `machineName` (drops the daemon's "(go)"), versions through `daemonVersion`.
 - Machine sheet (Settings → Machines, or a session's menu "Machine…"; `account/MachineSheet.tsx`,
   lazy via `account/open.ts`): the Happy daemon
