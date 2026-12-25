@@ -75,8 +75,10 @@
 /* Virtual row slot: reorders slide instead of teleporting (rows keep their key). */
 .slot { transition: transform var(--happy-dur) var(--happy-ease-out); }
 
-/* The header of the section being read, once its rows pass under it (see `pins`). */
-.slot[data-pinned] { z-index: 2; background: var(--happy-sidebar); box-shadow: 0 0.5px 0 var(--happy-separator-strong); }
+/* The header of the section being read (see `pins`). It is above its rows from the first pixel
+   they scroll under it; the hairline waits until its own place is gone. */
+.slot[data-pinned] { z-index: 2; background: var(--happy-sidebar); }
+.slot[data-passed] { box-shadow: 0 0.5px 0 var(--happy-separator-strong); }
 .slot[data-landed] { animation: landed 900ms var(--happy-ease-out); }
 @keyframes landed { 0%, 40% { background-color: var(--happy-accent-tint-hover); } }
 

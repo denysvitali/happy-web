@@ -996,7 +996,8 @@ export const SessionList = memo(function SessionList({ ref, error, activeId, onO
                 key={vi.key}
                 data-index={vi.index}
                 className={classes.slot}
-                data-pinned={(vi.index === pinned && rows[virtualizer.range?.startIndex ?? 0] !== r) || undefined}
+                data-pinned={vi.index === pinned || undefined}
+                data-passed={(vi.index === pinned && rows[virtualizer.range?.startIndex ?? 0] !== r) || undefined}
                 data-landed={vi.key === landed || undefined}
                 onAnimationEnd={vi.key === landed ? () => setLanded(null) : undefined}
                 // The pinned slot is the only one in the flow: its negative `top` cancels the

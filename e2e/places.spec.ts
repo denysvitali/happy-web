@@ -62,6 +62,22 @@ for (const [name, size] of [["phone", { width: 390, height: 844 }], ["desktop", 
       expect(await gap()).toBeGreaterThanOrEqual(0);
     });
 
+    test("rows pass under the pinned header from the first pixel", async ({ page }) => {
+      await page.setViewportSize({ ...size, height: 360 }); // enough to scroll
+      await open(page, { folders: false });
+      const slot = page.locator("[data-index]").filter({ has: page.getByRole("button", { name: /^some-project/ }) });
+      const top = async () => (await slot.boundingBox())!.y - (await list(page).boundingBox())!.y;
+      const start = await top();
+      await list(page).evaluate((el, y) => el.scrollTo(0, y), start + 20);
+      await expect.poll(top).toBeCloseTo(0, 0);
+      // The first row now reaches 20px into the header's lower edge.
+      const onTop = () => slot.evaluate((el) => {
+        const box = el.getBoundingClientRect();
+        return el.contains(document.elementFromPoint(box.left + box.width / 2, box.bottom - 6));
+      });
+      await expect.poll(onTop).toBe(true);
+    });
+
     test("folding from the pinned header holds it in place", async ({ page }) => {
       await page.setViewportSize({ ...size, height: 360 }); // closed, the list still overflows
       await open(page, { folders: false });
