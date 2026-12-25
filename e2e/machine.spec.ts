@@ -270,7 +270,8 @@ test("machine: free the workspaces of stopped sessions", async ({ page }) => {
   await page.getByRole("button", { name: /^happy-daemon \(k8s\)/ }).click();
   await page.getByRole("dialog", { name: "happy-daemon (k8s)" }).getByRole("button", { name: "Session workspaces" }).click();
   const sheet = page.getByRole("dialog", { name: "Session workspaces" });
-  await expect(sheet.getByText("talos-21 · 3 workspaces · 31 GB")).toBeVisible();
+  await expect(sheet.getByText("31 GB in 3 workspaces")).toBeVisible();
+  await expect(sheet.getByText("32 KB free")).toBeVisible();
   await expect(sheet.getByText("Kept until you delete it", { exact: false })).toBeVisible();
   await expect(sheet.getByText("2 more workspaces couldn't be tied to this machine", { exact: false })).toBeVisible();
 

@@ -203,7 +203,7 @@ The server wins; record its surprises in README.md ("Server quirks").
   On Kubernetes one login serves every session of that agent. Rows the daemon can't serve
   (`unsupported`/`method_unsupported`) are hidden.
   "Session workspaces" (`WorkspacesSheet.tsx`, `lib/sync/workspaces.ts`, Kubernetes machines): the volumes stopped
-  sessions still hold, by node, with the daemon's own deletion time, and deleting them sooner (always confirmed, naming
+  sessions still hold, by node (fullest disk first, then largest), with the daemon's own deletion time, and deleting them sooner (always confirmed, naming
   sessions whose last turn left unpushed work or never said). It deletes files and agent memory, never the chat.
 - Linking devices (`account/LinkDevice.tsx`, `lib/auth/approve.ts`): Settings → Machines
   → "Link a device…" or `/terminal/connect` (what `happy auth login --method web` opens;

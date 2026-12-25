@@ -15,7 +15,7 @@ const workspace = z.object({
   lastActiveAt: num,
   /** When the cleanup may delete it; absent: it never will. */
   deleteAt: num,
-  /** Measured by the session's agent after a turn; absent from older ones. */
+  /** From the session's agent or the cluster's metrics; absent until one measured it. */
   sizeBytes: num,
   /** The session itself was deleted. */
   gone: z.catch(z.boolean(), false),
@@ -27,12 +27,15 @@ const listReply = z.object({
   error: z.catch(z.string(), ""),
   supported: z.catch(z.boolean(), false),
   workspaces: z.catch(z.array(workspace), []),
+  nodes: z.catch(z.array(z.object({ name: z.string(), freeBytes: z.number() })), []),
   unidentified: z.catch(z.number(), 0),
 });
 
 export interface Workspaces {
   supported: boolean;
   workspaces: Workspace[];
+  /** Free space on the disks the volumes live on, where the cluster's metrics tell. */
+  nodes: { name: string; freeBytes: number }[];
   /** Volumes the daemon could not tie to this machine, so nobody can delete them here. */
   unidentified: number;
 }
@@ -41,7 +44,7 @@ export function parseWorkspaces(raw: unknown): Workspaces {
   const r = listReply.safeParse(raw);
   if (!r.success) throw new Error("unexpected reply from the daemon");
   if (!r.data.success) throw new Error(r.data.error || "the daemon couldn't list the workspaces");
-  return { supported: r.data.supported, workspaces: r.data.workspaces, unidentified: r.data.unidentified };
+  return { supported: r.data.supported, workspaces: r.data.workspaces, nodes: r.data.nodes, unidentified: r.data.unidentified };
 }
 
 const deleteReply = z.object({ success: z.catch(z.boolean(), false), error: z.catch(z.string(), "") });
@@ -61,13 +64,18 @@ export interface NodeGroup {
   node: string;
   rows: WorkspaceRow[];
   bytes: number;
+  freeBytes: number | undefined;
 }
 
 export const totalBytes = (rows: readonly Workspace[]): number => rows.reduce((n, r) => n + (r.sizeBytes ?? 0), 0);
 
-/** Rows by the node whose disk they fill, largest first; within one, those the
- * cleanup takes next come first and those it never takes last. */
-export function workspacesByNode(list: readonly Workspace[], sessions: readonly SessionItem[]): NodeGroup[] {
+/** Below this a node is about to fail writes, databases included. */
+export const LOW_DISK = 10 * 1024 ** 3;
+
+/** Rows by the node whose disk they fill: the fullest disk first, and on it
+ * the largest workspace (then the one the cleanup takes next). */
+export function workspacesByNode({ workspaces: list, nodes }: Pick<Workspaces, "workspaces" | "nodes">, sessions: readonly SessionItem[]): NodeGroup[] {
+  const free = new Map(nodes.map((n) => [n.name, n.freeBytes]));
   const byId = new Map(sessions.map((s) => [s.id, s]));
   const groups = new Map<string, WorkspaceRow[]>();
   for (const w of list) {
@@ -87,10 +95,11 @@ export function workspacesByNode(list: readonly Workspace[], sessions: readonly 
   return [...groups]
     .map(([node, rows]) => ({
       node,
-      rows: rows.sort((a, b) => (a.deleteAt ?? Infinity) - (b.deleteAt ?? Infinity) || a.createdAt - b.createdAt),
+      rows: rows.sort((a, b) => (b.sizeBytes ?? 0) - (a.sizeBytes ?? 0) || (a.deleteAt ?? Infinity) - (b.deleteAt ?? Infinity) || a.createdAt - b.createdAt),
       bytes: totalBytes(rows),
+      freeBytes: free.get(node),
     }))
-    .sort((a, b) => b.bytes - a.bytes || b.rows.length - a.rows.length || a.node.localeCompare(b.node));
+    .sort((a, b) => (a.freeBytes ?? Infinity) - (b.freeBytes ?? Infinity) || b.bytes - a.bytes || b.rows.length - a.rows.length || a.node.localeCompare(b.node));
 }
 
 const count = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;

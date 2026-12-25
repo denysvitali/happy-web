@@ -1,4 +1,3 @@
-.head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
 .row { display: flex; align-items: center; gap: 12px; width: 100%; padding: 10px 16px; }
 .check { flex: 1 1 auto; min-width: 0; }
 .check :global(.mantine-Checkbox-labelWrapper) { min-width: 0; }
@@ -6,3 +5,5 @@
 .unsaved { color: var(--happy-orange); }
 .size { flex: none; font-size: var(--happy-text-subhead); font-variant-numeric: tabular-nums; color: var(--happy-label-2); }
 .names { margin: 8px 0 0; padding-left: 20px; }
+.free { font-size: var(--happy-text-subhead); color: var(--happy-label-2); }
+.free[data-low] { font-weight: 600; color: var(--happy-red); }

@@ -6,19 +6,17 @@ const ws = (sessionId: string, over: Partial<Workspace> = {}): Workspace => ({ s
 const session = (id: string, lastTurn?: object) => ({ id, meta: { summary: { text: `Title ${id}` }, lastTurn } }) as unknown as SessionItem;
 
 describe("workspacesByNode", () => {
-  it("puts the fullest node first and what is deleted next on top", () => {
-    const groups = workspacesByNode(
-      [ws("kept-new", { createdAt: 9 }), ws("kept-old", { createdAt: 2 }), ws("late", { deleteAt: 20 }), ws("soon", { deleteAt: 10 }), ws("big", { node: "n2", sizeBytes: 5 })],
-      [],
-    );
-    expect(groups.map((g) => [g.node, g.bytes, g.rows.map((r) => r.sessionId)])).toEqual([
-      ["n2", 5, ["big"]],
-      ["n1", 0, ["soon", "late", "kept-old", "kept-new"]],
-    ]);
+  it("puts the fullest disk first and the largest workspace on top", () => {
+    const workspaces = [ws("late", { deleteAt: 20 }), ws("soon", { deleteAt: 10 }), ws("small", { sizeBytes: 1, deleteAt: 5 }), ws("big", { sizeBytes: 9 }), ws("other", { node: "n2", sizeBytes: 50 })];
+    const order = (nodes: { name: string; freeBytes: number }[]) => workspacesByNode({ workspaces, nodes }, []).map((g) => [g.node, g.bytes, g.freeBytes, g.rows.map((r) => r.sessionId)]);
+    const n1 = ["big", "small", "soon", "late"];
+    expect(order([{ name: "n1", freeBytes: 0 }, { name: "n2", freeBytes: 7 }])).toEqual([["n1", 10, 0, n1], ["n2", 50, 7, ["other"]]]);
+    // Without metrics: where the most can be freed.
+    expect(order([])).toEqual([["n2", 50, undefined, ["other"]], ["n1", 10, undefined, n1]]);
   });
 
   it("only calls a workspace clean when the session said so", () => {
-    const rows = workspacesByNode([ws("clean"), ws("dirty"), ws("silent"), ws("gone", { gone: true }), ws("unlisted")], [
+    const rows = workspacesByNode({ workspaces: [ws("clean"), ws("dirty"), ws("silent"), ws("gone", { gone: true }), ws("unlisted")], nodes: [] }, [
       session("clean", { text: "done" }),
       session("dirty", { text: "done", gitDirty: 1, gitAhead: 2 }),
       session("silent"),

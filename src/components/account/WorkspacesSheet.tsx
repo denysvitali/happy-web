@@ -13,7 +13,7 @@ import type { Account } from "@/lib/sync/account";
 import { formatSize } from "@/lib/sync/files";
 import { isUnsupported } from "@/lib/sync/machineUpdates";
 import { formatAgo } from "@/lib/sync/sessionList";
-import { cleanupText, totalBytes, unsavedText, workspacesByNode, workspacesKey, type WorkspaceRow, type Workspaces } from "@/lib/sync/workspaces";
+import { cleanupText, LOW_DISK, totalBytes, unsavedText, workspacesByNode, workspacesKey, type WorkspaceRow, type Workspaces } from "@/lib/sync/workspaces";
 import { Callout } from "@/ui/Callout";
 import { EmptyState } from "@/ui/EmptyState";
 import { FormRow, FormSection } from "@/ui/FormSection";
@@ -66,7 +66,7 @@ function WorkspacesContent({ account, machineId }: { account: Account; machineId
   const list = useQuery({ queryKey: key, queryFn: () => account.workspaces(machineId), retry: false, staleTime: 0 });
   const sessions = useQuery(sessionsQuery(account));
   const [picked, setPicked] = useState<ReadonlySet<string>>(new Set());
-  const groups = useMemo(() => workspacesByNode(list.data?.workspaces ?? [], sessions.data ?? []), [list.data, sessions.data]);
+  const groups = useMemo(() => workspacesByNode(list.data ?? { workspaces: [], nodes: [] }, sessions.data ?? []), [list.data, sessions.data]);
   // Only what is still listed counts: a refresh may drop a picked row.
   const selected = groups.flatMap((g) => g.rows).filter((r) => picked.has(r.claim));
 
@@ -129,13 +129,18 @@ function WorkspacesContent({ account, machineId }: { account: Account; machineId
           </Text>
         )}
         {groups.map((g) => {
-          const clean = g.rows.filter((r) => !r.unsaved).map((r) => r.claim);
+          const pushed = g.rows.filter((r) => !r.unsaved);
+          const clean = pushed.map((r) => r.claim);
+          const low = g.freeBytes !== undefined && g.freeBytes < LOW_DISK;
           const allClean = clean.length > 0 && clean.every((c) => picked.has(c));
           const node = g.node || "Unknown node";
           return (
-            <FormSection key={g.node} title={[node, plural(g.rows.length), g.bytes > 0 && formatSize(g.bytes)].filter(Boolean).join(" · ")}>
+            <FormSection key={g.node} title={node}>
+              <FormRow label={g.bytes > 0 ? `${formatSize(g.bytes)} in ${plural(g.rows.length)}` : plural(g.rows.length)} trailing>
+                {g.freeBytes !== undefined && <span className={classes.free} data-low={low || undefined}>{formatSize(g.freeBytes)} free</span>}
+              </FormRow>
               {clean.length > 0 && (
-                <FormRow label="Nothing unpushed" hint={`${clean.length} of ${g.rows.length}`} trailing>
+                <FormRow label="Nothing unpushed" hint={[plural(clean.length), totalBytes(pushed) > 0 && formatSize(totalBytes(pushed))].filter(Boolean).join(" · ")} trailing>
                   <Button size="compact-sm" variant="light" disabled={remove.isPending} aria-label={`${allClean ? "Deselect" : "Select"} pushed on ${node}`} onClick={() => toggle(clean, !allClean)}>
                     {allClean ? "Deselect" : "Select"}
                   </Button>
@@ -157,7 +162,7 @@ function WorkspacesContent({ account, machineId }: { account: Account; machineId
                         </>
                       }
                     />
-                    <span className={classes.size}>{r.sizeBytes ? formatSize(r.sizeBytes) : "Size unknown"}</span>
+                    <span className={classes.size}>{r.sizeBytes ? formatSize(r.sizeBytes) : "Not measured"}</span>
                   </div>
                 </FormRow>
               ))}

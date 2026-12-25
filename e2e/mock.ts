@@ -398,7 +398,7 @@ export function createMock() {
     { sessionId: "a1", node: "talos-23", createdAt: now - 40 * 24 * hour, lastActiveAt: now - 39 * 24 * hour, sizeBytes: 1.2 * gb },
   ].map((v) => ({ ...v, claim: `happy-session-${v.sessionId}-workspace`, gone: false }));
   const defaultRpc: Record<string, RpcHandler> = {
-    "session-workspaces-list": () => ({ success: true, supported: true, workspaces: volumes, unidentified: 2 }),
+    "session-workspaces-list": () => ({ success: true, supported: true, workspaces: volumes, nodes: [{ name: "talos-21", freeBytes: 32 * 1024 }, { name: "talos-23", freeBytes: 152 * gb }], unidentified: 2 }),
     "session-workspace-delete": (p) => {
       const { claim } = p as { claim: string };
       if (claim.includes("-r5-")) return { success: false, error: "the session is running again; stop it first" };
