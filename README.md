@@ -1,7 +1,7 @@
 # happy-web
 
 A fast, lightweight web client for the [Happy](https://github.com/denysvitali/happy-cli-go)
-server: link this browser from the Happy app, then follow, steer and start agent sessions
+server: link this browser to your account, then follow, steer and start agent sessions
 (Claude Code, Codex, OpenCode, …).
 
 Live: <https://happyw.denv.it> · UI snapshots of the latest build: <https://happyw.denv.it/screenshots/>
@@ -97,23 +97,30 @@ the value you choose is stored in `localStorage`. Only `https://` URLs are accep
 (`http://localhost` in dev builds). Changing it reloads the page, because the CSP is
 narrowed to that origin at startup.
 
-Then open the Happy app → **Settings → Account → Link New Device** and scan the QR code.
+Then, in a browser that is already linked, open **Settings → Link a device…** and paste the link
+shown (or scan its QR code with the Happy app). With no linked device at hand, sign in with the
+account's recovery key.
 
 ## Security model
 
 - **End-to-end encryption.** The server only stores ciphertext. Linking uses the
   account-auth request/approve flow: the browser shows `happy:///account?<ephemeral X25519
-  public key>`, the app answers with `box(masterSecret)`, and the server returns a token.
+  public key>`, the approving device answers with `box(masterSecret)`, and the server returns a token.
   Session and machine payloads use AES-256-GCM data keys (sealed to the account content
   key) or legacy NaCl secretbox. Both paths are tested against vectors produced by the Go
   code, and the key tree against a fixed one.
-- **Linking other devices** (Settings → Machines → Link a machine…, or the
+- **Linking other devices** (Settings → Machines → Link a device…, or the
   `<webapp>/terminal/connect#key=…` page `happy auth login --method web` opens; set the
   CLI's `HAPPY_WEBAPP_URL` to this app). A terminal (`happy://terminal?<key>`) gets the
   data-key answer `box(0x00 ‖ contentPublicKey)`, never the master secret; another browser
   or app (`happy:///account?<key>`) gets `box(masterSecret)`. Approving always takes a tap.
   "Forget" only unlists a machine (`DELETE /v1/machines/:id`); the server cannot revoke its
   token, and a running daemon registers it again.
+- **Recovery key** (Settings → Recovery key). The master secret as base32 in groups of five, the
+  format Happy clients have always used. The account is an Ed25519 key seeded with that secret,
+  so the key alone signs in (`POST /v1/auth` with `mustExist`, or a typo would open a new, empty
+  account). The sheet signs in once to prove the key before the user relies on it. It cannot be
+  changed or revoked.
 - **Storage.** The master secret and token live in IndexedDB only, never in URLs,
   `localStorage` or logs. The same database caches the session list and the newest messages of
   recently opened chats (200 rows or 1 MB each, 40 MB in all) as the server's ciphertext rows, never

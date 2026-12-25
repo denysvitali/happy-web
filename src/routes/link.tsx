@@ -1,4 +1,5 @@
-import { Button, TextInput, UnstyledButton } from "@mantine/core";
+import { Button, PasswordInput, TextInput, UnstyledButton } from "@mantine/core";
+import { useMutation } from "@tanstack/react-query";
 import { Check, RefreshCw, Server, WifiOff } from "lucide-react";
 import { useEffect, useState, type FormEvent } from "react";
 import { useAuth } from "@/app/auth";
@@ -6,6 +7,7 @@ import { BrandMark } from "@/components/brand";
 import { QrCode } from "@/components/qr";
 import { useBrowserOnline } from "@/components/shell/connection";
 import { startLink, type LinkRequest } from "@/lib/auth/link";
+import { parseRecoveryKey, restoreAccount } from "@/lib/auth/recovery";
 import { defaultServerUrl, getServerUrl, isAllowedServerUrl, normalizeServerUrl, setServerUrl } from "@/lib/config";
 import { Callout } from "@/ui/Callout";
 import { CopyButton } from "@/ui/CopyButton";
@@ -108,18 +110,16 @@ function LinkAttempt({ server, onRetry }: { server: string; onRetry: () => void 
   }
   return (
     <div className={classes.stack}>
-      <div className={classes.qrWrap}>
-        <div className={classes.qr}>
-          <QrCode value={req.qrUrl} size={200} />
-        </div>
-      </div>
       <ol className={classes.steps}>
-        <li>Open the Happy app on your phone.</li>
         <li>
-          Go to <strong>Settings → Account → Link New Device</strong>.
+          In a browser that is already linked, open <strong>Settings → Link a device…</strong>
         </li>
-        <li>Scan this code and approve.</li>
+        <li>Paste this link there and approve it.</li>
       </ol>
+      <div className={classes.linkRow}>
+        <code className={classes.link}>{req.qrUrl}</code>
+        <CopyButton value={req.qrUrl} label="Copy link" />
+      </div>
       <div className={classes.waiting} role="status" data-offline={!online || undefined}>
         {online ? (
           <>
@@ -137,14 +137,52 @@ function LinkAttempt({ server, onRetry }: { server: string; onRetry: () => void 
           </>
         )}
       </div>
-      <Disclosure header="Can't scan? Copy the link">
-        <div className={classes.linkRow}>
-          <code className={classes.link}>{req.qrUrl}</code>
-          <CopyButton value={req.qrUrl} label="Copy link" />
+      <Disclosure header="Scan with the Happy app">
+        <div className={classes.scan}>
+          <div className={classes.qr}>
+            <QrCode value={req.qrUrl} size={200} />
+          </div>
+          <p className={classes.help}>On your phone: Settings → Account → Link New Device.</p>
         </div>
-        <p className={classes.help}>Paste it into the Happy app under Link New Device if your camera can&apos;t read the code.</p>
       </Disclosure>
     </div>
+  );
+}
+
+/** Signs in with the account's recovery key, when no linked device is at hand. */
+function RecoveryForm({ server }: { server: string }) {
+  const { completeLink } = useAuth();
+  const [text, setText] = useState("");
+  const [malformed, setMalformed] = useState(false);
+  const restore = useMutation({ mutationFn: async (secret: Uint8Array) => completeLink(await restoreAccount(server, secret)) });
+  const submit = (e: FormEvent) => {
+    e.preventDefault();
+    const secret = parseRecoveryKey(text);
+    setMalformed(!secret);
+    if (secret) restore.mutate(secret);
+  };
+  const error = malformed ? "That isn't a complete recovery key." : restore.isError ? (restore.error instanceof Error ? restore.error.message : "Signing in failed") : undefined;
+  return (
+    <form onSubmit={submit} className={classes.recovery}>
+      <PasswordInput
+        label="Recovery key"
+        description="From Settings → Recovery key in a linked browser."
+        placeholder="ABCDE-FGHIJ-…"
+        autoComplete="current-password"
+        autoCapitalize="characters"
+        spellCheck={false}
+        value={text}
+        onChange={(e) => {
+          setText(e.currentTarget.value);
+          setMalformed(false);
+          restore.reset();
+        }}
+        error={error}
+      />
+      <Button type="submit" fullWidth variant="default" disabled={!text.trim()} loading={restore.isPending}>
+        Sign in
+      </Button>
+    </form>
   );
 }
 
@@ -178,7 +216,7 @@ export function LinkScreen({ note }: { note?: string | undefined }) {
             <BrandMark size={56} />
           </span>
           <h1 className={classes.title}>Welcome to Happy</h1>
-          <p className={classes.subtitle}>{linking ? "Scan the code with the Happy app to link this browser to your account." : "Link this browser to your account to see and drive your sessions."}</p>
+          <p className={classes.subtitle}>Link this browser to your account to see and drive your sessions.</p>
         </header>
         <Progress step={linking ? 2 : 1} />
         {note && <Callout tone="warning">{note}</Callout>}
@@ -195,6 +233,11 @@ export function LinkScreen({ note }: { note?: string | undefined }) {
                 </UnstyledButton>
               </div>
               <LinkAttempt key={attempt} server={server} onRetry={() => setAttempt((a) => a + 1)} />
+              <div className={classes.other}>
+                <Disclosure header="Use your recovery key">
+                  <RecoveryForm server={server} />
+                </Disclosure>
+              </div>
             </>
           ) : (
             <ServerStep onDone={() => setEditing(false)} />

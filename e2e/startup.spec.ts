@@ -304,7 +304,7 @@ test("a signed-out visit shows the splash and loads nothing for the list", async
   await expect(page.locator(".boot-splash")).toBeVisible();
   await expect(page.locator(".boot-side")).toBeHidden();
   await release();
-  await expect(page.getByLabel("QR code")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Copy link" })).toBeVisible();
   expect(urls.filter((u) => /\/assets\/home-|\/v2\/sessions|\/v1\/(machines|kv|updates)/.test(u))).toEqual([]);
 });
 

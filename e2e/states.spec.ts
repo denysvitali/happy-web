@@ -102,7 +102,7 @@ for (const vp of VIEWPORTS) {
       const violations = watchCsp(page);
       await page.route(`${MOCK_SERVER}/**`, (route) => route.fulfill({ json: { state: "requested" } }));
       await page.goto("/#/");
-      await expect(page.getByLabel("QR code")).toBeVisible();
+      await expect(page.getByRole("button", { name: "Copy link" })).toBeVisible();
       await expect(page.getByRole("list", { name: "Setup progress" })).toBeVisible();
       await page.waitForTimeout(500);
       await both(page, "link");

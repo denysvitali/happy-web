@@ -10,6 +10,7 @@ import { encodeBase64 } from "../crypto/base64";
 import { decryptLegacyJson, encryptLegacyJson } from "../crypto/primitives";
 import { SessionToken } from "../auth/sessionToken";
 import { sealLinkAnswer, type LinkTarget } from "../auth/approve";
+import { formatRecoveryKey, opensAccount } from "../auth/recovery";
 import { renameMachineMeta } from "./machineRename";
 import { parseSecretResponse, SECRET_RESPOND_METHOD, secretNudge } from "./secretInput";
 import { createCipher, type Cipher } from "../crypto/cipher";
@@ -230,6 +231,7 @@ export class Account {
   private listRefresh: Promise<void> | undefined;
   /** The id check's last run (per page load) and whether the server has it. */
   private idCheck = { at: 0, supported: true };
+  private readonly token: SessionToken;
   private readonly listCache: ListCache;
   /** Ciphertext of recent chats, so they open without a download. */
   private readonly messageCache: MessageCache;
@@ -252,7 +254,7 @@ export class Account {
     private readonly qc: QueryClient,
     onExpired: () => void = () => undefined,
   ) {
-    const token = new SessionToken(serverUrl, bearer, onExpired);
+    const token = (this.token = new SessionToken(serverUrl, bearer, onExpired));
     this.api = new ApiClient(serverUrl, token);
     const owner = `${serverUrl}|${encodeBase64(keys.content.publicKey)}`;
     this.listCache = new ListCache(owner);
@@ -827,6 +829,15 @@ export class Account {
   }
 
   /** Lets the device behind `target` into this account (see lib/auth/approve.ts). */
+  /** The master secret as the user keeps it. Only for the recovery sheet. */
+  recoveryKey(): string {
+    return formatRecoveryKey(this.keys.secret);
+  }
+
+  async recoveryKeyWorks(signal?: AbortSignal): Promise<boolean> {
+    return opensAccount(this.serverUrl, this.keys.secret, await this.token.get(), signal);
+  }
+
   async approveLink(target: LinkTarget): Promise<void> {
     const answer = sealLinkAnswer(target, this.keys);
     await this.api.approveLink(target.kind, encodeBase64(target.publicKey), encodeBase64(answer));

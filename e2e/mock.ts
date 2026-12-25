@@ -9,6 +9,8 @@ import { decryptLegacyBytes, decryptLegacyJson, encryptDataKeyJson, encryptForPu
 import type { FolderDoc } from "../src/lib/sync/folders";
 
 export const MOCK_SERVER = "https://mock.happy.test";
+/** Account u1's token; only its claims are ever read. */
+export const MOCK_TOKEN = `h.${btoa(JSON.stringify({ user: "u1" })).replace(/=+$/, "")}.s`;
 
 /** Mirrors CHUNK_BYTES in src/lib/sync/files.ts (dd bs). */
 const MOCK_CHUNK = 768 * 1024;
@@ -199,11 +201,19 @@ export function createMock() {
       const req = route.request();
       const url = new URL(req.url());
       const json = (body: unknown) => route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(body) });
+      if (url.pathname === "/v1/auth") {
+        const { publicKey, challenge, signature, mustExist } = req.postDataJSON() as Record<string, string | boolean>;
+        const key = decodeBase64(publicKey as string);
+        expect(mustExist).toBe(true);
+        expect(nacl.sign.detached.verify(decodeBase64(challenge as string), decodeBase64(signature as string), key)).toBe(true);
+        if (publicKey !== encodeBase64(nacl.sign.keyPair.fromSeed(secret).publicKey)) return route.fulfill({ status: 404, json: { code: 5, message: "no account for this key" } });
+        return json({ success: true, token: MOCK_TOKEN, userId: "u1" });
+      }
       if (url.pathname === "/v1/auth/account/request") {
         const { publicKey } = req.postDataJSON() as { publicKey: string };
-        return json({ state: "authorized", token: "test-token", response: encodeBase64(encryptForPublicKey(secret, decodeBase64(publicKey))) });
+        return json({ state: "authorized", token: MOCK_TOKEN, response: encodeBase64(encryptForPublicKey(secret, decodeBase64(publicKey))) });
       }
-      expect(req.headers().authorization).toBe("Bearer test-token");
+      expect(req.headers().authorization).toBe(`Bearer ${MOCK_TOKEN}`);
       if (url.pathname === "/v2/sessions") {
         const lite = url.searchParams.get("omit")?.split(",").includes("metadata");
         return json({ sessions: lite ? sessions.map((s) => ({ ...s, metadata: "", agentState: null, dataEncryptionKey: null })) : sessions, nextCursor: null, hasNext: false });

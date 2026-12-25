@@ -1,4 +1,4 @@
-// Lazy entry points: the settings, machine, link and provider sheets load on first open.
+// Lazy entry points: the settings, machine, link, recovery and provider sheets load on first open.
 import type { Account } from "@/lib/sync/account";
 import type { SettingsContext } from "./SettingsSheet";
 
@@ -18,6 +18,10 @@ export function openProviders(account: Account): void {
 
 export function openUsage(account: Account, machineId?: string): void {
   void import("./UsageSheet").then((m) => m.openUsage(account, machineId));
+}
+
+export function openRecovery(account: Account): void {
+  void import("./RecoverySheet").then((m) => m.openRecovery(account));
 }
 
 export function openLinkDevice(account: Account, initial?: string): void {

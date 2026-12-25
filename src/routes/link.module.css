@@ -91,20 +91,7 @@
 .change:hover { background: var(--happy-accent-tint); }
 .change:focus-visible { outline: none; box-shadow: var(--happy-focus-ring); }
 
-/* Scanners need real white around the code, in either scheme. A soft accent
-   glow breathes behind the tile while we wait. */
-.qrWrap { position: relative; align-self: center; }
-.qrWrap::before {
-  content: "";
-  position: absolute;
-  inset: -14px;
-  border-radius: calc(var(--happy-radius-lg) + 14px);
-  background: color-mix(in srgb, var(--happy-accent) 30%, transparent);
-  filter: blur(22px);
-  opacity: 0.5;
-  animation: glow 3.2s ease-in-out infinite;
-}
-@keyframes glow { 50% { opacity: 0.2; transform: scale(0.97); } }
+/* Scanners need real white around the code, in either scheme. */
 .qr {
   position: relative;
   padding: 12px;
@@ -123,6 +110,9 @@
   line-height: 1.45;
   color: var(--happy-label-2);
 }
+.scan { display: flex; flex-direction: column; align-items: center; gap: 12px; padding: 12px 0 4px; }
+.other { margin-top: 8px; }
+.recovery { display: flex; flex-direction: column; gap: 12px; padding: 12px 0 4px; }
 .steps strong { font-weight: 600; color: var(--happy-label); }
 .steps li::marker { font-weight: 600; color: var(--happy-label-3); }
 
@@ -149,7 +139,7 @@
 @keyframes pop { from { opacity: 0; transform: scale(0.6); } }
 .doneTitle { font-size: var(--happy-text-headline); font-weight: 600; color: var(--happy-label); }
 .doneText { font-size: var(--happy-text-subhead); color: var(--happy-label-2); }
-.help { margin: 8px 0 0 16px; font-size: var(--happy-text-footnote); line-height: 1.4; color: var(--happy-label-3); }
+.help { margin: 0; font-size: var(--happy-text-footnote); line-height: 1.4; color: var(--happy-label-3); }
 
 .waiting {
   display: flex;
@@ -160,7 +150,7 @@
   color: var(--happy-label-2);
 }
 
-.linkRow { display: flex; align-items: flex-start; gap: 6px; padding: 6px 0 0 16px; }
+.linkRow { display: flex; align-items: flex-start; gap: 6px; }
 .link {
   flex: 1;
   min-width: 0;
@@ -178,5 +168,5 @@
 .foot { margin: 0; text-align: center; font-size: var(--happy-text-footnote); color: var(--happy-label-3); }
 
 @media (prefers-reduced-motion: reduce) {
-  .column > *, .qrWrap::before, .dots i, .doneMark { animation: none; }
+  .column > *, .dots i, .doneMark { animation: none; }
 }

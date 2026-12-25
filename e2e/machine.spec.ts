@@ -2,7 +2,7 @@ import { expect, test } from "@playwright/test";
 import nacl from "tweetnacl";
 import { decodeBase64, encodeBase64Url } from "../src/lib/crypto/base64";
 import { decryptWithEphemeralKey } from "../src/lib/crypto/primitives";
-import { createMock, linkAndOpen, watchCsp } from "./mock";
+import { createMock, linkAndOpen, MOCK_SERVER, watchCsp } from "./mock";
 
 test("machine: check versions, update an agent CLI and the daemon", async ({ page }) => {
   const violations = watchCsp(page);
@@ -154,7 +154,7 @@ test("machine: settings pastes another browser's code; forget drops a machine", 
   await mock.install(page);
   await linkAndOpen(page, mock);
   await page.getByRole("button", { name: "Account and settings" }).click();
-  await page.getByRole("button", { name: /^Link a machine/ }).click();
+  await page.getByRole("button", { name: /^Link a device/ }).click();
   const sheet = page.getByRole("dialog", { name: "Link a device" });
   await sheet.getByLabel("Link code").fill("happy://terminal?nope");
   await expect(sheet.getByText("That isn't a Happy link code")).toBeVisible();
@@ -223,4 +223,40 @@ test("machine: a session continues after restart with a message", async ({ page 
   await expect(page.getByRole("menuitem", { name: /After restart… On/ })).toBeVisible();
   await page.getByRole("menuitem", { name: /After restart…/ }).click();
   await expect(dialog.getByRole("textbox", { name: "Message" })).toHaveValue("run the test suite");
+});
+
+test("recovery: a forgotten browser gets back in with its recovery key", async ({ page }) => {
+  const violations = watchCsp(page);
+  const mock = createMock();
+  await mock.install(page);
+  await linkAndOpen(page, mock);
+  await page.getByRole("button", { name: "Account and settings" }).click();
+  await page.getByRole("button", { name: /^Recovery key/ }).click();
+  const sheet = page.getByRole("dialog", { name: "Recovery key" });
+  await expect(sheet.getByTestId("recovery-key")).toHaveCount(0);
+  await sheet.getByRole("button", { name: "Show recovery key" }).click();
+  const key = (await sheet.getByTestId("recovery-key").textContent())!;
+  expect(key).toMatch(/^([A-Z2-7]{5}-){10}[A-Z2-7]{2}$/);
+  await expect(sheet.getByText("This key works")).toBeVisible();
+  await sheet.getByRole("button", { name: "Close" }).click();
+
+  // From here on no other device approves the link.
+  await page.route(`${MOCK_SERVER}/v1/auth/account/request`, (route) => route.fulfill({ json: { state: "requested" } }));
+  await page.getByRole("button", { name: "Account and settings" }).click();
+  await page.getByRole("button", { name: "Forget this device…" }).click();
+  await page.getByRole("button", { name: "Forget device" }).click();
+  await page.getByRole("button", { name: "Use your recovery key" }).click();
+  const input = page.getByLabel("Recovery key", { exact: true });
+  const signIn = page.getByRole("button", { name: "Sign in" });
+  await input.fill("ABCDE");
+  await signIn.click();
+  await expect(page.getByText("That isn't a complete recovery key.")).toBeVisible();
+  // One wrong letter: well-formed, but nobody's.
+  await input.fill((key.startsWith("A") ? "B" : "A") + key.slice(1));
+  await signIn.click();
+  await expect(page.getByText("No account on this server uses this key.")).toBeVisible();
+  await input.fill(key.toLowerCase());
+  await signIn.click();
+  await expect(page.getByText("Fix flaky login test").first()).toBeVisible();
+  expect(violations).toEqual([]);
 });

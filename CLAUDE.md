@@ -203,9 +203,11 @@ The server wins; record its surprises in README.md ("Server quirks").
   On Kubernetes one login serves every session of that agent. Rows the daemon can't serve
   (`unsupported`/`method_unsupported`) are hidden.
 - Linking devices (`account/LinkDevice.tsx`, `lib/auth/approve.ts`): Settings → Machines
-  → "Link a machine…" or `/terminal/connect` (what `happy auth login --method web` opens;
+  → "Link a device…" or `/terminal/connect` (what `happy auth login --method web` opens;
   `main.tsx` moves `#key=` into the hash route, the build copies index.html there).
   Terminals get the data-key answer, never the master secret; a link alone never approves.
+  Recovery key (`account/RecoverySheet.tsx`, `lib/auth/recovery.ts`): the only way in without a linked device.
+  Signing in with it must send `mustExist`: the server otherwise creates an account for a mistyped key.
   Machine sheet "Forget" = `DELETE /v1/machines/:id` (unlist only; a live daemon re-registers).
   "Rename" writes `displayName` + `displayNameByUser: true` over the socket
   (`machine-update-metadata`, CAS); daemons since happy-cli-go `ee42d9e` keep it, older ones

@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { secretAgentState } from "../src/components/chat/fixtures";
-import { createMock, linkAndOpen, watchCsp } from "./mock";
+import { createMock, linkAndOpen, MOCK_TOKEN, watchCsp } from "./mock";
 
 test("components demo renders without CSP violations", async ({ page }) => {
   const violations = watchCsp(page);
@@ -17,7 +17,7 @@ test("link, list, open chat and send", async ({ page }) => {
   const mock = createMock();
   await mock.install(page);
   await linkAndOpen(page, mock);
-  expect(mock.socketAuth()).toEqual({ token: "test-token", clientType: "user-scoped" });
+  expect(mock.socketAuth()).toEqual({ token: MOCK_TOKEN, clientType: "user-scoped" });
 
   await page.getByText("Fix flaky login test").first().click();
   await expect(page.getByText("Can you find why the login test is flaky")).toBeVisible();

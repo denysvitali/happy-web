@@ -1,6 +1,6 @@
 import { SegmentedControl, Button, useMantineColorScheme } from "@mantine/core";
 import { useQuery } from "@tanstack/react-query";
-import { Gauge, Keyboard, LayoutGrid, Link2, Server } from "lucide-react";
+import { Gauge, KeyRound, Keyboard, LayoutGrid, Link2, Server } from "lucide-react";
 import { useAccountSettingsOf, useNow } from "@/app/hooks";
 import { useLink } from "@/components/shell/connection";
 import { getServerUrl } from "@/lib/config";
@@ -16,7 +16,7 @@ import { ListRow } from "@/ui/List";
 import { openSheet, SheetBody } from "@/ui/Sheet";
 import { PresenceDot } from "@/ui/Status";
 import { openMachine } from "./MachineSheet";
-import { openLinkDevice, openProviders, openUsage } from "./open";
+import { openLinkDevice, openProviders, openRecovery, openUsage } from "./open";
 import classes from "./settings.module.css";
 
 /** The sheet renders under ModalsProvider, outside the auth context: everything it needs comes in here. */
@@ -71,8 +71,8 @@ function Machines({ account, close }: { account: Account; close: () => void }) {
           );
         })}
         <ListRow
-          title="Link a machine…"
-          subtitle="Approve a terminal running happy auth login"
+          title="Link a device…"
+          subtitle="Approve a terminal or another browser"
           leading={<Link2 size={16} />}
           chevron
           onClick={() => {
@@ -165,6 +165,16 @@ function SettingsContent({
 
       <Providers account={ctx.account} close={close} />
 
+      <FormSection title="Account">
+        <ListRow
+          title="Recovery key"
+          subtitle="Your way back in when no device is linked"
+          leading={<KeyRound size={16} />}
+          chevron
+          onClick={then(() => openRecovery(ctx.account))}
+        />
+      </FormSection>
+
       <FormSection title="More">
           <ListRow
             title="Keyboard shortcuts"
@@ -188,7 +198,7 @@ function SettingsContent({
         </FormRow>
       </FormSection>
 
-      <FormSection footer="Deletes the stored account secret and token from this browser. You can link it again later.">
+      <FormSection footer="Deletes the stored account secret and token from this browser. Without another linked device, only your recovery key gets you back in.">
         <FormRow layout="bare">
           <Button
             className={classes.danger}

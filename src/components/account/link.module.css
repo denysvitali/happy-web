@@ -1,2 +1,4 @@
 .stack { display: flex; flex-direction: column; gap: 16px; }
+.key { display: flex; align-items: flex-start; gap: 8px; padding: 12px; }
+.key > code { flex: 1; min-width: 0; line-height: 1.6; user-select: all; }
 .code { font-family: var(--happy-font-mono); font-size: var(--happy-text-footnote); word-break: break-all; }

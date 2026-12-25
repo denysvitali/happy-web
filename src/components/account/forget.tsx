@@ -7,8 +7,9 @@ export function confirmForget(forget: () => Promise<void> | void): void {
     title: "Forget this device?",
     children: (
       <Text size="sm">
-        The stored account secret and token are deleted from this browser. You
-        can link it again later.
+        The stored account secret and token are deleted from this browser.
+        Without another linked device, only your recovery key (Settings → Recovery key) gets
+        you back in.
       </Text>
     ),
     labels: { confirm: "Forget device", cancel: "Cancel" },
