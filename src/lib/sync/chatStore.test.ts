@@ -3,6 +3,7 @@ import type { ApiClient } from "../api/client";
 import type { MessageRow } from "../api/schemas";
 import type { Cipher } from "../crypto/cipher";
 import { ChatStore } from "./chatStore";
+import type { CachedChat } from "./messageCache";
 import { MAX_MESSAGE_CONTENT } from "./imageNotes";
 import { normalizeRecord } from "./normalize";
 
@@ -13,7 +14,7 @@ const range = (from: number, to: number) => Array.from({ length: to - from + 1 }
  * (as `max_bytes` does), optionally failing the listed calls. */
 function fakeApi(total: number, perPage: number, failCalls: number[] = []) {
   let calls = 0;
-  const getMessages = vi.fn(async (_id: string, after: number, limit: number) => {
+  const getMessages = vi.fn(async (_id: string, after: number, limit: number, _signal?: AbortSignal) => {
     if (failCalls.includes(++calls)) throw new Error("Request stalled for 20s on /v3/sessions/s/messages");
     const rest = range(after + 1, total).map(row);
     const page = rest.slice(0, Math.min(perPage, limit));
@@ -314,5 +315,76 @@ describe("ChatStore live previews", () => {
     const final = { id: "m1", seq: 1, localId: null, createdAt: 1, content: packet("acp", { type: "message", message: "done" }) };
     await Promise.all([chat.onStream(packet("acp", { type: "message", n: 1, message: "do" }, 30)), chat.onSocketMessage(final)]);
     expect(shown(chat)).toEqual([]);
+  });
+});
+
+describe("ChatStore with a saved copy", () => {
+  const saved = (from: number, to: number): CachedChat => ({ after: from - 1, through: to, rows: range(from, to).map(row) });
+  const reopen = (api: ApiClient, copy: CachedChat | null) => new ChatStore("s", api, cipher, noImages, undefined, async () => copy);
+
+  it("shows the copy before the server answers, then reads only what follows it", async () => {
+    const { api, getMessages } = fakeApi(255, 500);
+    let answer!: () => void;
+    const held = new Promise<void>((r) => (answer = r));
+    const real = getMessages.getMockImplementation()!;
+    getMessages.mockImplementation(async (...a) => (await held, real(...a)));
+    const store = reopen(api, saved(51, 250));
+    const opened = store.open(250);
+    await vi.waitFor(() => expect(seqs(store)).toEqual(range(51, 250)));
+    expect(store.meta.get()).toMatchObject({ loading: true, unconfirmed: true }); // not passed off as current
+    answer();
+    await opened;
+    await settle(store);
+    expect(seqs(store)).toEqual(range(51, 255));
+    expect(store.meta.get()).toEqual({ loading: false, firstSeq: 51 });
+    expect(getMessages.mock.calls.map((c) => c[1])).toEqual([249]); // one row of overlap
+  });
+
+  it("drops a copy of another history, but not what the socket brought or the user is sending", async () => {
+    const { api } = fakeApi(40, 500);
+    const copy = saved(1, 40);
+    copy.rows = copy.rows.map((r) => ({ ...r, id: `old${r.seq}` }));
+    const store = reopen(api, copy);
+    store.state.update((s) => ({ ...s, pending: [{ localId: "p", text: "hi", createdAt: 1 }] }));
+    const opened = store.open(40);
+    await store.onSocketMessage(row(42));
+    await opened;
+    await settle(store);
+    expect(store.state.get().messages.map((m) => m.id)).toEqual([...range(1, 40), 42].map((q) => `m${q}`));
+    expect(store.state.get().pending).toHaveLength(1);
+  });
+
+  it("starts from the newest messages when the copy is far behind", async () => {
+    const { api, getMessages } = fakeApi(500, 500);
+    const store = reopen(api, saved(1, 200));
+    await store.open(500);
+    await settle(store);
+    expect(getMessages.mock.calls[0]?.[1]).toBe(470);
+    expect(seqs(store)).toEqual(range(301, 500));
+  });
+
+  it("checks the copy again after a failed first read, and saves nothing until then", async () => {
+    const { api, getMessages } = fakeApi(12, 500, [1]);
+    const store = reopen(api, saved(1, 10));
+    await store.open(10);
+    expect(store.meta.get().error).toMatch(/stalled/);
+    expect(seqs(store)).toEqual(range(1, 10));
+    expect(store.snapshot()).toBeNull();
+    await store.catchUp();
+    expect(getMessages.mock.calls.map((c) => c[1])).toEqual([9, 9]);
+    expect(seqs(store)).toEqual(range(1, 12));
+  });
+
+  it("saves the newest 200 rows up to the first gap, once", async () => {
+    const { api, getMessages } = fakeApi(250, 500);
+    const store = reopen(api, null);
+    await store.open(250);
+    await settle(store);
+    getMessages.mockRejectedValue(new Error("offline"));
+    await store.onSocketMessage(row(251));
+    await store.onSocketMessage(row(260)); // 252 to 259 never came
+    const copy = store.snapshot()!;
+    expect([copy.after, copy.through, copy.rows.map((r) => r.seq)]).toEqual([51, 251, range(52, 251)]);
+    expect(store.snapshot()).toBeNull();
   });
 });

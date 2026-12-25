@@ -229,6 +229,9 @@ Server wins over Flutter; record every discrepancy in README.md.
   200 ms), the user's own through `patchSession`; inside `Account` read the list with `patches.list()`.
   Listings name the ciphertext versions held (`knownVersions`) and get those fields back empty (`fillKnown`);
   `update-session` keeps the rows as new as the socket (`patchRow`).
+- Saved chats (`messageCache.ts`): ciphertext of a chat's newest rows, saved when it has loaded, on leaving it
+  and on hiding the tab (never per message). `ChatStore.restore` shows it; the first read must confirm it
+  (`unchecked`) before anything is saved again. It holds one gapless range of seqs.
 - Unread badges: `src/lib/sync/unread.ts` keeps each session's seen seq and counts
   main-thread agent replies only. Seen marks and Inbox triage are cached in localStorage and
   synced across browsers by `readSync.ts` (KV `read-state`, merge-only; format in README;

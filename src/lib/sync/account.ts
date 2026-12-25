@@ -39,6 +39,7 @@ import { decodeAccountSettings, EMPTY_SETTINGS, type AccountSettings, type Provi
 import { buildProviderSwitchRequest, buildSpawnRequest, newSessionId, parseRepoBranchesReply, type RepoBranches, type SpawnOptions } from "./spawn";
 import { InboxTriage, localTriageStorage } from "./inbox";
 import { changedSinceFor, checkRows, earlyRows, emptyList, fillKnown, knownVersions, likelyListed, FULL_SYNC_MS, ID_CHECK_MS, ListCache, MAX_REFETCH, mergeRows, type ListState } from "./listCache";
+import { MessageCache } from "./messageCache";
 import { mapSliced } from "../slices";
 import { Throttle } from "../throttle";
 import { SessionPatches, type PartialList, type SessionPatch } from "./sessionPatches";
@@ -226,6 +227,8 @@ export class Account {
   /** The id check's last run (per page load) and whether the server has it. */
   private idCheck = { at: 0, supported: true };
   private readonly listCache: ListCache;
+  /** Ciphertext of recent chats, so they open without a download. */
+  private readonly messageCache: MessageCache;
   private readonly patches: SessionPatches;
   /** What is known of the session list while its cache is being decrypted;
    * undefined once the list (`sessionsKey`) is whole. See sessionPatches.ts. */
@@ -247,7 +250,9 @@ export class Account {
   ) {
     const token = new SessionToken(serverUrl, bearer, onExpired);
     this.api = new ApiClient(serverUrl, token);
-    this.listCache = new ListCache(`${serverUrl}|${encodeBase64(keys.content.publicKey)}`);
+    const owner = `${serverUrl}|${encodeBase64(keys.content.publicKey)}`;
+    this.listCache = new ListCache(owner);
+    this.messageCache = new MessageCache(owner);
     this.patches = new SessionPatches(qc, sessionsKey);
     this.partial = this.patches.partial;
     this.reads = new ReadSync(this.api, keys.secret, {
@@ -281,6 +286,7 @@ export class Account {
   }
 
   start(): void {
+    void this.messageCache.start();
     this.hydration ??= this.hydrate();
     this.realtime.start();
     document.addEventListener("visibilitychange", this.onVisible);
@@ -297,6 +303,7 @@ export class Account {
 
   stop(): void {
     this.stopped = true;
+    this.messageCache.stop();
     this.realtime.stop();
     document.removeEventListener("visibilitychange", this.onVisible);
     document.removeEventListener("resume", this.onResume);
@@ -478,6 +485,7 @@ export class Account {
         }
       }
       this.list = { rows, fullAt: full || ids ? startedAt : this.list.fullAt };
+      if (full || ids) void this.messageCache.prune((id) => this.list.rows.has(id));
       if (full) for (const id of rows.keys()) touched.add(id);
       const byId = () => new Map((this.patches.list() ?? []).map((s) => [s.id, s]));
       const before = byId();
@@ -540,8 +548,14 @@ export class Account {
       .catch(() => undefined);
   }
 
+  private saveChat(id: string, store: ChatStore): void {
+    const chat = store.snapshot();
+    if (chat) void this.messageCache.save(id, chat);
+  }
+
   /** Drops a deleted session (deltas never report deletions). */
   private forgetRow(id: string): void {
+    void this.messageCache.prune((x) => x !== id);
     this.fresh.delete(id);
     this.readTo.delete(id);
     this.tailed.delete(id);
@@ -691,6 +705,7 @@ export class Account {
       this.recordLifecycle("hidden");
       this.seenSave.flush();
       this.saveList();
+      for (const [id, { store }] of this.chats) this.saveChat(id, store);
       return void this.reads.flush(true);
     }
     this.recordLifecycle("visible");
@@ -1095,9 +1110,16 @@ export class Account {
           enabled: () => this.readsCompact(session.id),
           upload: async (images) => (await import("./blobs")).uploadImages(this.api, cipher, session.id, images),
         };
-        entry = { store: new ChatStore(session.id, this.api, cipher, (images) => this.storeImages(session.id, images), compact), refs: 0 };
+        entry = { store: new ChatStore(session.id, this.api, cipher, (images) => this.storeImages(session.id, images), compact, () => this.messageCache.load(session.id)), refs: 0 };
         this.chats.set(session.id, entry);
-        void entry.store.open(session.lastSeq);
+        const { store } = entry;
+        void store.open(session.lastSeq);
+        // Now, not only on leaving: a page that is reloaded has no time to write.
+        const stop = store.meta.subscribe(() => {
+          if (store.meta.get().loading) return;
+          stop();
+          this.saveChat(session.id, store);
+        });
         if (!session.agentStateLoaded) void this.loadAgentState(session.id);
       }
     } else if (entry.refs === 0) {
@@ -1114,8 +1136,12 @@ export class Account {
       store: e.store,
       release: () => {
         if (--e.refs > 0) return;
+        this.saveChat(session.id, e.store);
         const idle = [...this.chats].filter(([, c]) => c.refs <= 0);
-        for (const [id] of idle.slice(0, Math.max(0, idle.length - WARM_CHATS))) this.chats.delete(id);
+        for (const [id] of idle.slice(0, Math.max(0, idle.length - WARM_CHATS))) {
+          this.saveChat(id, this.chats.get(id)!.store);
+          this.chats.delete(id);
+        }
       },
     };
   }

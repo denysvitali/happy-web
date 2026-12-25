@@ -444,7 +444,7 @@ const Messages = memo(function Messages({
           )}
         </div>
       </div>
-      {(find || offline) && (
+      {(find || offline || meta.unconfirmed) && (
         <div className={classes.floatTop}>
           {find && (
             <FindBar
@@ -466,6 +466,11 @@ const Messages = memo(function Messages({
           {offline && (
             <div className={classes.notice} role="status">
               <WifiOff size={13} /> Offline · reconnecting…
+            </div>
+          )}
+          {meta.unconfirmed && !offline && (
+            <div className={classes.notice} data-late role="status">
+              <LoaderCircle size={13} className={classes.spinner} /> Checking for new messages…
             </div>
           )}
         </div>

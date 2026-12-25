@@ -64,6 +64,9 @@
   color: var(--happy-label-2);
 }
 .notice > svg { color: var(--happy-orange); }
+/* Most checks end sooner than this shows. */
+.notice[data-late] { animation: pop var(--happy-dur) var(--happy-ease-out) 400ms backwards; }
+.notice[data-late] > svg { color: var(--happy-label-3); }
 
 /* Find in session: a floating bar over the top of the transcript. */
 .find {

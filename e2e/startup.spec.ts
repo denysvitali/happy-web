@@ -136,6 +136,45 @@ for (const vp of [{ width: 1280, height: 800 }, { width: 390, height: 844 }]) {
   });
 }
 
+for (const vp of [{ width: 1280, height: 800 }, { width: 390, height: 844 }]) {
+  test(`a chat seen before opens from its saved copy, marked as loading (${vp.width}px)`, async ({ page }) => {
+    await page.setViewportSize(vp);
+    const violations = watchCsp(page);
+    const mock = createMock();
+    await mock.install(page);
+    await linkAndOpen(page, mock);
+    await page.goto("/#/s/s1");
+    const text = page.getByText("Can you find why the login test is flaky");
+    await expect(text).toBeVisible();
+    const chats = () => page.evaluate(() => new Promise<{ keys: string[]; raw: string }>((resolve) => {
+      const open = indexedDB.open("happy-web");
+      open.onsuccess = () => {
+        const s = open.result.transaction("cache").objectStore("cache");
+        const range = IDBKeyRange.bound(["chat"], ["chat", []]);
+        const keys = s.getAllKeys(range);
+        const all = s.getAll(range);
+        all.onsuccess = () => (open.result.close(), resolve({ keys: keys.result.map(String), raw: JSON.stringify(all.result) }));
+      };
+    }));
+    await expect.poll(async () => (await chats()).keys).toEqual(["chat,s1"]);
+    expect((await chats()).raw).not.toContain("login"); // ciphertext only
+    await page.route(/\/messages/, () => new Promise(() => {}));
+    await page.reload();
+    await expect(text).toBeVisible();
+    const chat = page.getByRole("region", { name: "Conversation" });
+    await expect(chat).toHaveAttribute("aria-busy", "true");
+    const checking = page.getByText("Checking for new messages…");
+    await expect(checking).toHaveCSS("opacity", "1");
+    await page.screenshot({ path: `screenshots/startup-saved-chat-${vp.width}.png` });
+    await page.unroute(/\/messages/);
+    await page.reload();
+    await expect(chat).not.toHaveAttribute("aria-busy", "true");
+    await expect(checking).toHaveCount(0);
+    await expect(text).toHaveCount(1);
+    expect(violations).toEqual([]);
+  });
+}
+
 test("a reload lists the cached sessions in their folders, with the server silent", async ({ page }) => {
   const mock = createMock();
   await mock.install(page);

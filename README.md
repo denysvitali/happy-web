@@ -116,8 +116,10 @@ Then open the Happy app → **Settings → Account → Link New Device** and sca
   "Forget" only unlists a machine (`DELETE /v1/machines/:id`); the server cannot revoke its
   token, and a running daemon registers it again.
 - **Storage.** The master secret and token live in IndexedDB only, never in URLs,
-  `localStorage` or logs. The same database caches the session list as the server's
-  ciphertext rows (never decrypted data); a second one holds up to 100 MB of image ciphertext.
+  `localStorage` or logs. The same database caches the session list and the newest messages of
+  recently opened chats (200 rows or 1 MB each, 40 MB in all) as the server's ciphertext rows, never
+  decrypted data; ids, seqs and times are in the clear, as on the server. A second one holds up to
+  100 MB of image ciphertext.
   **Forget this device** deletes both.
 - **CSP** (meta tag): `default-src 'self'`, `script-src 'self'`, `style-src 'self'`,
   `connect-src` limited to `https:`/`wss:` and narrowed at startup to the configured server
@@ -212,7 +214,9 @@ cursor go to fixed URLs, `POST /v3/query/messages` (up to 100 pages at once) and
 arrive over the socket without a gap count as read and are not fetched again.
 
 Realtime events are never trusted to be gapless. Every (re)connect and every seq gap
-triggers a catch-up from the last seq read (closed chats kept warm: only if the list shows they moved). Sends are idempotent
+triggers a catch-up from the last seq read (closed chats kept warm: only if the list shows they moved).
+A chat opens with its saved copy (`messageCache.ts`), still marked as loading, and reads on from it; that read
+overlaps the copy by one row, and if the server's row differs the copy is dropped. Sends are idempotent
 via `localId`. Codex `message-stream` previews are replaced by the final message that has
 the same `streamId`.
 

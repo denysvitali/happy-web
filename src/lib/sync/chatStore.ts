@@ -5,6 +5,7 @@ import { MAX_MESSAGE_CONTENT, withImageFiles, type ImageData } from "./imageNote
 import type { ApiClient } from "../api/client";
 import type { MessageRow } from "../api/schemas";
 import type { Cipher } from "../crypto/cipher";
+import type { CachedChat } from "./messageCache";
 import {
   acpPreviewId,
   addMessages,
@@ -30,12 +31,19 @@ const PAGE = 200;
 const TAIL = 30;
 /** Older messages prepended per backfill step after the tail landed. */
 const CHUNK = 50;
+/** A saved copy further behind than this is not used: reading the gap in order
+ * would show the newest messages later than starting from them. */
+const MAX_GAP = 100;
+/** Ciphertext kept per chat for the saved copy, on top of its PAGE newest rows. */
+const SAVED_BYTES = 1024 * 1024;
 
 export interface ChatMeta {
   loading: boolean;
   error?: string | undefined;
   /** Lowest seq searched, even across empty ranges. Values > 1 allow paging back. */
   firstSeq: number;
+  /** What shows is a saved copy the server has not confirmed yet. */
+  unconfirmed?: boolean | undefined;
 }
 
 /** Newest main-thread context usage reported in this chat, and its seq. */
@@ -92,10 +100,20 @@ export class ChatStore {
   private start: number | undefined;
   /** Where open()'s forward fill begins (newest TAIL messages). */
   private tail = 0;
+  /** The newest seq known when the chat opened. */
+  private last = 0;
   /** Highest seq covered by a fetch or consecutive socket rows. A socket
    * jump can put state.maxSeq ahead of this until the missing page lands. */
   private forward = 0;
   private gapQueued = false;
+  /** Newest row of the saved copy, until the server has confirmed it. */
+  private unchecked: MessageRow | undefined;
+  /** Ciphertext of the newest rows, for the next saved copy; `sealedAfter` is
+   * the newest seq dropped from it. */
+  private sealed = new Map<number, MessageRow>();
+  private sealedAfter = 0;
+  /** `through` of the copy on disk. */
+  private savedThrough = -1;
   private texts = new Map<string, { text: string; opts: SendOptions | undefined; images: readonly OutgoingImage[] }>();
 
   constructor(
@@ -105,6 +123,8 @@ export class ChatStore {
     /** Writes images into the session, returning their paths. */
     private readonly storeImages: (images: readonly OutgoingImage[]) => Promise<string[]>,
     private readonly compact?: CompactWire,
+    /** The copy of this chat saved by an earlier visit. */
+    private readonly saved?: () => Promise<CachedChat | null>,
   ) {}
 
   private serial(fn: () => Promise<void>): Promise<void> {
@@ -130,6 +150,64 @@ export class ChatStore {
     );
   }
 
+  private seal(rows: readonly MessageRow[]): void {
+    for (const r of rows) if (r.seq > this.sealedAfter) this.sealed.set(r.seq, r);
+    if (this.sealed.size <= 2 * PAGE) return;
+    const seqs = [...this.sealed.keys()].sort((a, b) => a - b);
+    for (const seq of seqs.slice(0, -PAGE)) {
+      this.sealed.delete(seq);
+      this.sealedAfter = seq;
+    }
+  }
+
+  /** What to save of this chat: its newest rows without a hole, as ciphertext.
+   * Null when that is on disk already or not known yet. */
+  snapshot(): CachedChat | null {
+    const through = this.forward;
+    if (!this.loaded || this.unchecked || through === this.savedThrough) return null;
+    let after = Math.max(this.sealedAfter, this.meta.get().firstSeq - 1);
+    const rows: MessageRow[] = [];
+    let bytes = 0;
+    for (const seq of [...this.sealed.keys()].filter((q) => q > after && q <= through).sort((a, b) => b - a)) {
+      const r = this.sealed.get(seq)!;
+      bytes += r.content.length;
+      if (rows.length === PAGE || bytes > SAVED_BYTES) {
+        after = seq;
+        break;
+      }
+      rows.push(r);
+    }
+    if (!rows.length) return null;
+    this.savedThrough = through;
+    return { after, through, rows: rows.reverse() };
+  }
+
+  /** Shows the saved copy, if it is recent enough; `fill` then reads on from it. */
+  private async restore(last: number): Promise<void> {
+    const c = await this.saved?.().catch(() => null);
+    if (!c?.rows.length || c.through + MAX_GAP < last) return;
+    const msgs = await this.decryptRows(c.rows);
+    this.seal(c.rows);
+    this.tail = c.after;
+    this.forward = this.savedThrough = c.through;
+    this.unchecked = c.rows.at(-1);
+    this.apply(msgs);
+    this.meta.set({ loading: true, firstSeq: c.after + 1, unconfirmed: true });
+  }
+
+  /** The server has another history than the saved copy: back to an empty chat,
+   * keeping what the socket brought and what is being sent. */
+  private discardSaved(): void {
+    const through = this.forward;
+    this.unchecked = undefined;
+    this.sealed = new Map([...this.sealed].filter(([seq]) => seq > through));
+    this.savedThrough = -1;
+    this.context.set(null);
+    this.forward = this.tail = Math.max(0, this.last - TAIL);
+    this.meta.set({ loading: true, firstSeq: 0 });
+    this.state.update((s) => addMessages({ ...emptyChat, pending: s.pending, previews: s.previews }, s.messages.filter((m) => m.seq > through)));
+  }
+
   private noteContext(rec: unknown, seq: number): void {
     const w = reportedWindowsOf(rec);
     if (w) this.windows.update((cur) => ({ ...cur, ...w }));
@@ -153,12 +231,23 @@ export class ChatStore {
   private async pageForward(traceParent?: SpanContext): Promise<number> {
     let total = 0;
     for (;;) {
-      const after = this.forward;
+      // The first read after a restore overlaps the saved copy by one row.
+      const check = this.unchecked;
+      const after = check ? check.seq - 1 : this.forward;
       const res = await this.api.getMessages(this.sessionId, after, PAGE, undefined, traceParent);
+      if (check) {
+        if (res.messages[0]?.id !== check.id) {
+          this.discardSaved();
+          continue;
+        }
+        this.unchecked = undefined;
+        res.messages.shift();
+      }
       const last = res.messages.at(-1);
-      if (res.hasMore && (!last || last.seq <= after)) throw new Error("Message history did not advance");
+      if (res.hasMore && !check && (!last || last.seq <= after)) throw new Error("Message history did not advance");
       total += res.messages.length;
       this.apply(await this.decryptRows(res.messages));
+      this.seal(res.messages);
       // Consecutive socket messages may have arrived during this request.
       if (last) this.forward = Math.max(this.forward, last.seq);
       if (!res.hasMore) return total;
@@ -176,7 +265,7 @@ export class ChatStore {
         if (this.forward >= this.state.get().maxSeq) return Promise.resolve();
       }
       return tracer.withSpan(name, { attributes: { "happy.component": "chat", "happy.session.id": this.sessionId } }, async (span) => {
-        span.setAttribute("happy.chat.after_seq", this.forward);
+        span.setAttributes({ "happy.chat.after_seq": this.forward, "happy.chat.saved": !!this.unchecked });
         const count = await this.pageForward(span.context);
         span.setAttribute("happy.messages.count", count);
         if (!this.loaded) {
@@ -198,10 +287,11 @@ export class ChatStore {
   /** Initial load, newest first: the last TAIL messages render as soon as they
    * land, then backfill() prepends older ones down to PAGE in CHUNK steps. */
   open(lastSeq: number | undefined): Promise<void> {
-    const last = lastSeq ?? 0;
+    const last = (this.last = lastSeq ?? 0);
     this.start = Math.max(0, last - PAGE);
     this.tail = Math.max(0, last - TAIL);
     this.forward = this.tail;
+    if (this.saved) void this.serial(() => this.restore(last));
     return this.fill("chat.open");
   }
 
@@ -239,6 +329,7 @@ export class ChatStore {
       after = last.seq;
     }
     this.apply(await this.decryptRows(rows));
+    this.seal(rows);
     this.meta.update((m) => ({ ...m, firstSeq, error: undefined }));
   }
 
@@ -268,6 +359,7 @@ export class ChatStore {
     if (this.start === undefined) return Promise.resolve();
     return this.inOrder(this.decryptRows([row]), (msgs) => {
       this.apply(msgs);
+      this.seal([row]);
       if (row.seq === this.forward + 1) this.forward = row.seq;
       else if (row.seq > this.forward && !this.gapQueued) {
         this.gapQueued = true;
