@@ -38,7 +38,7 @@ import type { ImageData } from "./imageNotes";
 import { decodeAccountSettings, EMPTY_SETTINGS, type AccountSettings, type ProviderSpawn } from "./profiles";
 import { buildProviderSwitchRequest, buildSpawnRequest, newSessionId, parseRepoBranchesReply, type RepoBranches, type SpawnOptions } from "./spawn";
 import { InboxTriage, localTriageStorage } from "./inbox";
-import { changedSinceFor, checkRows, earlyRows, emptyList, FULL_SYNC_MS, ID_CHECK_MS, ListCache, MAX_REFETCH, mergeRows, type ListState } from "./listCache";
+import { changedSinceFor, checkRows, earlyRows, emptyList, fillKnown, knownVersions, likelyListed, FULL_SYNC_MS, ID_CHECK_MS, ListCache, MAX_REFETCH, mergeRows, type ListState } from "./listCache";
 import { mapSliced } from "../slices";
 import { Throttle } from "../throttle";
 import { SessionPatches, type PartialList, type SessionPatch } from "./sessionPatches";
@@ -130,6 +130,9 @@ const loadProtos = () =>
     throw e;
   }));
 
+/** A versioned ciphertext of an `update-session`. */
+type SealedField = { value?: string | null | undefined; version: number } | null | undefined;
+
 export const sessionsKey = ["sessions"] as const;
 export const machinesKey = ["machines"] as const;
 export const accountSettingsKey = ["account-settings"] as const;
@@ -142,6 +145,8 @@ export interface Spawning {
 /** How long a just-spawned session may take to appear (Pod scheduling,
  * image pull, clone). */
 const SPAWN_WAIT_MS = 5 * 60_000;
+/** The server's live list reaches back 15 minutes; clocks differ a little. */
+const ACTIVE_MS = 20 * 60_000;
 /** Closed chats kept loaded (and socket-fed) for a quick return. */
 const WARM_CHATS = 3;
 /** Bounds IndexedDB cache hydration so a wedged mobile wake DB open never blocks fetchSessions. */
@@ -440,9 +445,11 @@ export class Account {
       let full = changedSince === undefined;
       const checkIds = !full && this.idCheck.supported && startedAt - this.idCheck.at > ID_CHECK_MS;
       span.setAttributes({ "happy.sync.full": full, "happy.sync.id_check": checkIds });
+      const held = full ? [] : likelyListed(this.list.rows.values(), Math.min(changedSince!, startedAt - ACTIVE_MS));
+      const known = knownVersions(held);
       const [listed, live, ids] = await Promise.all([
-        this.api.listSessions({ changedSince, signal, traceParent: span.context }),
-        this.api.listActiveSessions(signal, span.context).catch(() => null),
+        this.api.listSessions({ changedSince, known, signal, traceParent: span.context }).then((r) => fillKnown(r, held)),
+        this.api.listActiveSessions(known, signal, span.context).then((r) => fillKnown(r, held), () => null),
         checkIds ? this.api.listSessionIds(signal, span.context) : undefined,
       ]);
       let rows = mergeRows(this.list.rows, listed, live, full);
@@ -950,6 +957,7 @@ export class Account {
         const md = b.metadata;
         const as = b.agentState;
         const meta = md?.value ? sessionMetadata.parse(await c.decrypt(md.value).catch(() => ({}))) : undefined;
+        this.patchRow(b.id, md, as);
         const state = as ? (as.value ? agentStateSchema.parse(await c.decrypt(as.value).catch(() => ({}))) : {}) : undefined;
         this.patchLive(b.id, (s) => {
           const next = { ...s };
@@ -992,6 +1000,17 @@ export class Account {
         return;
       }
     }
+  }
+
+  /** Keeps the listed row's ciphertext as new as the socket's: it is what the
+   * cache saves and what a refresh need not download again. */
+  private patchRow(id: string, md: SealedField, as: SealedField): void {
+    const r = this.list.rows.get(id);
+    if (!r) return;
+    const next = { ...r };
+    if (md?.value && md.version > r.metadataVersion) Object.assign(next, { metadata: md.value, metadataVersion: md.version });
+    if (as && as.version > r.agentStateVersion) Object.assign(next, { agentState: as.value ?? "", agentStateVersion: as.version });
+    this.list.rows.set(id, next);
   }
 
   private onEphemeral(e: Ephemeral): void {

@@ -209,6 +209,17 @@ export function createMock() {
         return json({ sessions: lite ? sessions.map((s) => ({ ...s, metadata: "", agentState: null, dataEncryptionKey: null })) : sessions, nextCursor: null, hasNext: false });
       }
       if (url.pathname === "/v2/sessions/active") return json({ sessions: sessions.filter((s) => s.active && !s.archived) });
+      if (url.pathname === "/v3/query/sessions/active") {
+        const { known = {} } = req.postDataJSON() as { known?: Record<string, { metadataVersion?: number; agentStateVersion?: number }> };
+        const rows = sessions.filter((s) => s.active && !s.archived);
+        return json({
+          sessions: rows.map((s) => ({
+            ...s,
+            ...(known[s.id]?.metadataVersion === s.metadataVersion && { metadata: "", dataEncryptionKey: null }),
+            ...(s.agentState && known[s.id]?.agentStateVersion === s.agentStateVersion && { agentState: "" }),
+          })),
+        });
+      }
       if (url.pathname === "/v1/machines") return json(machines);
       const machineId = url.pathname.match(/^\/v1\/machines\/([^/]+)$/)?.[1];
       if (machineId && req.method() === "DELETE") {

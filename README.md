@@ -169,8 +169,9 @@ predate the recent entry see marks when they are folded. A hidden tab sends its 
 is ignored and marks go straight to `read-state`.
 
 **Session list sync** (`src/lib/sync/listCache.ts`): the lite `GET /v2/sessions?omit=lastMessage,agentState`
-plus `GET /v2/sessions/active` (full rows of live sessions: pending approvals, last-message
-time). Rows are cached in IndexedDB, so a reload paints at once and refetches only
+plus `POST /v3/query/sessions/active` (live sessions with their pending approvals;
+`GET /v2/sessions/active` on older servers). Both requests name the versions already held
+(`known`), and the server leaves those fields out. Rows are cached in IndexedDB, so a reload paints at once and refetches only
 `changedSince` the newest row seen. Deltas never report deletions and new messages don't
 move `updatedAt`, so each page load (and every 10 min) also runs an id check,
 `omit=metadata,agentState,lastMessage`: every row's cheap columns, no ciphertext. It drops

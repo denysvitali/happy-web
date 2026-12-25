@@ -34,6 +34,9 @@ export interface MessageQuery {
   afterSeq: number;
   limit: number;
 }
+/** By session id, the versions whose ciphertext the caller holds: the server
+ * sends those fields as "" (`fillKnown` in lib/sync/listCache.ts puts them back). */
+export type KnownVersions = Record<string, { metadataVersion?: number; agentStateVersion?: number }>;
 export type MessagePage = z.output<typeof messagesV3Response>;
 
 export interface UsageQueryParams {
@@ -53,6 +56,7 @@ export class ApiClient {
   /** Whether the server has answered a /v3/query route; background reads find out. */
   private queryKnown = false;
   private queryOffUntil = 0;
+  private activeOffUntil = 0;
   private blobsOffUntil = 0;
 
   /** A read with its parameters in the body (POST /v3/query/…): browsers cache
@@ -80,13 +84,13 @@ export class ApiClient {
    * (servers without `omit` send them anyway). `changedSince` (server ms)
    * returns only rows whose updatedAt is newer; it never reports deletions,
    * and new messages do not move updatedAt. */
-  async listSessions(opts: { changedSince?: number | undefined; signal?: AbortSignal | undefined; traceParent?: SpanContext | undefined } = {}): Promise<SessionRow[]> {
+  async listSessions(opts: { changedSince?: number | undefined; known?: KnownVersions; signal?: AbortSignal | undefined; traceParent?: SpanContext | undefined } = {}): Promise<SessionRow[]> {
     const out: SessionRow[] = [];
     let cursor: string | undefined;
     for (let page = 0; page < 40; page++) {
       const query = { limit: 200, cursor, changedSince: opts.changedSince, omit: "lastMessage,agentState" };
       const init = { signal: opts.signal, traceParent: opts.traceParent };
-      const res = (await this.query(sessionsV2Response, "sessions", query, init)) ?? (await this.get(sessionsV2Response, "/v2/sessions", { ...init, query }));
+      const res = (await this.query(sessionsV2Response, "sessions", { ...query, known: opts.known }, init)) ?? (await this.get(sessionsV2Response, "/v2/sessions", { ...init, query }));
       out.push(...res.sessions);
       if (!res.hasNext || !res.nextCursor) break;
       cursor = res.nextCursor;
@@ -116,8 +120,18 @@ export class ApiClient {
     return out;
   }
 
-  /** Full rows (agentState, last message) of sessions alive in the last 15 minutes. */
-  async listActiveSessions(signal?: AbortSignal, traceParent?: SpanContext): Promise<SessionRow[]> {
+  /** Rows with agentState of the sessions alive in the last 15 minutes, less
+   * what is `known`. Servers without the route send full rows. */
+  async listActiveSessions(known: KnownVersions, signal?: AbortSignal, traceParent?: SpanContext): Promise<SessionRow[]> {
+    if (Date.now() >= this.activeOffUntil) {
+      try {
+        const body = { limit: 200, omit: "lastMessage", known };
+        return (await this.get(activeSessionsResponse, "/v3/query/sessions/active", { method: "POST", body, retries: 1, signal, traceParent })).sessions;
+      } catch (e) {
+        if (!(e instanceof HttpError) || ![404, 405, 501].includes(e.status)) throw e;
+        this.activeOffUntil = Date.now() + QUERY_RETRY_MS;
+      }
+    }
     return (await this.get(activeSessionsResponse, "/v2/sessions/active", { query: { limit: 200 }, signal, traceParent })).sessions;
   }
 

@@ -10,6 +10,7 @@
 // listing instead. Live sessions also get lastSeq from /v2/sessions/active,
 // and the socket patches the rest.
 import { z } from "zod/mini";
+import type { KnownVersions } from "../api/client";
 import { sessionRow, type SessionRow } from "../api/schemas";
 import { tx } from "../auth/storage";
 import { mapSliced } from "../slices";
@@ -25,6 +26,9 @@ export const ID_CHECK_MS = 10 * 60_000;
 export const MAX_REFETCH = 20;
 /** Deltas reach back this far before the newest row seen: commits can land out of order. */
 export const DELTA_OVERLAP_MS = 60_000;
+
+/** Sessions named as known per request (the server takes 5000). */
+const MAX_KNOWN = 1000;
 
 export interface ListState {
   rows: Map<string, SessionRow>;
@@ -43,6 +47,36 @@ export function changedSinceFor(state: ListState, now: number, maxAge = FULL_SYN
   return Math.max(0, newest - DELTA_OVERLAP_MS);
 }
 
+/** The versions in `rows` the server need not send again. A field that is empty
+ * here is never claimed, nor is version 0: lite rows carry that for a state
+ * they left out. */
+export function knownVersions(rows: readonly SessionRow[]): KnownVersions {
+  const out: KnownVersions = {};
+  for (const r of rows) {
+    if (!r.metadata) continue;
+    out[r.id] = { metadataVersion: r.metadataVersion, ...(r.agentState && r.agentStateVersion > 0 && { agentStateVersion: r.agentStateVersion }) };
+  }
+  return out;
+}
+
+/** Puts back what the server left out of `rows` because `held`, the rows given
+ * to `knownVersions`, has it. */
+export function fillKnown(rows: readonly SessionRow[], held: readonly SessionRow[]): SessionRow[] {
+  const by = new Map(held.map((r) => [r.id, r]));
+  return rows.map((r) => {
+    const h = by.get(r.id);
+    if (!h) return r;
+    const next = { ...r };
+    if (!r.metadata && h.metadataVersion === r.metadataVersion) Object.assign(next, { metadata: h.metadata, dataEncryptionKey: h.dataEncryptionKey });
+    if (!r.agentState && h.agentStateVersion > 0 && h.agentStateVersion === r.agentStateVersion) next.agentState = h.agentState;
+    return next;
+  });
+}
+
+/** Rows a delta or the live list may well return, so worth naming as known. */
+export const likelyListed = (rows: Iterable<SessionRow>, since: number): SessionRow[] =>
+  [...rows].filter((r) => r.active || r.updatedAt > since || r.activeAt > since).slice(0, MAX_KNOWN);
+
 const newerStamp = (a: SessionRow["lastMessage"], b: SessionRow["lastMessage"]) => (!a ? b : !b ? a : b.seq > a.seq ? b : a);
 
 /** A lite row keeps the agentState it was sent without while its session is
@@ -52,6 +86,8 @@ function keepState(r: SessionRow, old: SessionRow | undefined): SessionRow {
   // lastSeq only grows; a single-row read may not carry it at all.
   const lastSeq = Math.max(r.lastSeq ?? 0, old?.lastSeq ?? 0) || undefined;
   const next = { ...r, lastSeq, lastMessage: newerStamp(old?.lastMessage, r.lastMessage) };
+  // A socket update may have overtaken this answer.
+  if (old && old.metadataVersion > r.metadataVersion) Object.assign(next, { metadata: old.metadata, metadataVersion: old.metadataVersion, dataEncryptionKey: old.dataEncryptionKey });
   if (!r.agentState && r.active && old?.agentState) {
     next.agentState = old.agentState;
     next.agentStateVersion = old.agentStateVersion;

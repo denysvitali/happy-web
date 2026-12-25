@@ -2,6 +2,7 @@ import "fake-indexeddb/auto";
 import { QueryClient } from "@tanstack/react-query";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Ephemeral, SessionRow, UpdateBody } from "../api/schemas";
+import { forgetDevice } from "../auth/storage";
 import { concatBytes, encodeBase64 } from "../crypto/base64";
 import { deriveAccountKeys, type AccountKeys } from "../crypto/keys";
 import { encryptDataKeyJson, encryptForPublicKey, importAesKey, randomBytes } from "../crypto/primitives";
@@ -38,7 +39,12 @@ async function setup(n: number) {
   return { rows, seal: (id: string, v: unknown) => sealers.get(id)!(v), open };
 }
 
-afterEach(() => void indexedDB.deleteDatabase("happy-web"));
+afterEach(async () => {
+  vi.unstubAllGlobals();
+  // Saves run in the background: let them end, or they land in the next test's cache.
+  await new Promise((r) => setTimeout(r, 20));
+  await forgetDevice();
+});
 
 describe("session list", () => {
   it("applies a storm of socket events in a few list writes, losing none", async () => {
@@ -69,6 +75,29 @@ describe("session list", () => {
     expect(by.get("s3")).toMatchObject({ lastSeq: 183, activeAt: 9100 });
     expect(a.account.presence.get().get("s3")).toEqual({ activeAt: 9100, thinking: false, background: 2 });
     expect(a.account.presence.get().get("s4")?.thinking).toBe(true);
+  });
+
+  it("names the versions the socket brought, and keeps what the server then leaves out", async () => {
+    const { rows, seal, open } = await setup(3);
+    const a = open();
+    await a.refresh();
+    const metadata = await seal("s1", { name: "Renamed" });
+    await a.priv.onUpdate({ t: "update-session", id: "s1", metadata: { value: metadata, version: 2 }, agentState: { value: await seal("s1", { controlledByUser: true }), version: 4 } });
+    const api = a.account.api as unknown as Record<string, unknown>;
+    const asked: unknown[] = [];
+    api.listActiveSessions = async (known: Record<string, unknown>) => {
+      asked.push(known.s1);
+      return [{ ...rows[1]!, metadata: "", dataEncryptionKey: null, metadataVersion: 2, agentState: "", agentStateVersion: 4, activeAt: 77 }];
+    };
+    await a.refresh();
+    expect(asked).toEqual([{ metadataVersion: 2, agentStateVersion: 4 }]);
+    // Another tab opens from the cache this wrote: ciphertext and key are whole.
+    const b = open();
+    (b.account.api as unknown as Record<string, unknown>).listSessions = async () => [];
+    await vi.waitFor(async () => {
+      await b.refresh();
+      expect(b.list().find((s) => s.id === "s1")).toMatchObject({ meta: { name: "Renamed" }, metadataVersion: 2, activeAt: 77, undecryptable: false });
+    });
   });
 
   it("shows a lone event at once", async () => {

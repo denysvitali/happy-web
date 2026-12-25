@@ -227,6 +227,8 @@ Server wins over Flutter; record every discrepancy in README.md.
   The cache keeps each row's data key resealed under the master secret (`Cipher.resealed`), so
   reopening skips X25519. Socket and background edits go through `patchLive` (one list write per
   200 ms), the user's own through `patchSession`; inside `Account` read the list with `patches.list()`.
+  Listings name the ciphertext versions held (`knownVersions`) and get those fields back empty (`fillKnown`);
+  `update-session` keeps the rows as new as the socket (`patchRow`).
 - Unread badges: `src/lib/sync/unread.ts` keeps each session's seen seq and counts
   main-thread agent replies only. Seen marks and Inbox triage are cached in localStorage and
   synced across browsers by `readSync.ts` (KV `read-state`, merge-only; format in README;

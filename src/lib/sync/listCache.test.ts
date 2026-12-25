@@ -1,7 +1,7 @@
 import "fake-indexeddb/auto";
 import { describe, expect, it, vi } from "vitest";
 import type { SessionRow } from "../api/schemas";
-import { changedSinceFor, checkRows, earlyRows, DELTA_OVERLAP_MS, FULL_SYNC_MS, ListCache, mergeRows } from "./listCache";
+import { changedSinceFor, checkRows, earlyRows, fillKnown, knownVersions, likelyListed, DELTA_OVERLAP_MS, FULL_SYNC_MS, ListCache, mergeRows } from "./listCache";
 
 const row = (id: string, o: Partial<SessionRow> = {}): SessionRow => ({
   id,
@@ -31,7 +31,40 @@ describe("changedSinceFor", () => {
   });
 });
 
+describe("known versions", () => {
+  const held = [row("a", { metadataVersion: 7, agentState: "S", agentStateVersion: 3, dataEncryptionKey: "K" }), row("lite", { metadataVersion: 2 }), row("bare", { metadata: "" })];
+
+  it("claims only what is held", () => {
+    expect(knownVersions(held)).toEqual({ a: { metadataVersion: 7, agentStateVersion: 3 }, lite: { metadataVersion: 2 } });
+  });
+
+  it("puts back what was left out, key included, and nothing of another version", () => {
+    const bare = { metadata: "", dataEncryptionKey: null, agentState: "" };
+    const [same, moved, gone] = fillKnown(
+      [
+        row("a", { ...bare, metadataVersion: 7, agentStateVersion: 3 }),
+        row("a", { metadata: "new", metadataVersion: 8, dataEncryptionKey: "K", agentState: "", agentStateVersion: 4 }),
+        row("x", bare),
+      ],
+      held,
+    );
+    expect(same).toMatchObject({ metadata: "m-a", dataEncryptionKey: "K", agentState: "S" });
+    expect(moved).toMatchObject({ metadata: "new", agentState: "" }); // a cleared state stays cleared
+    expect(gone).toMatchObject(bare);
+  });
+
+  it("names live and recently changed sessions only", () => {
+    const rows = [row("live"), row("changed", { active: false, updatedAt: 60 }), row("old", { active: false, updatedAt: 40 })];
+    expect(likelyListed(rows, 50).map((r) => r.id)).toEqual(["live", "changed"]);
+  });
+});
+
 describe("mergeRows", () => {
+  it("a listing does not undo metadata the socket brought meanwhile", () => {
+    const out = mergeRows(map(row("a", { metadata: "socket", metadataVersion: 5 })), [row("a", { metadataVersion: 4, seq: 9 })], null, false);
+    expect(out.get("a")).toMatchObject({ metadata: "socket", metadataVersion: 5, seq: 9 });
+  });
+
   it("a full listing drops rows it no longer has; a delta keeps them", () => {
     const prev = map(row("a"), row("gone"));
     expect([...mergeRows(prev, [row("a")], null, true).keys()]).toEqual(["a"]);

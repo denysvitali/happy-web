@@ -105,3 +105,29 @@ describe("message pages", () => {
     expect(calls).toHaveLength(requests);
   });
 });
+
+describe("listActiveSessions", () => {
+  it("names what it knows, and falls back to the full rows for good on servers without the route", async () => {
+    const calls: string[] = [];
+    let status = 200;
+    vi.stubGlobal("fetch", async (url: URL, init: RequestInit) => {
+      calls.push(`${init.method} ${url.pathname} ${(init.body as string | null) ?? ""}`.trim());
+      if (url.pathname.startsWith("/v3") && status !== 200) return new Response("{}", { status });
+      return new Response('{"sessions":[]}');
+    });
+    const known = { a: { metadataVersion: 7 } };
+    const api = new ApiClient("https://h.example", "t");
+    await api.listActiveSessions(known);
+    expect(calls).toEqual([`POST /v3/query/sessions/active ${JSON.stringify({ limit: 200, omit: "lastMessage", known })}`]);
+    calls.length = 0;
+    status = 404;
+    await api.listActiveSessions(known);
+    await api.listActiveSessions(known);
+    expect(calls.map((c) => c.split(" ").slice(0, 2).join(" "))).toEqual(["POST /v3/query/sessions/active", "GET /v2/sessions/active", "GET /v2/sessions/active"]);
+  });
+
+  it("reports a server error instead of taking it for an old server", async () => {
+    vi.stubGlobal("fetch", async () => new Response("{}", { status: 500 }));
+    await expect(new ApiClient("https://h.example", "t").listActiveSessions({})).rejects.toThrow("500");
+  });
+});
