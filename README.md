@@ -219,11 +219,9 @@ the same `streamId`.
 
 The server wins wherever they disagree. Found while building this client:
 
-1. **Content-key derivation in the Go test helper is wrong.**
-   `cryptoutil/flutter_compat_test.go`'s `flutterDeriveContentKey` keys the root HMAC with
-   the master secret. Flutter (`derive_key.dart`) keys it with `"<usage> Master Seed"` and
-   uses the secret as data. Daemons seal data keys to the public key the app sends, so
-   Flutter's order is the effective one. This client follows Flutter, pinned by a vector
+1. **Content-key derivation.** The root HMAC is keyed with `"<usage> Master Seed"` and
+   takes the secret as data (Flutter's `derive_key.dart`). Daemons seal data keys to the
+   public key the app sends, so that order is the effective one. Pinned by a vector
    produced by running Flutter's Dart code.
 2. **Most REST routes aren't grpc-gateway JSON.** Sessions, machines and messages come
    from hand-written compat handlers. `GET /v1/machines` returns a bare array, sessions use

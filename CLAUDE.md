@@ -16,7 +16,7 @@ Server wins over Flutter; record every discrepancy in README.md.
 - HTTP: grpc-gateway (`internal/server/server.go`) for auth; most session/machine/message
   routes are compat handlers (`internal/server/compat_handlers_*.go`) with non-proto JSON → zod.
 - Realtime: `internal/server/ws/`, `internal/wsapi`.
-- Crypto: `internal/api/cryptoutil` (+ `flutter_compat_test.go` for key derivation).
+- Crypto: `internal/api/cryptoutil`; key derivation is pinned by this repo's vectors (`src/lib/crypto/__fixtures__`).
 - Semantics: happy-cli-go `CLAUDE.md` Key Invariants, `docs/operations/reference.md`.
 - Behaviour: `happy_flutter`.
 

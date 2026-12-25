@@ -12,6 +12,8 @@ import (
 	"os"
 	"strings"
 	"testing"
+
+	"golang.org/x/crypto/curve25519"
 )
 
 func TestHappyWebVectors(t *testing.T) {
@@ -24,7 +26,7 @@ func TestHappyWebVectors(t *testing.T) {
 		secret[i] = byte(i + 1)
 	}
 	seed := webContentSeed(secret)
-	pub, _ := flutterSeedKeyPair(seed)
+	pub := seedPublicKey(seed)
 
 	dataKey := make([]byte, 32)
 	for i := range dataKey {
@@ -91,9 +93,8 @@ func TestHappyWebVectors(t *testing.T) {
 	}
 }
 
-// webContentSeed is happy_flutter's DeriveKey.derive(secret, "Happy EnCoder",
-// ["content"]). The root HMAC is keyed by the usage string (unlike the
-// flutterDeriveContentKey test helper in this package).
+// webContentSeed derives the content seed from the account secret
+// (src/lib/crypto/keys.ts). The root HMAC is keyed by the usage string.
 func webContentSeed(secret []byte) []byte {
 	root := hmac.New(sha512.New, []byte("Happy EnCoder Master Seed"))
 	root.Write(secret)
@@ -101,4 +102,15 @@ func webContentSeed(secret []byte) []byte {
 	child := hmac.New(sha512.New, chain)
 	child.Write(append([]byte{0}, "content"...))
 	return child.Sum(nil)[:32]
+}
+
+// seedPublicKey is libsodium's crypto_box_seed_keypair: the secret key is the
+// first half of SHA-512(seed).
+func seedPublicKey(seed []byte) []byte {
+	h := sha512.Sum512(seed)
+	pub, err := curve25519.X25519(h[:32], curve25519.Basepoint)
+	if err != nil {
+		panic(err)
+	}
+	return pub
 }
