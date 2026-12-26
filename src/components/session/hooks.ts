@@ -66,15 +66,13 @@ export function useUsageLimits(session: SessionItem) {
 class CodexUnavailable extends Error {}
 
 function useCodexCatalog(session: SessionItem, enabled: boolean) {
-  const account = useAccount();
+  // A starting Pod may only see the machine catalog. Fetch again once ready.
+  return useMachineCodexCatalog(useAccount(), session.meta.machineId, sessionProfileId(session.meta), enabled, session.meta.path, session.meta.podName, podStateOf(session) === "ready");
+}
+
+export function useMachineCodexCatalog(account: Account, machineId: string | undefined, profileId: string | undefined, enabled: boolean, path?: string, podName?: string, ready = false) {
   const client = useQueryClient();
-  const machineId = session.meta.machineId;
-  const path = session.meta.path;
-  const profileId = sessionProfileId(session.meta);
-  // A starting Pod may only see the machine catalog. Fetch again when the
-  // project is ready, even if the initial request is still in flight.
-  const ready = podStateOf(session) === "ready";
-  const queryKey = ["codex-models", machineId, path, profileId, session.meta.podName, ready];
+  const queryKey = ["codex-models", machineId, path, profileId, podName, ready];
   const load = async (refresh: boolean) => {
     const response = await account.codexModels(machineId!, path, profileId, refresh);
     if (response && typeof response === "object" && "providerUnavailable" in response && response.providerUnavailable === true) {
