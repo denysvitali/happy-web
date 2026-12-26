@@ -180,10 +180,10 @@ export class ApiClient {
   /** GET /v3 messages strictly after `afterSeq` (server caps limit at 500).
    * Pages are also cut at MESSAGE_PAGE_BYTES, so `hasMore` can be true with
    * fewer than `limit` rows: callers page on `hasMore`, never on the count. */
-  async getMessages(sessionId: string, afterSeq: number, limit = 200, signal?: AbortSignal, traceParent?: SpanContext): Promise<MessagePage> {
+  async getMessages(sessionId: string, afterSeq: number, limit = 200, signal?: AbortSignal, traceParent?: SpanContext, priority: RequestPriority = "auto"): Promise<MessagePage> {
     const query = { sessionId, afterSeq: Math.max(0, afterSeq), limit, maxBytes: MESSAGE_PAGE_BYTES };
     // An open chat waits for this: never make it find out about an old server.
-    const res = this.queryKnown ? await this.query(messagesQueryResponse, "messages", { queries: [query] }, { signal, traceParent, retryAfterMs: READ_RETRY_AFTER_MS }) : null;
+    const res = this.queryKnown ? await this.query(messagesQueryResponse, "messages", { queries: [query] }, { signal, traceParent, priority, retryAfterMs: READ_RETRY_AFTER_MS }) : null;
     const page = res?.results[0];
     if (page?.status === 200) return page;
     // Not known to have the route, or a failed page: the GET retries it or says why.
@@ -191,6 +191,7 @@ export class ApiClient {
       query: { after_seq: Math.max(0, afterSeq), limit, max_bytes: MESSAGE_PAGE_BYTES },
       signal,
       traceParent,
+      priority,
       retryAfterMs: READ_RETRY_AFTER_MS,
     });
   }
@@ -202,7 +203,7 @@ export class ApiClient {
     while (todo.length) {
       const batch = todo.slice(0, QUERY_BATCH);
       const body = { queries: batch.map(({ sessionId, afterSeq, limit }) => ({ sessionId, afterSeq, limit, maxBytes: MESSAGE_PAGE_BYTES })) };
-      const res = await this.query(messagesQueryResponse, "messages", body, { retryAfterMs: READ_RETRY_AFTER_MS });
+      const res = await this.query(messagesQueryResponse, "messages", body, { priority: "low", retryAfterMs: READ_RETRY_AFTER_MS });
       if (!res) break;
       // The server skips what no longer fits its answer; the first always does.
       const skipped = batch.filter((_, i) => i > 0 && res.results[i]?.skipped);
@@ -216,7 +217,7 @@ export class ApiClient {
     let next = 0;
     const worker = async () => {
       for (let q = todo[next++]; q; q = todo[next++]) {
-        const page = await this.getMessages(q.sessionId, q.afterSeq, q.limit).catch(() => null);
+        const page = await this.getMessages(q.sessionId, q.afterSeq, q.limit, undefined, undefined, "low").catch(() => null);
         if (page) await onPage(q, page);
       }
     };
@@ -228,6 +229,7 @@ export class ApiClient {
     return this.get(sendMessagesV3Response, `/v3/sessions/${encodeURIComponent(sessionId)}/messages`, {
       method: "POST",
       body: { messages: [{ content, localId }] },
+      priority: "high",
       traceParent,
     });
   }

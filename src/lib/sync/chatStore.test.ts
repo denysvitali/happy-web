@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { ApiClient } from "../api/client";
 import type { MessageRow } from "../api/schemas";
 import type { Cipher } from "../crypto/cipher";
+import { tracer } from "../trace/tracer";
 import { ChatStore } from "./chatStore";
 import type { CachedChat } from "./messageCache";
 import { MAX_MESSAGE_CONTENT } from "./imageNotes";
@@ -33,6 +34,35 @@ async function settle(store: ChatStore) {
 }
 
 describe("ChatStore", () => {
+  it("coalesces queued catch-ups, but still checks after an in-flight read", async () => {
+    const { api, getMessages } = fakeApi(0, 10);
+    const store = new ChatStore("s", api, cipher, noImages);
+    await store.open(0);
+    const first = store.catchUp();
+    await Promise.resolve();
+    await Promise.all([first, store.catchUp(), store.catchUp()]);
+    expect(getMessages).toHaveBeenCalledTimes(3);
+  });
+
+  it("only polls after a send if the socket missed its confirmation", async () => {
+    vi.useFakeTimers();
+    try {
+      const { api, getMessages } = fakeApi(0, 10);
+      api.sendMessage = async () => ({ messages: [] });
+      const store = new ChatStore("s", api, { ...cipher, encrypt: async () => "encrypted" }, noImages);
+      await store.open(0);
+      await store.send("one", undefined, [], "one");
+      await store.onSocketMessage({ ...row(1), localId: "one" });
+      await vi.advanceTimersByTimeAsync(1500);
+      expect(getMessages).toHaveBeenCalledTimes(1);
+      await store.send("two", undefined, [], "two");
+      await vi.advanceTimersByTimeAsync(1500);
+      expect(getMessages).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("open shows the newest messages first, then prepends older chunks down to 200", async () => {
     const { api } = fakeApi(250, 20);
     const store = new ChatStore("s", api, cipher, noImages);
@@ -207,6 +237,7 @@ describe("ChatStore images", () => {
     const { sent, store, chat } = setup();
     await chat.send("look", undefined, [image(1000)]);
     expect(store).not.toHaveBeenCalled();
+    expect(JSON.parse(sent[0]!.content)).toMatchObject({ meta: { traceparent: expect.stringMatching(/^00-[0-9a-f]{32}-[0-9a-f]{16}-01$/) as string } });
     expect((JSON.parse(sent[0]!.content) as { content: { type: string }[] }).content.map((b) => b.type)).toEqual(["text", "image"]);
 
     await chat.send("look", undefined, [image(MAX_MESSAGE_CONTENT)]);
@@ -278,6 +309,20 @@ describe("ChatStore live previews", () => {
   const acp = (data: object) => packet("acp", { type: "message", ...data });
   const create = () => new ChatStore("s", { getMessages: async () => ({ messages: [], hasMore: false }) } as unknown as ApiClient, slow, noImages);
   const shown = (c: ChatStore) => [...c.state.get().previews.values()].map((p) => p.text);
+
+  it("times only the first preview matching the encrypted send", async () => {
+    tracer.clear();
+    const api = { sendMessage: async () => ({ messages: [] }) } as unknown as ApiClient;
+    const chat = new ChatStore("s", api, { ...slow, encrypt: async () => "encrypted" }, noImages);
+    await chat.send("hello");
+    const sendTraceId = tracer.recentSpans().find((s) => s.name === "chat.send")!.traceId;
+    const samples = () => tracer.recentSpans().filter((s) => s.name === "chat.send_to_preview");
+    await chat.onStream(codex({ fullText: "other", sendTraceId: "other" }));
+    expect(samples()).toHaveLength(0);
+    await chat.onStream(codex({ fullText: "first", sendTraceId }));
+    await chat.onStream(codex({ fullText: "second", sendTraceId }));
+    expect(samples().map((s) => s.traceId)).toEqual([sendTraceId]);
+  });
 
   it("appends deltas in arrival order even when the snapshot opens last", async () => {
     const chat = create();

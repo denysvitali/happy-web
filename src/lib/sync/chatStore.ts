@@ -23,7 +23,7 @@ import type { SendOptions } from "./models";
 import { normalizeRecord } from "./normalize";
 import { Store } from "./store";
 import { contextUsageOf, reportedWindowsOf, type ContextUsage } from "./usage";
-import { tracer, type SpanContext } from "../trace/tracer";
+import { tracer, type Span, type SpanContext } from "../trace/tracer";
 
 /** Initial window and "Load earlier" step, in messages. */
 const PAGE = 200;
@@ -106,6 +106,7 @@ export class ChatStore {
    * jump can put state.maxSeq ahead of this until the missing page lands. */
   private forward = 0;
   private gapQueued = false;
+  private queuedCatchUp: Promise<void> | undefined;
   /** Newest row of the saved copy, until the server has confirmed it. */
   private unchecked: MessageRow | undefined;
   /** Ciphertext of the newest rows, for the next saved copy; `sealedAfter` is
@@ -116,6 +117,9 @@ export class ChatStore {
   private savedThrough = -1;
   /** A read that runs ahead of the socket (`readAhead`). */
   private ahead: AbortController | undefined;
+  // Turns without a preview (older agents, steering, closed tabs) never
+  // produce a latency sample. Bound outstanding correlations per chat.
+  private readonly previewWaits = new Map<string, Span>();
   private texts = new Map<string, { text: string; opts: SendOptions | undefined; images: readonly OutgoingImage[] }>();
 
   constructor(
@@ -236,7 +240,7 @@ export class ChatStore {
       // The first read after a restore overlaps the saved copy by one row.
       const check = this.unchecked;
       const after = check ? check.seq - 1 : this.forward;
-      const res = await this.api.getMessages(this.sessionId, after, PAGE, signal, traceParent);
+      const res = await this.api.getMessages(this.sessionId, after, PAGE, signal, traceParent, "high");
       if (check) {
         if (res.messages[0]?.id !== check.id) {
           this.discardSaved();
@@ -262,6 +266,8 @@ export class ChatStore {
    * of leaving the chat dead until it is reopened. */
   private fill(name: string, gapOnly = false): Promise<void> {
     return this.serial(() => {
+      // A reconnect during a request still needs a read after that request.
+      if (name === "chat.catch_up" && !gapOnly) this.queuedCatchUp = undefined;
       if (gapOnly) {
         this.gapQueued = false;
         if (this.forward >= this.state.get().maxSeq) return Promise.resolve();
@@ -323,7 +329,7 @@ export class ChatStore {
     const rows: MessageRow[] = [];
     const firstSeq = after + 1;
     while (after < before - 1) {
-      const res = await this.api.getMessages(this.sessionId, after, before - 1 - after);
+      const res = await this.api.getMessages(this.sessionId, after, before - 1 - after, undefined, undefined, "low");
       rows.push(...res.messages.filter((m) => m.seq < before));
       const last = res.messages.at(-1);
       if (!res.hasMore) break;
@@ -346,7 +352,7 @@ export class ChatStore {
   catchUp(): Promise<void> {
     if (this.start === undefined) return this.chain;
     this.ahead?.abort();
-    return this.fill("chat.catch_up");
+    return (this.queuedCatchUp ??= this.fill("chat.catch_up"));
   }
 
   /** Reads what was missed while the socket is still dialing. Only a head
@@ -410,6 +416,11 @@ export class ChatStore {
       if (d.isStreaming !== true || typeof d.streamId !== "string") return;
       if (d.streamId.length < 1 || d.streamId.length > 128) return;
       show(d.streamId, d.fullText);
+      if (typeof d.sendTraceId === "string" && this.state.get().previews.has(d.streamId)) {
+        const wait = this.previewWaits.get(d.sendTraceId);
+        this.previewWaits.delete(d.sendTraceId);
+        wait?.end({ "happy.http.visibility": globalThis.document?.visibilityState });
+      }
     } else if (ctype === "acp" || ctype === "opencode") {
       if (d.type === "turn-complete") this.state.update(clearPreviews);
       else if (d.type === "message") show(acpPreviewId(parent), d.message);
@@ -426,11 +437,18 @@ export class ChatStore {
         "chat.send",
         { attributes: { "happy.component": "chat", "happy.session.id": this.sessionId, "happy.chat.images": images.length } },
         async (span) => {
+          const oldest = this.previewWaits.keys().next().value;
+          if (this.previewWaits.size >= 16 && oldest) this.previewWaits.delete(oldest);
+          this.previewWaits.set(span.context.traceId, tracer.startSpan("chat.send_to_preview", { parent: span.context }));
           const compact = this.compact?.enabled() ?? false;
           const blobs = compact && images.length ? await this.compact!.upload(images) : [];
-          let content = await this.cipher.encrypt(userRecord(text, opts, images, blobs), compact);
+          const encrypt = (record: ReturnType<typeof userRecord>) => {
+            record.meta.traceparent = span.traceparent();
+            return this.cipher.encrypt(record, compact);
+          };
+          let content = await encrypt(userRecord(text, opts, images, blobs));
           if (content.length > MAX_MESSAGE_CONTENT && images.length) {
-            content = await this.cipher.encrypt(userRecord(withImageFiles(text, await this.storeImages(images)), opts), compact);
+            content = await encrypt(userRecord(withImageFiles(text, await this.storeImages(images)), opts));
           }
           if (content.length > MAX_MESSAGE_CONTENT) throw new Error("This message is too long to send");
           await this.api.sendMessage(this.sessionId, content, localId, span.context);
@@ -438,7 +456,9 @@ export class ChatStore {
       );
       this.texts.delete(localId);
       // The socket usually delivers the row; catch up in case it does not.
-      setTimeout(() => void this.catchUp(), 1500);
+      setTimeout(() => {
+        if (this.state.get().pending.some((p) => p.localId === localId)) void this.catchUp();
+      }, 1500);
     } catch (e) {
       this.state.update((s) => failPending(s, localId));
       throw e;

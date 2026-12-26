@@ -3,7 +3,7 @@
 // ciphertext.
 import { concatBytes } from "../crypto/base64";
 import type { SessionToken } from "../auth/sessionToken";
-import { normalizeApiPath, nowMs, tracer, type SpanContext } from "../trace/tracer";
+import { normalizeApiPath, nowMs, tracer, type Span, type SpanContext } from "../trace/tracer";
 
 /** Bounds silence, not total duration: the response headers must arrive, and
  * then the body must keep making progress, within this window. That still
@@ -52,6 +52,7 @@ export class TimeoutError extends Error {
 }
 
 export interface RequestOptions {
+  priority?: RequestPriority | undefined;
   method?: "GET" | "POST" | "PUT" | "DELETE";
   token?: string | SessionToken | undefined;
   /** Sent as JSON, or as is when it is a Uint8Array. */
@@ -185,6 +186,7 @@ async function attempt(baseUrl: string, path: string, method: string, opts: Requ
 
   // Measure both phases on this device. Browser and server wall clocks
   // can be farther apart than the whole request takes.
+  const fetchStart = globalThis.performance?.now();
   const started = nowMs();
   let received: number | undefined;
   try {
@@ -193,6 +195,7 @@ async function attempt(baseUrl: string, path: string, method: string, opts: Requ
       headers,
       body: opts.body === undefined ? null : raw ? (opts.body as BufferSource) : JSON.stringify(opts.body),
       signal: ctrl.signal,
+      priority: opts.priority ?? "auto",
       keepalive: opts.keepalive ?? false,
       credentials: "omit",
       // The server answers `Cache-Control: no-store`. Never ask for it here:
@@ -220,6 +223,7 @@ async function attempt(baseUrl: string, path: string, method: string, opts: Requ
       throw err;
     }
     const out = res.status === 204 ? null : await readBody(res, progress);
+    if (fetchStart !== undefined) recordNetworkTiming(span, url.href, fetchStart);
     span.setOk({ "happy.http.decoded_bytes": out?.byteLength ?? 0 });
     return out;
   } catch (err) {
@@ -238,6 +242,25 @@ async function attempt(baseUrl: string, path: string, method: string, opts: Requ
     if (received !== undefined) span.setAttribute("happy.http.body_ms", Math.max(0, Math.round(nowMs() - received)));
     span.end();
   }
+}
+
+// Resource Timing is optional. Ignore ambiguous concurrent reads and entries
+// with cross-origin timing redacted. Never export the URL or server headers.
+function recordNetworkTiming(span: Span, href: string, start: number): void {
+  const entries = performance.getEntriesByName?.(href, "resource") as PerformanceResourceTiming[] | undefined;
+  const matches = entries?.filter((e) => e.initiatorType === "fetch" && e.startTime >= start);
+  if (matches?.length !== 1) return;
+  const e = matches[0]!;
+  if (!e.requestStart || !e.responseStart) return;
+  span.setAttributes({
+    "network.protocol.name": e.nextHopProtocol,
+    "happy.http.before_request_ms": Math.round(e.requestStart - e.startTime),
+    "happy.http.dns_ms": Math.round(e.domainLookupEnd - e.domainLookupStart),
+    "happy.http.connect_ms": Math.round(e.connectEnd - e.connectStart),
+    "happy.http.ttfb_ms": Math.round(e.responseStart - e.requestStart),
+    "happy.http.download_ms": Math.round(e.responseEnd - e.responseStart),
+    "happy.http.transfer_bytes": e.transferSize,
+  });
 }
 
 /** Reads the body, calling `progress` on every received chunk. */

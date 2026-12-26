@@ -38,6 +38,21 @@ describe("requestJson", () => {
     expect(JSON.stringify(httpSpan!.attributes)).not.toContain("tok");
   });
 
+  it("separates connection and download time without exporting the resource URL", async () => {
+    vi.stubGlobal("fetch", async () => new Response("{}"));
+    vi.stubGlobal("performance", {
+      now: () => 10,
+      getEntriesByName: () => [{
+        initiatorType: "fetch", startTime: 12, requestStart: 22, responseStart: 42, responseEnd: 75,
+        connectStart: 14, connectEnd: 22, nextHopProtocol: "h2", name: "private-url",
+      }],
+    });
+    await requestJson("https://h.example", "/v1/machines");
+    const attrs = tracer.recentSpans().at(-1)!.attributes;
+    expect(attrs).toMatchObject({ "happy.http.connect_ms": 8, "happy.http.ttfb_ms": 20, "happy.http.download_ms": 33 });
+    expect(JSON.stringify(attrs)).not.toContain("private-url");
+  });
+
   it("leaves the cache mode alone: any other bypasses the browser's preflight cache", async () => {
     const fetchMock = vi.fn(async (_url: URL, _init?: RequestInit) => new Response("{}"));
     vi.stubGlobal("fetch", fetchMock);
