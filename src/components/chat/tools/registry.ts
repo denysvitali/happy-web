@@ -352,6 +352,13 @@ export const titleOf = (v: ToolView, b: ToolBlock) => (typeof v.title === "strin
 /** Keep the shell body and exit badge so the exact command and output remain
  * inspectable. Permission prompts always show the original shell command. */
 export function viewForCall(b: ToolBlock): ToolView {
+  if (b.synthetic && b.name === "Tool result") {
+    const output = b.result?.output;
+    if (isObj(output) && (typeof output.stdout === "string" || typeof output.stderr === "string")) {
+      const { stdout, stderr } = shellOutput(output);
+      return { ...shell, title: "Shell output", summary: () => firstLine(stdout || stderr) };
+    }
+  }
   const view = viewFor(b.name);
   if ((view !== codexShell && b.name !== "Bash") || b.permission?.status === "pending") return view;
   const paths = shellReadPaths(b.input);

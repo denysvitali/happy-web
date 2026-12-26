@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { agentEndedAt, agentInfo, agentStatus, toolState } from "@/components/chat/tools/format";
+import { viewForCall } from "@/components/chat/tools/registry";
 import { runningAgents } from "@/components/chat/tools/steps";
 import type { ApiClient } from "../api/client";
 import type { Cipher } from "../crypto/cipher";
@@ -118,6 +119,28 @@ describe("stream previews", () => {
 });
 
 describe("tools and anchors", () => {
+  it("renders a standalone command result and fills in a late call by id", () => {
+    const callId = "msg_2:exec-7";
+    const result = { stdout: "", stderr: "missing file", exitCode: 1 };
+    const s = addMessages(emptyChat, [msg(codex({ type: "tool-result", callId, result, isError: true }))]);
+    const { blocks } = buildView(s, {});
+    expect(blocks).toMatchObject([{ type: "tool", id: callId, synthetic: true, result: { output: result, isError: true } }]);
+    const row = blocks[0] as ToolBlock;
+    const view = viewForCall(row);
+    expect(view.kind).toBe("shell");
+    expect(view.summary?.(row)).toBe("missing file");
+    expect(view.badge?.(row)).toBe("exit 1");
+
+    const input = { command: "cat missing" };
+    const next = addMessages(s, [msg(codex({ type: "tool-call", callId, name: "CodexBash", input }))]);
+    expect(buildView(next, {}).blocks).toMatchObject([{ key: row.key, name: "CodexBash", input, result: { output: result } }]);
+  });
+
+  it("keeps unmatched non-shell results in their agent thread", () => {
+    const s = addMessages(emptyChat, [msg(codex({ type: "tool-result", callId: "r", parentToolUseId: "a", result: "done" }))]);
+    expect(buildView(s, {}).blocks).toMatchObject([{ id: "a", children: [{ type: "tool", name: "Tool result", result: { output: "done" } }] }]);
+  });
+
   it("merges Claude tool results into their call", () => {
     const s = addMessages(emptyChat, [
       msg(claude({ type: "assistant", message: { content: [{ type: "tool_use", id: "tu1", name: "Bash", input: { command: "ls" } }] } })),

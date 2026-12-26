@@ -101,13 +101,15 @@ function Terminal({ b, prompt, cwd, meta = [] }: ToolViewProps & { prompt: strin
   return (
     <div className={classes.terminal}>
       {cwd && <div className={classes.terminalCwd}>{cwd}</div>}
-      <div className={classes.commandRow}>
-        <pre className={classes.command}>
-          <span className={classes.prompt}>{prompt} </span>
-          {shown}
-        </pre>
-        <CopyIcon text={cmd} label="Copy command" reveal />
-      </div>
+      {cmd && (
+        <div className={classes.commandRow}>
+          <pre className={classes.command}>
+            <span className={classes.prompt}>{prompt} </span>
+            {shown}
+          </pre>
+          <CopyIcon text={cmd} label="Copy command" reveal />
+        </div>
+      )}
       {more}
       {meta.length > 0 && <div className={classes.terminalMeta}>{meta.join(" · ")}</div>}
       {out && (

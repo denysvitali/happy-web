@@ -195,7 +195,7 @@ export interface ToolBlock {
   agentMetadata?: AgentMetadata | undefined;
   /** createdAt of the call row. */
   at?: number | undefined;
-  /** Anchor synthesised for child rows whose spawn row has not arrived. */
+  /** Placeholder for children or a result whose call has not arrived. */
   synthetic?: boolean;
   /** Background-agent lifecycle (Claude task_* events). */
   task?: TaskState | undefined;
@@ -599,21 +599,23 @@ export class ChatViewer {
         break;
       }
       case "tool-result": {
-        const t = this.tools.get(item.id);
-        if (t) {
-          const { call } = t;
-          // Child activity never settles the parent: results only attach by id.
-          call.result = { output: item.output, isError: item.isError, status: item.status, at, ...(item.async ? { async: true as const } : {}) };
-          this.open.delete(t);
-          this.touch(t);
-          if (item.async?.runId) call.runId = item.async.runId;
-          if (item.async?.taskId) this.tasks.set(item.async.taskId, t);
-          if (meta && AGENT_TOOLS.has(call.name)) {
-            call.agentMetadata = meta;
-            return;
-          }
-        } else {
-          this.push(parent, { type: "event", key, text: `Result for unknown tool call ${item.id.slice(0, 12)}`, at });
+        let t = this.tools.get(item.id);
+        if (!t) {
+          // The call may precede loaded history or arrive after its result.
+          // Keep the output inspectable and let a later call fill in the row.
+          t = this.addTool(parent, { type: "tool", key, id: item.id, name: "Tool result", input: undefined, children: NO_CHILDREN, at, synthetic: true });
+          this.tools.set(item.id, t);
+        }
+        const { call } = t;
+        // Child activity never settles the parent: results only attach by id.
+        call.result = { output: item.output, isError: item.isError, status: item.status, at, ...(item.async ? { async: true as const } : {}) };
+        this.open.delete(t);
+        this.touch(t);
+        if (item.async?.runId) call.runId = item.async.runId;
+        if (item.async?.taskId) this.tasks.set(item.async.taskId, t);
+        if (meta && AGENT_TOOLS.has(call.name)) {
+          call.agentMetadata = meta;
+          return;
         }
         break;
       }
