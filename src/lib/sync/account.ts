@@ -785,7 +785,7 @@ export class Account {
           this.noteRead(sessionId, end.seq);
         }
         this.unread.addFetched(sessionId, replies, end?.seq ?? afterSeq, hasMore);
-      })
+      }, "unread")
       .catch(() => undefined);
   }
 

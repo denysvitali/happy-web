@@ -25,6 +25,10 @@ export const MESSAGE_PAGE_BYTES = 256 * 1024;
 
 /** Pages per batched read: a slow link still shows the first ones early. */
 const QUERY_BATCH = 25;
+// The unread pass can otherwise pull 25 large histories together on startup.
+// A single oversized row is always returned so the cursor advances.
+const UNREAD_PAGE_BYTES = 48 * 1024;
+const UNREAD_BATCH = 4;
 /** How long a server without the /v3/query or blob routes is not asked again. */
 const QUERY_RETRY_MS = 60 * 60_000;
 
@@ -108,7 +112,7 @@ export class ApiClient {
     try {
       for (let page = 0; page < 40; page++) {
         const query = { limit: 5000, cursor, omit: "metadata,agentState,lastMessage" };
-        const res = await this.get(sessionsV2Response, "/v2/sessions", { query, signal, traceParent });
+        const res = await this.get(sessionsV2Response, "/v2/sessions", { query, signal, traceParent, priority: "low" });
         out.push(...res.sessions);
         if (!res.hasNext || !res.nextCursor) return out;
         cursor = res.nextCursor;
@@ -140,7 +144,7 @@ export class ApiClient {
   }
 
   listMachines(signal?: AbortSignal, traceParent?: SpanContext) {
-    return this.get(machinesResponse, "/v1/machines", { signal, traceParent });
+    return this.get(machinesResponse, "/v1/machines", { signal, traceParent, priority: "low" });
   }
 
   /** Unlists a machine (its sessions stay). A running daemon registers it again. */
@@ -164,7 +168,7 @@ export class ApiClient {
 
   /** The encrypted account settings blob (provider profiles live here). */
   getAccountSettings(signal?: AbortSignal) {
-    return this.get(accountSettingsResponse, "/v1/account/settings", { signal });
+    return this.get(accountSettingsResponse, "/v1/account/settings", { signal, priority: "low" });
   }
 
   /** Replaces the blob if it is still at `expectedVersion`. */
@@ -180,29 +184,33 @@ export class ApiClient {
   /** GET /v3 messages strictly after `afterSeq` (server caps limit at 500).
    * Pages are also cut at MESSAGE_PAGE_BYTES, so `hasMore` can be true with
    * fewer than `limit` rows: callers page on `hasMore`, never on the count. */
-  async getMessages(sessionId: string, afterSeq: number, limit = 200, signal?: AbortSignal, traceParent?: SpanContext, priority: RequestPriority = "auto"): Promise<MessagePage> {
-    const query = { sessionId, afterSeq: Math.max(0, afterSeq), limit, maxBytes: MESSAGE_PAGE_BYTES };
+  getMessages(sessionId: string, afterSeq: number, limit = 200, signal?: AbortSignal, traceParent?: SpanContext, priority: RequestPriority = "auto"): Promise<MessagePage> {
+    return this.messagePage({ sessionId, afterSeq, limit }, MESSAGE_PAGE_BYTES, { signal, traceParent, priority });
+  }
+
+  private async messagePage({ sessionId, afterSeq, limit }: MessageQuery, maxBytes: number, opts: RequestOptions): Promise<MessagePage> {
+    const query = { sessionId, afterSeq: Math.max(0, afterSeq), limit, maxBytes };
     // An open chat waits for this: never make it find out about an old server.
-    const res = this.queryKnown ? await this.query(messagesQueryResponse, "messages", { queries: [query] }, { signal, traceParent, priority, retryAfterMs: READ_RETRY_AFTER_MS }) : null;
+    const res = this.queryKnown ? await this.query(messagesQueryResponse, "messages", { queries: [query] }, { ...opts, retryAfterMs: READ_RETRY_AFTER_MS }) : null;
     const page = res?.results[0];
     if (page?.status === 200) return page;
     // Not known to have the route, or a failed page: the GET retries it or says why.
     return this.get(messagesV3Response, `/v3/sessions/${encodeURIComponent(sessionId)}/messages`, {
-      query: { after_seq: Math.max(0, afterSeq), limit, max_bytes: MESSAGE_PAGE_BYTES },
-      signal,
-      traceParent,
-      priority,
+      ...opts,
+      query: { after_seq: query.afterSeq, limit, max_bytes: maxBytes },
       retryAfterMs: READ_RETRY_AFTER_MS,
     });
   }
 
   /** Many pages in few requests, for background passes: each goes to `onPage`
    * as its batch lands. Best effort: pages that fail are left out. */
-  async readPages<Q extends MessageQuery>(queries: readonly Q[], onPage: (query: Q, page: MessagePage) => Promise<void>): Promise<void> {
+  async readPages<Q extends MessageQuery>(queries: readonly Q[], onPage: (query: Q, page: MessagePage) => Promise<void>, purpose: "unread" | "preview" = "preview"): Promise<void> {
+    const maxBytes = purpose === "unread" ? UNREAD_PAGE_BYTES : MESSAGE_PAGE_BYTES;
+    const batchSize = purpose === "unread" ? UNREAD_BATCH : QUERY_BATCH;
     let todo = queries.map((q) => ({ ...q, afterSeq: Math.max(0, q.afterSeq) }));
     while (todo.length) {
-      const batch = todo.slice(0, QUERY_BATCH);
-      const body = { queries: batch.map(({ sessionId, afterSeq, limit }) => ({ sessionId, afterSeq, limit, maxBytes: MESSAGE_PAGE_BYTES })) };
+      const batch = todo.slice(0, batchSize);
+      const body = { queries: batch.map(({ sessionId, afterSeq, limit }) => ({ sessionId, afterSeq, limit, maxBytes })) };
       const res = await this.query(messagesQueryResponse, "messages", body, { priority: "low", retryAfterMs: READ_RETRY_AFTER_MS });
       if (!res) break;
       // The server skips what no longer fits its answer; the first always does.
@@ -217,7 +225,7 @@ export class ApiClient {
     let next = 0;
     const worker = async () => {
       for (let q = todo[next++]; q; q = todo[next++]) {
-        const page = await this.getMessages(q.sessionId, q.afterSeq, q.limit, undefined, undefined, "low").catch(() => null);
+        const page = await this.messagePage(q, maxBytes, { priority: "low" }).catch(() => null);
         if (page) await onPage(q, page);
       }
     };
@@ -286,6 +294,7 @@ export class ApiClient {
       const result = await requestJson(this.baseUrl, `/v1/kv/${encodeURIComponent(key)}`, {
         token: this.token,
         signal,
+        priority: key === "read-state" ? "low" : "auto",
         query: { knownVersion: knownVersion >= 0 ? knownVersion : undefined },
       });
       if (result === null && knownVersion >= 0) return undefined;

@@ -63,6 +63,27 @@ function messageServer(routes: boolean, total = 5, maxPages = 100) {
 describe("message pages", () => {
   const seqs = (p: { messages: { seq: number }[] }) => p.messages.map((m) => m.seq);
 
+  it("bounds unread batches without reducing the foreground page size", async () => {
+    const budgets: number[][] = [];
+    vi.stubGlobal("fetch", async (_url: URL, init: RequestInit) => {
+      const { queries } = JSON.parse(init.body as string) as { queries: { maxBytes: number }[] };
+      budgets.push(queries.map((q) => q.maxBytes));
+      return new Response(JSON.stringify({ results: queries.map(() => ({ status: 200, messages: [], hasMore: true })) }));
+    });
+    const api = new ApiClient("https://h.example", "t");
+    const queries = Array.from({ length: 9 }, (_, i) => ({ sessionId: String(i), afterSeq: 0, limit: 200 }));
+    const received: string[] = [];
+    await api.readPages(queries, async (q, page) => {
+      expect(page.hasMore).toBe(true);
+      received.push(q.sessionId);
+    }, "unread");
+    expect(received).toEqual(queries.map((q) => q.sessionId));
+    expect(budgets.map((batch) => batch.length)).toEqual([4, 4, 1]);
+    expect(budgets.flat().every((size) => size === 48 * 1024)).toBe(true);
+    await api.getMessages("a", 0);
+    expect(budgets.at(-1)).toEqual([256 * 1024]);
+  });
+
   it("reads one page from the fixed URL", async () => {
     const calls = messageServer(true);
     const api = new ApiClient("https://h.example", "t");
