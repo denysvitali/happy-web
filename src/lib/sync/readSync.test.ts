@@ -103,6 +103,22 @@ describe("ReadSync", () => {
     s.stop();
   });
 
+  it("checks both versions on reconnect and keeps unchanged read marks", async () => {
+    const kv = fakeKv({ value: seal({ v: 1, seen: { a: 3 }, inbox: {} }), version: 4 });
+    kv.set({ v: 1, seen: { b: 4 }, inbox: {} }, 0, READ_RECENT_KV_KEY);
+    const { s, applied } = sync(kv.api, { seen: { a: 3, b: 4 }, inbox: {} });
+    await s.load();
+    const count = applied.length;
+    kv.api.getKv = vi.fn(async () => undefined);
+    await s.load();
+    expect(kv.api.getKv).toHaveBeenCalledWith(READ_KV_KEY, undefined, 4);
+    expect(kv.api.getKv).toHaveBeenCalledWith(READ_RECENT_KV_KEY, undefined, 0);
+    expect(applied).toHaveLength(count);
+    await s.flush();
+    expect(kv.putKv).not.toHaveBeenCalled();
+    s.stop();
+  });
+
   it("merges and retries after a lost race", async () => {
     const kv = fakeKv();
     const { s } = sync(kv.api, { seen: { a: 1 }, inbox: {} });

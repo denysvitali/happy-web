@@ -64,19 +64,78 @@ describe("ChatStore", () => {
   });
 
   it("open shows the newest messages first, then prepends older chunks down to 200", async () => {
-    const { api } = fakeApi(250, 20);
+    const { api } = fakeApi(250, 10);
     const store = new ChatStore("s", api, cipher, noImages);
     const snapshots: number[][] = [];
     store.state.subscribe(() => snapshots.push(seqs(store)));
     await store.open(250);
     await settle(store);
 
-    expect(snapshots[0]).toEqual(range(221, 240)); // first byte-capped page of the tail
-    expect(snapshots[1]).toEqual(range(221, 250));
+    expect(snapshots[0]).toEqual(range(235, 244)); // first byte-capped page of the tail
+    expect(snapshots[1]).toEqual(range(235, 250));
     // Each older chunk lands in a single update, newest chunk first.
-    expect(snapshots.slice(2).map((s) => s[0])).toEqual([171, 121, 71, 51]);
+    expect(snapshots.slice(2).map((s) => s[0])).toEqual([185, 135, 85, 51]);
     expect(seqs(store)).toEqual(range(51, 250));
     expect(store.meta.get()).toEqual({ loading: false, firstSeq: 51 });
+  });
+
+  it("on a constrained link opens just the tail, then fetches older messages on demand", async () => {
+    const { api, getMessages } = fakeApi(250, 100);
+    const store = new ChatStore("s", api, cipher, noImages);
+    await store.open(250, true);
+    await settle(store);
+    expect(getMessages).toHaveBeenCalledOnce();
+    expect(seqs(store)).toEqual(range(241, 250));
+    expect(store.meta.get()).toEqual({ loading: false, firstSeq: 241 });
+    await store.loadOlder();
+    expect(seqs(store)).toEqual(range(41, 250));
+  });
+
+  it("detects a slow first response without network hints and keeps live catch-up intact", async () => {
+    const { api, getMessages } = fakeApi(253, 100);
+    const store = new ChatStore("s", api, cipher, noImages);
+    vi.useFakeTimers();
+    try {
+      getMessages.mockImplementationOnce(async () => {
+        await new Promise((r) => setTimeout(r, 650));
+        return { messages: range(235, 250).map(row), hasMore: false };
+      });
+      const opening = store.open(250);
+      await vi.advanceTimersByTimeAsync(650);
+      await opening;
+      expect(store.meta.get()).toEqual({ loading: false, firstSeq: 235 });
+      expect(getMessages).toHaveBeenCalledOnce();
+      await store.catchUp();
+      expect(seqs(store)).toEqual(range(235, 253));
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("stops speculative history after a large tail even without network hints", async () => {
+    const { api, getMessages } = fakeApi(250, 100);
+    getMessages.mockResolvedValueOnce({ messages: range(235, 250).map((i) => ({ ...row(i), content: "x".repeat(5000) })), hasMore: false });
+    const store = new ChatStore("s", api, cipher, noImages);
+    await store.open(250);
+    await settle(store);
+    expect(getMessages).toHaveBeenCalledOnce();
+    expect(store.meta.get()).toEqual({ loading: false, firstSeq: 235 });
+    await store.loadOlder();
+    expect(seqs(store)).toEqual(range(35, 250));
+  });
+
+  it("repairs a gap in a closed chat only when reopened", async () => {
+    const { api, getMessages } = fakeApi(13, 20);
+    getMessages.mockResolvedValueOnce({ messages: range(1, 10).map(row), hasMore: false });
+    const store = new ChatStore("s", api, cipher, noImages);
+    await store.open(10);
+    store.setViewing(false);
+    await store.onSocketMessage(row(13));
+    expect(getMessages).toHaveBeenCalledOnce();
+    store.setViewing(true);
+    await store.catchUp();
+    expect(seqs(store)).toEqual(range(1, 13));
+    expect(getMessages).toHaveBeenCalledTimes(2);
   });
 
   it("catch-up resumes an initial load that failed midway", async () => {
@@ -143,7 +202,7 @@ describe("ChatStore", () => {
     await store.loadOlder();
     expect(store.meta.get().firstSeq).toBe(1);
     expect(seqs(store)).toEqual([12, 95]);
-    expect(getMessages.mock.calls.map((call) => call[1])).toEqual([420, 370, 320, 270, 250, 50, 0]);
+    expect(getMessages.mock.calls.map((call) => call[1])).toEqual([434, 384, 334, 284, 250, 50, 0]);
   });
 
   it("does not skip older rows when byte caps split a range over 100 pages", async () => {
@@ -185,8 +244,8 @@ describe("ChatStore", () => {
     const store = new ChatStore("s", api, cipher, noImages);
     await store.open(100);
     await settle(store);
-    expect(seqs(store)).toEqual(range(71, 100));
-    expect(store.meta.get()).toMatchObject({ loading: false, firstSeq: 71 });
+    expect(seqs(store)).toEqual(range(85, 100));
+    expect(store.meta.get()).toMatchObject({ loading: false, firstSeq: 85 });
 
     await store.loadOlder();
     expect(seqs(store)).toEqual(range(1, 100));
@@ -198,7 +257,7 @@ describe("ChatStore", () => {
     const store = new ChatStore("s", api, cipher, noImages);
     await store.open(100);
     await settle(store);
-    expect(store.meta.get()).toMatchObject({ loading: false, firstSeq: 71 });
+    expect(store.meta.get()).toMatchObject({ loading: false, firstSeq: 85 });
 
     await store.catchUp();
     await settle(store);
@@ -404,7 +463,7 @@ describe("ChatStore with a saved copy", () => {
     const store = reopen(api, saved(1, 200));
     await store.open(500);
     await settle(store);
-    expect(getMessages.mock.calls[0]?.[1]).toBe(470);
+    expect(getMessages.mock.calls[0]?.[1]).toBe(484);
     expect(seqs(store)).toEqual(range(301, 500));
   });
 

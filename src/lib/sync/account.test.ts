@@ -114,7 +114,7 @@ describe("session list", () => {
     await vi.waitFor(() => expect(getMessages).toHaveBeenCalledOnce());
     release();
     getMessages.mockClear();
-    wake(); // a closed chat waits for the list to say it moved
+    wake(); // a closed chat waits until it reopens
     await new Promise((r) => setTimeout(r, 5));
     expect(getMessages).not.toHaveBeenCalled();
   });

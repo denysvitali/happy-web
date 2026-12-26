@@ -131,3 +131,18 @@ describe("listActiveSessions", () => {
     await expect(new ApiClient("https://h.example", "t").listActiveSessions({})).rejects.toThrow("500");
   });
 });
+
+it("distinguishes an unchanged KV entry from a deleted or updated one", async () => {
+  const api = new ApiClient("https://h.example", "t");
+  const fetch = vi.fn(async (url: URL) => {
+    expect(url.searchParams.get("knownVersion")).toBe("0");
+    return new Response(null, { status: 204 });
+  });
+  vi.stubGlobal("fetch", fetch);
+  expect(await api.getKv("read-state", undefined, 0)).toBeUndefined();
+  fetch.mockResolvedValueOnce(new Response("{}", { status: 404 }));
+  expect(await api.getKv("read-state", undefined, 0)).toBeNull();
+  const entry = { key: "read-state", version: 1, value: "ciphertext" };
+  fetch.mockResolvedValueOnce(new Response(JSON.stringify(entry)));
+  expect(await api.getKv("read-state", undefined, 0)).toEqual({ version: 1, value: entry.value });
+});

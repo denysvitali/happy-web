@@ -280,10 +280,16 @@ export class ApiClient {
     });
   }
 
-  /** One account KV entry (value is base64); null when the key does not exist. */
-  async getKv(key: string, signal?: AbortSignal): Promise<{ value: string; version: number } | null> {
+  /** null means absent. undefined means the supplied version is still current. */
+  async getKv(key: string, signal?: AbortSignal, knownVersion = -1): Promise<{ value: string; version: number } | null | undefined> {
     try {
-      const e = await this.get(kvEntryResponse, `/v1/kv/${encodeURIComponent(key)}`, { signal });
+      const result = await requestJson(this.baseUrl, `/v1/kv/${encodeURIComponent(key)}`, {
+        token: this.token,
+        signal,
+        query: { knownVersion: knownVersion >= 0 ? knownVersion : undefined },
+      });
+      if (result === null && knownVersion >= 0) return undefined;
+      const e = kvEntryResponse.parse(result);
       return e.value ? { value: e.value, version: e.version } : null;
     } catch (err) {
       if (err instanceof HttpError && err.status === 404) return null;

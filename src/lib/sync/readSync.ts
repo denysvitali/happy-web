@@ -151,14 +151,15 @@ export class ReadSync {
   async load(): Promise<void> {
     const recent = this.loadRecent();
     try {
-      const e = await this.api.getKv(READ_KV_KEY);
+      const e = await this.api.getKv(READ_KV_KEY, undefined, this.version);
       this.open?.(); // an earlier load's
       await new Promise<void>((done) => {
         const open = () => {
           if (this.open !== open) return;
           this.open = undefined;
           try {
-            this.adoptLoaded(e);
+            if (e === undefined) this.share();
+            else this.adoptLoaded(e);
           } finally {
             done();
           }
@@ -185,7 +186,7 @@ export class ReadSync {
   private async loadRecent(): Promise<void> {
     for (let left = 3; left > 0; left--) {
       try {
-        const e = await this.api.getKv(READ_RECENT_KV_KEY);
+        const e = await this.api.getKv(READ_RECENT_KV_KEY, undefined, this.recentVersion);
         if (e && e.version > this.recentVersion) this.adoptRecent(e.value, e.version);
         return;
       } catch {

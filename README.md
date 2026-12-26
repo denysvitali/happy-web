@@ -226,8 +226,12 @@ cursor go to fixed URLs, `POST /v3/query/messages` (up to 100 pages at once) and
 `POST /v3/query/sessions`, and fall back to the GETs on servers without them. Messages that
 arrive over the socket without a gap count as read and are not fetched again.
 
-Realtime events are never trusted to be gapless. Every (re)connect and every seq gap
-triggers a catch-up from the last seq read (closed chats kept warm: only if the list shows they moved).
+Open chats repair gaps on reconnect and on out-of-order messages. Closed chats kept in
+memory still accept live rows and repair gaps when reopened. Read-state requests include
+the version already in memory so the server can answer 204 when unchanged.
+A cold chat starts with 16 recent rows, or 10 on a constrained connection. Older history
+loads automatically up to a soft 64 KiB ciphertext budget on fast connections. Data Saver
+or a slow response leaves the rest for “Load earlier messages”.
 A wake with a doubtful socket reads the open chats at once, next to the dial, and again when it
 connects. Folders, read state and machines are refreshed after the chat and the list.
 A chat opens with its saved copy (`messageCache.ts`), still marked as loading, and reads on from it; that read

@@ -171,6 +171,9 @@ const SEEN_SAVE_MS = 1_000;
 const TAIL_ROWS = 10;
 
 interface NetworkInfoLike {
+  saveData?: boolean;
+  effectiveType?: string;
+  downlink?: number;
   addEventListener?(type: "change", listener: () => void): void;
   removeEventListener?(type: "change", listener: () => void): void;
 }
@@ -963,11 +966,6 @@ export class Account {
       void this.reads.load();
       void this.qc.invalidateQueries({ queryKey: machinesKey });
     });
-    void listed.then(() => {
-      // Closed chats kept warm: read only those that moved while we were away.
-      const seqs = new Map((this.patches.list() ?? []).map((s) => [s.id, s.lastSeq ?? 0]));
-      for (const [id, { store, refs }] of this.chats) if (refs <= 0 && (seqs.get(id) ?? 0) > store.state.get().maxSeq) void store.catchUp();
-    });
   }
 
   private async onUpdate(b: UpdateBody): Promise<void> {
@@ -1142,7 +1140,9 @@ export class Account {
         entry = { store: new ChatStore(session.id, this.api, cipher, (images) => this.storeImages(session.id, images), compact, () => this.messageCache.load(session.id)), refs: 0 };
         this.chats.set(session.id, entry);
         const { store } = entry;
-        void store.open(session.lastSeq);
+        const link = networkConnection();
+        const constrained = link?.saveData || (link?.downlink ?? Infinity) <= 2 || ["slow-2g", "2g", "3g"].includes(link?.effectiveType ?? "");
+        void store.open(session.lastSeq, constrained);
         // Now, not only on leaving: a page that is reloaded has no time to write.
         const stop = store.meta.subscribe(() => {
           if (store.meta.get().loading) return;
@@ -1152,6 +1152,7 @@ export class Account {
         if (!session.agentStateLoaded) void this.loadAgentState(session.id);
       }
     } else if (entry.refs === 0) {
+      entry.store.setViewing(true);
       // Warm: the socket kept it current; fetch only what a drop may have missed.
       void entry.store.catchUp();
     }
@@ -1165,6 +1166,7 @@ export class Account {
       store: e.store,
       release: () => {
         if (--e.refs > 0) return;
+        e.store.setViewing(false);
         this.saveChat(session.id, e.store);
         const idle = [...this.chats].filter(([, c]) => c.refs <= 0);
         for (const [id] of idle.slice(0, Math.max(0, idle.length - WARM_CHATS))) {

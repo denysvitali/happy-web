@@ -28,7 +28,11 @@ import { tracer, type Span, type SpanContext } from "../trace/tracer";
 /** Initial window and "Load earlier" step, in messages. */
 const PAGE = 200;
 /** Newest messages fetched first on open. */
-const TAIL = 30;
+const TAIL = 16;
+// Soft limit for speculative older history. A single row can exceed it.
+// Explicit history requests and forward gap repair always run to completion.
+const AUTO_HISTORY_BYTES = 64 * 1024;
+const SLOW_PAGE_MS = 450;
 /** Older messages prepended per backfill step after the tail landed. */
 const CHUNK = 50;
 /** A saved copy further behind than this is not used: reading the gap in order
@@ -96,6 +100,10 @@ export class ChatStore {
   private chain: Promise<void> = Promise.resolve();
   private live: Promise<void> = Promise.resolve();
   private loaded = false;
+  private viewing = true;
+  private tailSize = TAIL;
+  private conserve = false;
+
   /** Oldest after_seq of the initial window; undefined until open(). */
   private start: number | undefined;
   /** Where open()'s forward fill begins (newest TAIL messages). */
@@ -132,6 +140,28 @@ export class ChatStore {
     /** The copy of this chat saved by an earlier visit. */
     private readonly saved?: () => Promise<CachedChat | null>,
   ) {}
+
+  setViewing(viewing: boolean): void {
+    this.viewing = viewing;
+    if (!viewing) this.ahead?.abort();
+  }
+
+  /** Never let older history compete with a slow foreground read. Keep
+   * looking across empty ranges (e.g. pruned messages). */
+  private backfillSize(first: number): number {
+    const remaining = first - 1 - (this.start ?? 0);
+    if (!this.viewing || remaining <= 0) return 0;
+    const chunk = Math.min(remaining, CHUNK);
+    if (!this.sealed.size) return chunk;
+    if (!this.state.get().messages.some((m) => m.norm.items.some((i) => i.kind !== "ready"))) return Math.min(chunk, TAIL);
+    if (this.conserve) return 0;
+    let bytes = 0;
+    for (const row of this.sealed.values()) bytes += row.content.length;
+    if (bytes >= AUTO_HISTORY_BYTES) return 0;
+    // Avoid an extra round trip for a handful of rows.
+    const estimate = Math.floor((AUTO_HISTORY_BYTES - bytes) * this.sealed.size / Math.max(1, bytes));
+    return estimate < Math.min(8, chunk) ? 0 : Math.min(chunk, estimate);
+  }
 
   private serial(fn: () => Promise<void>): Promise<void> {
     this.chain = this.chain.then(fn, fn).catch((e: unknown) => {
@@ -191,7 +221,7 @@ export class ChatStore {
   /** Shows the saved copy, if it is recent enough; `fill` then reads on from it. */
   private async restore(last: number): Promise<void> {
     const c = await this.saved?.().catch(() => null);
-    if (!c?.rows.length || c.through + MAX_GAP < last) return;
+    if (!c?.rows.length || c.through + (this.conserve ? this.tailSize : MAX_GAP) < last) return;
     const msgs = await this.decryptRows(c.rows);
     this.seal(c.rows);
     this.tail = c.after;
@@ -209,7 +239,7 @@ export class ChatStore {
     this.sealed = new Map([...this.sealed].filter(([seq]) => seq > through));
     this.savedThrough = -1;
     this.context.set(null);
-    this.forward = this.tail = Math.max(0, this.last - TAIL);
+    this.forward = this.tail = Math.max(0, this.last - this.tailSize);
     this.meta.set({ loading: true, firstSeq: 0 });
     this.state.update((s) => addMessages({ ...emptyChat, pending: s.pending, previews: s.previews }, s.messages.filter((m) => m.seq > through)));
   }
@@ -240,7 +270,9 @@ export class ChatStore {
       // The first read after a restore overlaps the saved copy by one row.
       const check = this.unchecked;
       const after = check ? check.seq - 1 : this.forward;
+      const began = Date.now();
       const res = await this.api.getMessages(this.sessionId, after, PAGE, signal, traceParent, "high");
+      if (Date.now() - began >= SLOW_PAGE_MS) this.conserve = true;
       if (check) {
         if (res.messages[0]?.id !== check.id) {
           this.discardSaved();
@@ -270,21 +302,22 @@ export class ChatStore {
       if (name === "chat.catch_up" && !gapOnly) this.queuedCatchUp = undefined;
       if (gapOnly) {
         this.gapQueued = false;
-        if (this.forward >= this.state.get().maxSeq) return Promise.resolve();
+        if (!this.viewing || this.forward >= this.state.get().maxSeq) return Promise.resolve();
       }
       return tracer.withSpan(name, { attributes: { "happy.component": "chat", "happy.session.id": this.sessionId } }, async (span) => {
         span.setAttributes({ "happy.chat.after_seq": this.forward, "happy.chat.saved": !!this.unchecked });
         const count = await this.pageForward(span.context);
+        span.setAttribute("happy.chat.conserve", this.conserve);
         span.setAttribute("happy.messages.count", count);
         if (!this.loaded) {
           this.loaded = true;
-          const older = this.tail > (this.start ?? 0);
+          const older = this.backfillSize(this.tail + 1) > 0;
           this.meta.set({ loading: older, firstSeq: this.tail + 1 });
           if (older) void this.backfill();
         } else if (this.meta.get().error) {
           // A backfill that failed left a hole at the top: resume it.
           const { loading, firstSeq } = this.meta.get();
-          const resume = !loading && firstSeq - 1 > (this.start ?? 0);
+          const resume = !loading && this.backfillSize(firstSeq) > 0;
           this.meta.update((m) => ({ ...m, loading: loading || resume, error: undefined }));
           if (resume) void this.backfill();
         }
@@ -292,12 +325,13 @@ export class ChatStore {
     });
   }
 
-  /** Initial load, newest first: the last TAIL messages render as soon as they
-   * land, then backfill() prepends older ones down to PAGE in CHUNK steps. */
-  open(lastSeq: number | undefined): Promise<void> {
+  /** Load the newest rows first. Leave older history on demand on slow links. */
+  open(lastSeq: number | undefined, constrained = false): Promise<void> {
+    this.conserve = constrained;
+    this.tailSize = constrained ? 10 : TAIL;
     const last = (this.last = lastSeq ?? 0);
     this.start = Math.max(0, last - PAGE);
-    this.tail = Math.max(0, last - TAIL);
+    this.tail = Math.max(0, last - this.tailSize);
     this.forward = this.tail;
     if (this.saved) void this.serial(() => this.restore(last));
     return this.fill("chat.open");
@@ -309,14 +343,14 @@ export class ChatStore {
   private backfill(): Promise<void> {
     return this.serial(async () => {
       const first = this.meta.get().firstSeq;
-      const start = this.start ?? 0;
+      const size = this.backfillSize(first);
       try {
-        if (first - 1 > start) await this.prepend(Math.max(start, first - 1 - CHUNK), first);
+        if (size) await this.prepend(first - 1 - size, first);
       } catch (e) {
         this.meta.update((m) => ({ ...m, loading: false }));
         throw e;
       }
-      const more = this.meta.get().firstSeq - 1 > start;
+      const more = this.backfillSize(this.meta.get().firstSeq) > 0;
       if (more) void this.backfill();
       else this.meta.update((m) => ({ ...m, loading: false }));
     });
@@ -329,7 +363,9 @@ export class ChatStore {
     const rows: MessageRow[] = [];
     const firstSeq = after + 1;
     while (after < before - 1) {
+      const began = Date.now();
       const res = await this.api.getMessages(this.sessionId, after, before - 1 - after, undefined, undefined, "low");
+      if (Date.now() - began >= SLOW_PAGE_MS) this.conserve = true;
       rows.push(...res.messages.filter((m) => m.seq < before));
       const last = res.messages.at(-1);
       if (!res.hasMore) break;
@@ -387,7 +423,7 @@ export class ChatStore {
       this.apply(msgs);
       this.seal([row]);
       if (row.seq === this.forward + 1) this.forward = row.seq;
-      else if (row.seq > this.forward && !this.gapQueued) {
+      else if (this.viewing && row.seq > this.forward && !this.gapQueued) {
         this.gapQueued = true;
         void this.fill("chat.catch_up", true);
       }

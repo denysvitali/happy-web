@@ -423,6 +423,7 @@ export class FrontendTracer {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body,
+        priority: "low",
         keepalive: keepalive && body.length <= KEEPALIVE_MAX_BYTES,
         credentials: "omit",
         cache: "no-store",
