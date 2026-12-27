@@ -1,5 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { statSync } from "node:fs";
+import { DEMO_IMAGE } from "../src/components/chat/fixtures";
 import { BIG_FILE_SIZE, createMock, createMockWithReply, linkAndOpen, watchCsp } from "./mock";
 
 // Read on an image file returns a base64 image block; it must show as a
@@ -212,6 +213,40 @@ test("Antigravity image reads fetch the file from the session", async ({ page })
   expect(await img.evaluate((i: HTMLImageElement) => i.naturalWidth)).toBeGreaterThan(0);
   expect(mock.rpcCalls.find((c) => c.method === "s-agy-img:bash")?.params).toMatchObject({ stdin: "/home/denys/src/app/dist/screenshot.png\n" });
   await expect(page.getByText("Empty file")).toHaveCount(0);
+  expect(violations).toEqual([]);
+});
+
+// Codex reads files with shell commands and names the images it views. Its
+// daemon passes on Codex's own labels, and the picture the model saw: it shows
+// even after the session stopped, when the file is out of reach.
+test("Codex file reads and image views show as reads, picture included", async ({ page }) => {
+  const violations = watchCsp(page);
+  const mock = createMock();
+  const codex = (data: object) => ({ role: "agent", content: { type: "codex", data } });
+  const cmd = "nl -ba src/lamp.ts | sed -n '1,2p'";
+  const records = [
+    { role: "user", content: { type: "text", text: "Does the lamp look right?" } },
+    codex({ type: "tool-call", callId: "c1", toolName: "CodexBash", args: { command: [`/bin/bash -lc "${cmd}"`], parsed_cmd: [{ type: "read", cmd, name: "lamp.ts", path: "/workspace/happy-web/src/lamp.ts" }] } }),
+    codex({ type: "tool-result", callId: "c1", result: { stdout: "     1\texport const lamp = 1;\n     2\texport const glow = 2;\n", exitCode: 0, status: "completed" } }),
+    codex({ type: "tool-call", callId: "c2", name: "view_image", input: { path: "/tmp/lamp.png" } }),
+    codex({ type: "tool-call-result", callId: "c2", output: { content: [{ type: "image", mimeType: "image/png", data: DEMO_IMAGE }] } }),
+    codex({ type: "message", message: "It glows as it should." }),
+    { role: "agent", content: { type: "event", data: { type: "ready" } } },
+  ];
+  mock.messages.s2 = records.map((r, i) => ({ id: `x${i}`, seq: i + 1, localId: null, createdAt: Date.now() - (records.length - i) * 1000, content: mock.enc(r) }));
+  Object.assign(mock.sessions.find((s) => s.id === "s2")!, { lastSeq: records.length, active: false });
+  await mock.install(page);
+  await linkAndOpen(page, mock);
+  await page.goto("/#/s/s2");
+  const chat = page.getByRole("region", { name: "Conversation" });
+  await expect(chat.getByText("It glows as it should.")).toBeVisible();
+  await chat.getByRole("button", { name: "Read 2 files" }).click();
+  await chat.getByRole("button", { name: /^Read .*src\/lamp\.ts$/ }).click();
+  await expect(chat.getByText("export const glow = 2;")).toBeVisible();
+  await chat.getByRole("button", { name: /^Read \/tmp\/lamp\.png$/ }).click();
+  await expect(chat.locator('img[src^="data:image/png"]')).toHaveJSProperty("naturalWidth", 160);
+  await page.screenshot({ path: "test-results/codex-reads.png" });
+  expect(mock.rpcCalls.filter((c) => c.method === "s2:bash")).toHaveLength(0);
   expect(violations).toEqual([]);
 });
 

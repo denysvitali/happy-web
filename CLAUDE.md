@@ -79,6 +79,9 @@ The server wins; record its surprises in README.md ("Server quirks").
   Bash/Read/Edit/Write/Grep in `lib/sync/acpTools.ts`; agy edits carry ACP diff blocks in the result.
   agy image Reads return no pixels, so the card fetches the file from the running session
   (`tools/sessionImage.tsx`, `fetchAnyFile` over `bash`: agy reads outside the cwd, e.g. its brain dir).
+  Codex has no Read tool: shell calls that only print files are titled Read but keep the terminal body
+  (`shellReadPaths`: Codex's own labels in `parsed_cmd`, else a guess from the script). Its `view_image` rows
+  carry the picture; older daemons send only the path, fetched like agy's.
   The header's bot button (`chat/agents.tsx`, count badge) lists running sub-agents
   (`runningAgents`) and links each to its page; it reads only the loaded chat, never pages
   history in: Claude `task_*` ticks (their `description` as title) open an anchor for an

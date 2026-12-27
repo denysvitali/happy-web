@@ -110,7 +110,57 @@ describe("File reads", () => {
     expect(stepLabel(tool("m", "shell", { command: "cat a", commandActions: [read, { type: "unknown" }] }, 1)).title).toBe("Shell");
   });
 
-  it.each(["sed -i 's/a/b/' a", "cat a > b", "tail -6 file; rg pattern", "cat a | sort", "cat $(echo a)", "cd src"])("keeps %s as Shell", (command) => {
+  // Recorded from codex 0.180 through the daemon's `codexCommandToolPayload`.
+  it("takes Codex's word for what a command reads", () => {
+    const cmd = "nl -ba app.ts | sed -n '1,20p'";
+    const read = (path: string) => ({ type: "read", cmd, name: "app.ts", path });
+    const input = (...parsed_cmd: object[]) => ({ command: [`/bin/bash -lc "${cmd}"`], parsed_cmd });
+    expect(stepLabel(tool("r", "CodexBash", input(read("/w/src/app.ts")), 1))).toEqual({ title: "Read", summary: "/w/src/app.ts" });
+    // Two parts of one file are one file.
+    expect(stepsSummary([tool("t", "CodexBash", input(read("/w/a"), read("/w/a"), read("/w/b")), 1)])).toBe("Read 2 files");
+    const search = { type: "search", cmd: "rg v1", query: "v1" };
+    expect(stepLabel(tool("s", "CodexBash", input(read("/w/a"), search), 1)).title).toBe("Shell");
+  });
+
+  it("reads the script itself where Codex's parser gave up", () => {
+    const cmd = "cat README.md src/app.ts";
+    const b = tool("u", "CodexBash", { command: [`/bin/bash -lc '${cmd}'`], parsed_cmd: [{ type: "unknown", cmd }] }, 1);
+    expect(stepLabel(b)).toEqual({ title: "Read", summary: "README.md, src/app.ts" });
+  });
+
+  it.each([
+    ["nl -ba src/app.ts | sed -n '1,20p'", "src/app.ts"],
+    ["cat a.log | tail -n +5 | head -20", "a.log"],
+    ["sed -n '10,$p' a; sed -n '1,5p' a", "a"],
+    ["printf '\\n--- a; b | c ---\\n'; cat a.md; echo \"== b ==\"\ncat -n b.md\n", "a.md, b.md"],
+    ["cat 'src/routes/s.$id.tsx' ~/notes.md", "src/routes/s.$id.tsx, ~/notes.md"],
+  ])("recognizes %s", (command, summary) => {
+    expect(stepLabel(tool("r", "CodexBash", { command }, 1))).toEqual({ title: "Read", summary });
+  });
+
+  it.each([
+    "sed -i 's/a/b/' a",
+    "cat a > b",
+    "tail -6 file; rg pattern",
+    "cat a | sort",
+    "cat $(echo a)",
+    "cd src",
+    "cat a | sh",
+    "cat a | tee b",
+    "cat a || rm a",
+    "cat a & rm a",
+    "cat a | cat b",
+    "cat a |",
+    "echo hi",
+    "echo hi > a; cat a",
+    "echo \"$(rm b)\"; cat a",
+    "echo hi | tee b; cat a",
+    "cat \"$FILE\"",
+    "cat 'a",
+    "nl -ba | sed -n '1,20p'",
+    "cat <<'EOF'\nhi\nEOF",
+    "",
+  ])("keeps %s as Shell", (command) => {
     expect(stepLabel(tool("s", "CodexBash", { command }, 1)).title).toBe("Shell");
   });
 });

@@ -272,52 +272,75 @@ function shellWord(s: string): string | undefined {
   return out || undefined;
 }
 
-// Codex may supply typed actions, or just echo the script in parsed_cmd.
-// Recognize only simple file reads in the latter case. A mixed script stays
-// a shell call since its output and exit status belong to the entire script.
+/** The files a shell call only prints, for harnesses that read files that way
+ * (Codex has no Read tool). Codex labels its commands (`parsed_cmd`); where it
+ * doesn't, or its parser gave up ("unknown"), the script itself has to tell.
+ * A mixed script stays a shell call, since its output and exit status belong
+ * to the entire script. */
 export function shellReadPaths(input: unknown): string[] | undefined {
-  if (!isObj(input)) return;
+  if (!isObj(input)) return undefined;
   const actions = input.commandActions ?? input.parsed_cmd;
-  if (Array.isArray(actions) && actions.some((a) => field(a, "type"))) {
-    const paths: string[] = [];
-    for (const action of actions) {
-      const path = field(action, "path", "name");
-      if (field(action, "type") !== "read" || !path) return;
-      paths.push(path);
-    }
-    return paths;
-  }
+  const labelled = Array.isArray(actions) && actions.some((a) => (field(a, "type") ?? "unknown") !== "unknown");
+  const paths = labelled
+    ? actions.map((a) => (field(a, "type") === "read" ? field(a, "path", "name") : undefined))
+    : scriptReads(commandOf(input) ?? "");
+  if (!paths?.length || !paths.every((p) => p !== undefined)) return undefined;
+  return [...new Set(paths)];
+}
 
-  const script = commandOf(input)?.trim();
-  if (!script) return;
+/** One operator, or one word of quoted and plain parts. Whatever the shell
+ * would expand, redirect or run in the background matches neither. */
+const TOKEN = /[^\S\n]*(?:(&&|[;|\n])|((?:'[^']*'|"(?:[^"\\$`]|\\[^])*"|[\w./,+@:=%~-])+))/gy;
+
+/** A script as statements, each a pipeline of commands, each a list of words. */
+function parseScript(script: string): string[][][] | undefined {
+  const text = script.trimEnd();
+  const statements: string[][][] = [[[]]];
+  let end = 0;
+  for (const m of text.matchAll(TOKEN)) {
+    end += m[0].length;
+    if (m[2] !== undefined) statements.at(-1)!.at(-1)!.push(shellWord(m[2]) ?? "");
+    else if (m[1] === "|") statements.at(-1)!.push([]);
+    else statements.push([[]]);
+  }
+  return end === text.length ? statements : undefined;
+}
+
+/** The files a command prints whole or in part: none if it does that to its
+ * stdin, undefined if it does anything else. */
+function printedFiles([cmd, ...args]: string[]): string[] | undefined {
+  if (cmd === "sed") {
+    if (args.shift() !== "-n" || !/^\d+(?:,(?:\d+|\$))?p$/.test(args.shift() ?? "")) return undefined;
+  } else if (cmd === "head" || cmd === "tail") {
+    if (args[0] === "-n" || args[0] === "-c") {
+      args.shift();
+      if (!/^[+-]?\d+$/.test(args.shift() ?? "")) return undefined;
+    } else if (/^-[nc]?\d+$/.test(args[0] ?? "")) args.shift();
+  } else if (cmd === "cat" || cmd === "nl") {
+    if (args[0] === (cmd === "cat" ? "-n" : "-ba")) args.shift();
+  } else return undefined;
+  if (args[0] === "--") args.shift();
+  return args.some((a) => !a || a.startsWith("-")) ? undefined : args;
+}
+
+function scriptReads(script: string): string[] | undefined {
   const paths: string[] = [];
   let dir = "";
-  for (const part of script.split(/&&|;|\n/)) {
-    if (!part.trim()) continue;
-    // Limit arguments to literal words (including quoted paths with spaces).
-    const words = part.trim().match(/'[^']*'|"[^"]*"|\S+/g);
-    if (!words) return;
-    const [cmd, ...args] = words.map((word) => shellWord(word) ?? "");
-    if (args.some((word) => !/^[\w./,+@ -]+$/.test(word))) return;
-    if (cmd === "cd" && args.length === 1 && !dir && !paths.length) {
-      dir = args[0]!;
-      continue;
+  for (const [first = [], ...pipes] of parseScript(script) ?? []) {
+    const [cmd, ...args] = first;
+    if (pipes.length === 0) {
+      // Blank lines, and the headings printed between files.
+      if (!cmd || cmd === "echo" || cmd === "printf") continue;
+      if (cmd === "cd" && args.length === 1 && !dir && !paths.length) {
+        dir = args[0]!;
+        continue;
+      }
     }
-    if (cmd === "sed") {
-      if (args.shift() !== "-n" || !/^\d+(?:,\d+)?p$/.test(args.shift() ?? "")) return;
-    } else if (cmd === "head" || cmd === "tail") {
-      if (args[0] === "-n" || args[0] === "-c") {
-        args.shift();
-        if (!/^[+-]?\d+$/.test(args.shift() ?? "")) return;
-      } else if (/^-[nc]?\d+$/.test(args[0] ?? "")) args.shift();
-    } else if (cmd === "cat") {
-      if (args[0] === "-n") args.shift();
-    } else return;
-    if (args[0] === "--") args.shift();
-    if (!args.length || args.some((arg) => arg.startsWith("-"))) return;
-    for (const path of args) paths.push(dir && !path.startsWith("/") ? `${dir}/${path}` : path);
+    const files = printedFiles(first);
+    if (!files?.length || pipes.some((p) => printedFiles(p)?.length !== 0)) return undefined;
+    for (const path of files) paths.push(dir && !/^[~/]/.test(path) ? `${dir}/${path}` : path);
   }
-  return paths.length ? paths : undefined;
+  return paths;
 }
 
 export interface ShellOutput {
