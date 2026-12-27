@@ -352,6 +352,22 @@ for (const vp of VIEWPORTS) {
     });
 
     // A long, realistic transcript: the main visual check for chat changes.
+    // The longest agent row, and an agent that offers no approval modes.
+    test("new Perplexity session", async ({ page }) => {
+      const mock = createMock();
+      await mock.install(page);
+      await linkAndOpen(page, mock);
+      await page.getByRole("button", { name: "New session" }).first().click();
+      const dialog = page.getByRole("dialog");
+      await dialog.getByText("Perplexity", { exact: true }).click();
+      await dialog.getByRole("button", { name: "Advanced" }).click();
+      for (const scheme of ["light", "dark"] as const) {
+        await page.emulateMedia({ colorScheme: scheme });
+        await page.waitForTimeout(300);
+        await shot(page, `06a-new-session-perplexity-${scheme}`);
+      }
+    });
+
     test("private input card", async ({ page }) => {
       await page.setViewportSize({ width: vp.width, height: vp.height });
       const mock = createMock();

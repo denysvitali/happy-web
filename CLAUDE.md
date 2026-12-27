@@ -272,6 +272,9 @@ The server wins; record its surprises in README.md ("Server quirks").
   resolves them, near the screen, in a box of the final size (`sync/blobs.ts`; ciphertext cached in the
   `happy-web-blobs` database, ≤100 MB, deleted by "Forget this device"). A failed upload goes inline.
   Live packets apply in arrival order (`ChatStore.inOrder`): a delta must follow its snapshot.
+- Perplexity (`perplexity` flavor, computers only: needs its CLI and `perplexity login` there): happy-cli-go runs one
+  `computer exec --json` per message. No approval modes (only Bypass is offered) and no model switch in the chat:
+  the model is typed in New session.
 - Image attachments: user content becomes a block array with base64
   `image` blocks (≤1568px, ≤3.4 MB base64); Har/OpenCode are text-only.
   A message over the server's 2 MiB cap has its images written to `/tmp` in the session instead

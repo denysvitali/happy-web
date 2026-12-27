@@ -86,6 +86,7 @@ export const AGENT_LABEL: Record<string, string> = {
   agy: "Antigravity",
   deepseek: "DeepSeek",
   har: "Har",
+  perplexity: "Perplexity",
   "prime-agent": "Prime",
   gemini: "Gemini",
 };

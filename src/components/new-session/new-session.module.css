@@ -120,7 +120,10 @@
 .bareError { padding: 0 16px 10px; margin-top: 0; }
 .message { padding: 12px 16px; font-size: var(--happy-text-body); line-height: 1.45; }
 
-.segmentRow { padding: 8px; }
+/* On phones the agents don't fit. The row scrolls, not the control: Mantine
+ * places the thumb as if its control never scrolled. */
+.segmentRow { padding: 8px; overflow-x: auto; scrollbar-width: none; }
+.segmentRow > * { min-width: max-content; }
 
 /* iOS Settings-style glyph tiles in tool rows. */
 .toolIcon {

@@ -355,6 +355,7 @@ export function agentKey(agent: string | undefined): string {
     case "prime-agent":
     case "pi":
     case "opencode":
+    case "perplexity":
       return agent;
     case "agy":
     case "gemini":
@@ -368,7 +369,7 @@ export function agentKey(agent: string | undefined): string {
 }
 
 /** Only Claude and Codex take provider profiles: the daemon drops them for
- * OpenCode, Har's provider is fixed per conversation and Prime Agent picks
+ * OpenCode, Perplexity uses its own account, Har's provider is fixed per conversation and Prime Agent picks
  * models over ACP. */
 export function agentUsesProfiles(agent: string | undefined): boolean {
   const k = agentKey(agent);

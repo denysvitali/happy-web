@@ -2,7 +2,7 @@
 // Generic pills and presence dots live in @/ui/Status.
 import {
   Anchor, Atom, Bird, Bot, Braces, Castle, Cat, Cherry, Citrus, Cloud, Clover, Compass, Cookie, Feather, Fish, Flame, Gem, Ghost, Globe, Hexagon, Key,
-  Leaf, Lightbulb, Moon, Mountain, Music, Orbit, Origami, Palette, Panda, PawPrint, Puzzle, Rabbit, Rocket, Sailboat, Shell, Snail, Snowflake, Sprout,
+  Leaf, Lightbulb, Moon, Mountain, Music, Orbit, Origami, Palette, Panda, PawPrint, Puzzle, Rabbit, Radar, Rocket, Sailboat, Shell, Snail, Snowflake, Sprout,
   SquareTerminal, Squirrel, Star, Sun, Telescope, Tent, TreePine, Turtle, Umbrella, Waves, Workflow, Zap, type LucideIcon,
 } from "lucide-react";
 import { STATUS_LABEL, type SessionStatus } from "@/lib/sync/decode";
@@ -57,6 +57,7 @@ const AGENT_ICON: Record<string, LucideIcon> = {
   gemini: Orbit,
   deepseek: Telescope,
   har: Workflow,
+  perplexity: Radar,
   "prime-agent": Hexagon,
 };
 

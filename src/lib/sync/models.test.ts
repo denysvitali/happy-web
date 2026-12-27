@@ -215,6 +215,7 @@ describe("permission modes", () => {
     expect(agentKind("agy")).toBe("agy");
     expect(agentKind(undefined)).toBe("claude");
     expect(permissionModes("codex").map((m) => m.value)).toEqual(["default", "read-only", "safe-yolo", "yolo"]);
+    expect(permissionModes("perplexity").map((m) => m.value)).toEqual(["bypassPermissions"]);
     expect(permissionModes("claude").map((m) => m.value)).toEqual(["default", "acceptEdits", "plan", "bypassPermissions"]);
     expect(currentPermissionMode("codex", "yolo")).toBe("yolo");
     expect(currentPermissionMode("codex", "bypassPermissions")).toBe("yolo");

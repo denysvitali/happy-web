@@ -285,12 +285,13 @@ export const AGENTS = [
   { value: "codex", label: "Codex" },
   { value: "opencode", label: "OpenCode" },
   { value: "agy", label: "Antigravity" },
+  { value: "perplexity", label: "Perplexity" },
   { value: "har", label: "Har" },
 ] as const;
 
-/** Local only: Har is not allowed on Kubernetes. (Antigravity runs there
+/** Local only: Pods have neither Har nor the Perplexity CLI and its sign-in. (Antigravity runs there
  * with the daemon-cached CLI and the Machine sheet's shared Google sign-in.) */
-const LOCAL_ONLY = new Set<string>(["har"]);
+const LOCAL_ONLY = new Set<string>(["har", "perplexity"]);
 
 export function agentsFor(mode: SpawnBackend): { value: string; label: string }[] {
   return AGENTS.filter((a) => mode === "local" || !LOCAL_ONLY.has(a.value));
@@ -300,6 +301,7 @@ export const PERMISSION_MODES = ["default", "acceptEdits", "plan", "bypassPermis
 export const CODEX_PERMISSION_MODES = ["default", "read-only", "safe-yolo", "yolo"] as const;
 
 export function permissionModesFor(agent: string): readonly string[] {
+  if (agent === "perplexity") return ["bypassPermissions"]; // its CLI has no approval mode
   return agent === "codex" ? CODEX_PERMISSION_MODES : PERMISSION_MODES;
 }
 

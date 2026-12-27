@@ -116,6 +116,7 @@
 .agentBadge[data-agent="agy"],
 .agentBadge[data-agent="gemini"] { --tint: var(--happy-purple); }
 .agentBadge[data-agent="deepseek"] { --tint: var(--happy-indigo); }
+.agentBadge[data-agent="perplexity"] { --tint: var(--happy-teal); }
 .agentBadge[data-agent="prime-agent"] { --tint: var(--happy-red); }
 
 .swatch {

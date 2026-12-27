@@ -9,7 +9,7 @@ type Obj = Record<string, unknown>;
 const isObj = (v: unknown): v is Obj => typeof v === "object" && v !== null && !Array.isArray(v);
 const str = (v: unknown): string | undefined => (typeof v === "string" && v.trim() !== "" ? v.trim() : undefined);
 
-export type AgentKind = "claude" | "codex" | "prime" | "opencode" | "agy" | "other";
+export type AgentKind = "claude" | "codex" | "prime" | "opencode" | "agy" | "perplexity" | "other";
 
 export function agentKind(flavor: string | undefined): AgentKind {
   switch (flavor) {
@@ -26,6 +26,8 @@ export function agentKind(flavor: string | undefined): AgentKind {
     case "agy":
     case "antigravity":
       return "agy";
+    case "perplexity":
+      return "perplexity";
     default:
       return "other";
   }
@@ -249,6 +251,8 @@ const CODEX_MODES: PermissionModeOption[] = [
 ];
 
 export function permissionModes(kind: AgentKind): PermissionModeOption[] {
+  // The Perplexity CLI has no approval mode: never offer one it would ignore.
+  if (kind === "perplexity") return CLAUDE_MODES.filter((m) => m.value === "bypassPermissions");
   return kind === "codex" ? CODEX_MODES : CLAUDE_MODES;
 }
 
