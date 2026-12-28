@@ -1233,8 +1233,21 @@ export class Account {
     return this.api.queryUsage(params, signal);
   }
 
-  codexModels(machineId: string, directory: string | undefined, profileId: string | undefined, refresh: boolean) {
-    return this.rpcJson(machineId, "get-codex-models", { refresh, directory, profileId }, 30_000);
+  async codexModels(machineId: string, directory: string | undefined, profileId: string | undefined, refresh: boolean, readySessionId?: string) {
+    try {
+      return await this.rpcJson(machineId, "get-codex-models", { refresh, directory, profileId }, 30_000);
+    } catch (error) {
+      // A running Pod can still answer while the machine handler is offline.
+      // Project the catalog there so large model instructions never cross the wire.
+      if (!readySessionId || !(error instanceof RpcError) || error.code !== "handler_offline") throw error;
+      const command = `/opt/happy/bin/codex debug models | /usr/bin/jq -ce '[.models[] | {
+        slug, display_name, displayName, visibility, hidden, showInPicker, show_in_picker,
+        supported_reasoning_levels, supportedReasoningEfforts, default_reasoning_level, defaultReasoningEffort
+      }]'`;
+      const result = await this.bash(readySessionId, command, "");
+      if (!result.success || result.stdoutTruncated || !result.stdout) throw error;
+      return { success: true, models: JSON.parse(result.stdout) as unknown };
+    }
   }
 
   agyModels(machineId: string) {

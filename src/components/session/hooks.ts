@@ -67,14 +67,14 @@ class CodexUnavailable extends Error {}
 
 function useCodexCatalog(session: SessionItem, enabled: boolean) {
   // A starting Pod may only see the machine catalog. Fetch again once ready.
-  return useMachineCodexCatalog(useAccount(), session.meta.machineId, sessionProfileId(session.meta), enabled, session.meta.path, session.meta.podName, podStateOf(session) === "ready");
+  return useMachineCodexCatalog(useAccount(), session.meta.machineId, sessionProfileId(session.meta), enabled, session.meta.path, session.meta.podName, podStateOf(session) === "ready" ? session.id : undefined);
 }
 
-export function useMachineCodexCatalog(account: Account, machineId: string | undefined, profileId: string | undefined, enabled: boolean, path?: string, podName?: string, ready = false) {
+export function useMachineCodexCatalog(account: Account, machineId: string | undefined, profileId: string | undefined, enabled: boolean, path?: string, podName?: string, readySessionId?: string) {
   const client = useQueryClient();
-  const queryKey = ["codex-models", machineId, path, profileId, podName, ready];
+  const queryKey = ["codex-models", machineId, path, profileId, podName, readySessionId];
   const load = async (refresh: boolean) => {
-    const response = await account.codexModels(machineId!, path, profileId, refresh);
+    const response = await account.codexModels(machineId!, path, profileId, refresh, readySessionId);
     if (response && typeof response === "object" && "providerUnavailable" in response && response.providerUnavailable === true) {
       throw new CodexUnavailable("Install Codex on this machine to load models.");
     }

@@ -169,6 +169,26 @@ test("mobile model picker keeps drafts and exposes an incompatible effort before
   expect(mock.sent).toHaveLength(0);
 });
 
+test("Codex loads the running Pod's models when the machine handler is offline", async ({ page }) => {
+  const mock = createMock();
+  await mock.install(page, {
+    unregistered: ["get-codex-models"],
+    rpc: {
+      bash: () => ({ success: true, stdout: JSON.stringify([
+        { slug: "pod-model", display_name: "Pod model", supported_reasoning_levels: [{ effort: "high" }] },
+        { slug: "hidden-model", visibility: "hide" },
+      ]) }),
+    },
+  });
+  await linkAndOpen(page, mock);
+  await page.goto("/#/s/s2");
+  await page.getByRole("button", { name: /^Model:/ }).click();
+  await expect(page.getByRole("option", { name: "Pod model" })).toBeVisible();
+  await expect(page.getByText("hidden-model")).toHaveCount(0);
+  expect(mock.rpcCalls.find((call) => call.method === "s2:bash")?.params)
+    .toMatchObject({ command: expect.stringContaining("codex debug models") });
+});
+
 test("Codex model retries recover and a failed refresh keeps the last catalog", async ({ page }) => {
   const mock = createMock();
   let count = 0;
