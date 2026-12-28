@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { userRecord } from "./chatStore";
 import {
   agentKind,
-  agyCatalog,
+  machineCatalog,
   claudeCatalog,
   codexCatalog,
   currentPermissionMode,
@@ -102,7 +102,7 @@ describe("catalogs", () => {
     expect(p.efforts).toEqual([{ value: "high", label: "High" }]);
     expect(listedCatalog([{ id: "x/y" }]).groups[0]!.label).toBe("x/y");
 
-    const agy = agyCatalog({
+    const agy = machineCatalog({
       success: true,
       error: "cached",
       models: [
@@ -115,7 +115,7 @@ describe("catalogs", () => {
     expect(agy?.groups[0]!.label).toBe("Gemini 4 Neon (High)");
     expect(agy?.notice).toBe("cached");
     expect(chipLabel(agy!, "default", "gemini-4-neon-high")).toBe("Gemini 4 Neon (High)");
-    expect(agyCatalog({ success: false, error: "not signed in" })).toBeNull();
+    expect(machineCatalog({ success: false, error: "not signed in" })).toBeNull();
   });
 });
 
@@ -126,6 +126,13 @@ describe("sending a switch", () => {
     { id: "haiku", name: "Haiku", efforts: [] },
   ]);
   const on = (activeModel: string) => ({ activeModel, permissionMode: "plan" });
+
+  it("sends Perplexity model ids unchanged and only when listed", () => {
+    const catalog = listedCatalog([{ id: "mode:high" }]);
+    const current = { activeModel: "auto", permissionMode: "bypassPermissions" };
+    expect(sendOptions("perplexity", catalog, { ...current, model: "mode:high" })).toEqual({ model: "mode:high", permissionMode: "bypassPermissions" });
+    expect(sendOptions("perplexity", catalog, { ...current, model: "missing" }).model).toBeNull();
+  });
 
   it("round-trips Persistent on Astra and drops it on models without support", () => {
     const model = "gpt-6.3-astra";

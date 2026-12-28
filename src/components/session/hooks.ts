@@ -5,7 +5,7 @@ import { useAccountSettings, useMachines, useNow } from "@/app/hooks";
 import type { Account, SessionItem } from "@/lib/sync/account";
 import {
   agentKind,
-  agyCatalog,
+  machineCatalog,
   claudeCatalog,
   codexCatalog,
   currentPermissionMode,
@@ -25,6 +25,7 @@ import {
   type SendOptions,
   type Switch,
 } from "@/lib/sync/models";
+import { isUnsupported } from "@/lib/sync/machineUpdates";
 import { isMachineOnline, podStateOf } from "@/lib/sync/sessionList";
 import { findProfile, gatewayModels, sessionProfileId, usesAccountLogin } from "@/lib/sync/profiles";
 import { parseAgyUsage, parseClaudeUsage, parseCodexUsage, usageFailure, usageProvider, type UsageProvider, type UsageSummary } from "@/lib/sync/usage";
@@ -98,12 +99,11 @@ export function useMachineCodexCatalog(account: Account, machineId: string | und
   return { query, refresh };
 }
 
-export const agyModelsKey = (machineId: string | undefined) => ["agy-models", machineId] as const;
-
-export function useAgyModels(account: Account, machineId: string | undefined, enabled: boolean) {
+export function useListedModels(account: Account, machineId: string | undefined, agent: string | undefined) {
+  const enabled = agent === "agy" || agent === "perplexity";
   return useQuery<Catalog | null>({
-    queryKey: agyModelsKey(machineId),
-    queryFn: async () => agyCatalog(await account.agyModels(machineId!)),
+    queryKey: ["listed-models", agent, machineId],
+    queryFn: async () => enabled ? machineCatalog(await account.listedModels(machineId!, agent)) : null,
     enabled: enabled && !!machineId,
     staleTime: 5 * 60_000,
     gcTime: 10 * 60_000,
@@ -117,7 +117,7 @@ export function useCatalog(session: SessionItem, kind: AgentKind) {
   const account = useAccount();
   const { query: codex, refresh: refreshCodex } = useCodexCatalog(session, kind === "codex");
   const m = session.meta;
-  const agy = useAgyModels(account, m.machineId, kind === "agy" && !m.agyModels?.length);
+  const listed = useListedModels(account, m.machineId, kind === "agy" && m.agyModels?.length ? undefined : kind);
   const settings = useAccountSettings();
   // A gateway profile refuses the Claude tiers: offer its own models.
   const gateway = kind === "claude" ? gatewayModels(findProfile(settings.data?.profiles ?? [], sessionProfileId(m)))?.join("\n") : undefined;
@@ -132,18 +132,21 @@ export function useCatalog(session: SessionItem, kind: AgentKind) {
       case "opencode":
         return listedCatalog(m.opencodeModels);
       case "agy":
-        return m.agyModels?.length ? listedCatalog(m.agyModels) : (agy.data ?? EMPTY);
+        return m.agyModels?.length ? listedCatalog(m.agyModels) : (listed.data ?? EMPTY);
+      case "perplexity":
+        return listed.data ?? EMPTY;
       default:
         return EMPTY;
     }
-  }, [kind, codex.data, agy.data, gateway, m.claudeModels, m.primeagentModels, m.primeagentEfforts, m.opencodeModels, m.agyModels]);
-  const remote = kind === "codex" ? codex : kind === "agy" && !m.agyModels?.length ? agy : undefined;
+  }, [kind, codex.data, listed.data, gateway, m.claudeModels, m.primeagentModels, m.primeagentEfforts, m.opencodeModels, m.agyModels]);
+  const remote = kind === "codex" ? codex : kind === "perplexity" || (kind === "agy" && !m.agyModels?.length) ? listed : undefined;
   const failed = remote?.isError || remote?.data === null;
   const unavailable = remote?.error instanceof CodexUnavailable;
+  const needsUpdate = kind === "perplexity" && isUnsupported(remote?.error);
   return {
     catalog,
     loading: !!remote?.isFetching,
-    catalogError: unavailable ? remote.error?.message : failed ? (catalog.groups.length ? "Refresh failed. Showing saved models." : "Couldn’t load models.") : undefined,
+    catalogError: needsUpdate ? "Update the Happy daemon to switch Perplexity models." : unavailable ? remote.error?.message : failed ? (catalog.groups.length ? "Refresh failed. Showing saved models." : "Couldn’t load models.") : undefined,
     refreshCatalog: !remote || !m.machineId ? undefined : kind === "codex" ? refreshCodex : () => void remote.refetch(),
   };
 }
@@ -166,10 +169,10 @@ export interface SessionSwitch {
   refreshCatalog?: () => void;
   droppedEffort?: string;
   undoPick(): void;
-  /** Codex confirms the selection via metadata once it accepts the turn. */
+  /** Codex and Perplexity confirm the selection via metadata once it accepts the turn. */
   unconfirmed?: string;
   dismissSent(): void;
-  /** The selection the session runs (Codex waits for confirmation).
+  /** The selection the session runs.
    * Claude/Codex: may carry an effort. */
   activeModel: string;
   /** What the pickers show: the pick, else the active model (no effort)… */
@@ -213,7 +216,8 @@ export function useSessionSwitch(session: SessionItem): SessionSwitch {
   const sentModel = sentValid ? local.sentModel : undefined;
   // Never revive an old switch when a later turn returns to the same model.
   if (local.sentOver !== undefined && !sentValid) setLocal({ ...local, sentModel: undefined, sentEffort: undefined, sentOver: undefined });
-  const activeModel = kind === "codex" ? metaModel : sentModel ?? metaModel;
+  const waitsForConfirmation = kind === "codex" || kind === "perplexity";
+  const activeModel = waitsForConfirmation ? metaModel : sentModel ?? metaModel;
   const activeEffort = (sentValid ? local.sentEffort : undefined) ?? session.meta.reasoningEffort;
   const permissionMode = local.mode ?? currentPermissionMode(kind, session.meta.permissionMode);
   const sw = (p: Pick): Switch => ({ ...p, activeModel, activeEffort, permissionMode, codexCyberAccessProgram: session.meta.codexCyberAccess && local.cyberProgram?.value });
@@ -229,7 +233,7 @@ export function useSessionSwitch(session: SessionItem): SessionSwitch {
     refreshCatalog,
     droppedEffort: shown.droppedEffort,
     undoPick: () => update({ model: undefined, effort: undefined }),
-    unconfirmed: kind === "codex" && sentModel ? selectionLabel(catalog, sentModel) : undefined,
+    unconfirmed: waitsForConfirmation && sentModel ? selectionLabel(catalog, sentModel) : undefined,
     dismissSent: () => update({ sentModel: undefined, sentOver: undefined }),
     activeModel,
     model: shown.model,

@@ -43,7 +43,7 @@ import {
   type SpawnBackend,
 } from "@/lib/sync/spawn";
 import { DEFAULT_MODEL, defaultPermissionMode } from "@/lib/sync/models";
-import { useAgyModels, useMachineCodexCatalog } from "@/components/session/hooks";
+import { useListedModels, useMachineCodexCatalog } from "@/components/session/hooks";
 import { assignSession, folderOptions } from "@/lib/sync/folders";
 import { KubernetesFields } from "./KubernetesFields";
 import { LocalFields } from "./LocalFields";
@@ -151,12 +151,12 @@ function NewSessionForm({ account, opts, onSpawned, onCancel }: { account: Accou
   // Keep the catalog RPC off the launch path on slow connections.
   const [modelFocused, setModelFocused] = useState(false);
   const { query: codexCatalog } = useMachineCodexCatalog(account, machine?.id, profile?.id, agent === "codex" && modelFocused);
-  const agyCatalog = useAgyModels(account, machine?.id, agent === "agy");
-  const agyModelChoices = useMemo(
-    () => (agyCatalog.data?.groups ?? []).filter((g) => g.id !== DEFAULT_MODEL).map((g) => ({ value: g.id, label: g.label })),
-    [agyCatalog.data],
+  const listed = useListedModels(account, machine?.id, agent);
+  const listedChoices = useMemo(
+    () => (listed.data?.groups ?? []).filter((g) => g.id !== DEFAULT_MODEL).map((g) => ({ value: g.id, label: g.label })),
+    [listed.data],
   );
-  const agyModelsLoading = agent === "agy" && agyCatalog.isPending && agyCatalog.fetchStatus !== "idle";
+  const listedLoading = listed.isPending && listed.fetchStatus !== "idle";
   const [model, setModel] = useState("");
   const [prompt, setPrompt] = useState("");
   const [systemPrompt, setSystemPrompt] = useState("");
@@ -318,14 +318,14 @@ function NewSessionForm({ account, opts, onSpawned, onCancel }: { account: Accou
     : (gatewayModels(profile) ?? (profile ? [] : (MODEL_SUGGESTIONS[agent] ?? [])));
   const modelRow = (
     <FormRow label="Model" labelFor={`${uid}-model`}>
-      {agent === "agy" && agyModelChoices.length > 0 ? (
+      {listedChoices.length > 0 ? (
         <Select
           id={`${uid}-model`}
-          data={[{ value: "", label: "Account default" }, ...agyModelChoices]}
+          data={[{ value: "", label: "Account default" }, ...listedChoices]}
           value={model}
           onChange={(v) => setModel(v ?? "")}
           allowDeselect={false}
-          searchable={agyModelChoices.length > 8}
+          searchable={listedChoices.length > 8}
           comboboxProps={within}
         />
       ) : (
@@ -337,7 +337,7 @@ function NewSessionForm({ account, opts, onSpawned, onCancel }: { account: Accou
           onChange={setModel}
           onFocus={() => setModelFocused(true)}
           onBlur={() => setModelFocused(false)}
-          rightSection={agyModelsLoading || (agent === "codex" && codexCatalog.isFetching) ? <Loader size={14} /> : undefined}
+          rightSection={listedLoading || (agent === "codex" && codexCatalog.isFetching) ? <Loader size={14} /> : undefined}
           autoComplete="off"
           spellCheck={false}
           comboboxProps={within}
@@ -345,7 +345,7 @@ function NewSessionForm({ account, opts, onSpawned, onCancel }: { account: Accou
       )}
     </FormRow>
   );
-  const modelSummary = (agent === "agy" ? agyModelChoices.find((c) => c.value === model)?.label : undefined) ?? model.trim();
+  const modelSummary = listedChoices.find((c) => c.value === model)?.label ?? model.trim();
   const advancedSummary = [profile?.name, permission !== defaultPermissionMode(agent) && MODE_LABELS[permission], agent !== "codex" && modelSummary].filter(Boolean).join(", ");
   const progress = slow ? "Still going: cold image pulls and new volumes can take a few minutes." : "Creating the Pod and cloning the repository.";
 

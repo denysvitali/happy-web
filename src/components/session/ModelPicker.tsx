@@ -92,6 +92,7 @@ export function ModelPicker({ sw, running }: { sw: SessionSwitch; running?: stri
           <button type="button" className={styles.action} onClick={() => combobox.closeDropdown()}>Done</button>
         </div>
         {notice && <div role="status" className={styles.notice}>{notice}</div>}
+        {sw.kind === "perplexity" && !notice && <div className={styles.notice}>Switching models continues with a copy of this thread’s history.</div>}
         {sw.pendingLabel && <div className={styles.notice}>Active · {activeLabel}</div>}
         {sw.droppedEffort && <div className={styles.notice}>{effortLabel(sw.droppedEffort)} unavailable · uses Auto</div>}
         <Combobox.Options className={`${classes.options} ${styles.list}`} aria-label="Models">

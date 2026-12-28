@@ -273,8 +273,7 @@ The server wins; record its surprises in README.md ("Server quirks").
   `happy-web-blobs` database, ≤100 MB, deleted by "Forget this device"). A failed upload goes inline.
   Live packets apply in arrival order (`ChatStore.inOrder`): a delta must follow its snapshot.
 - Perplexity (`perplexity` flavor; a computer needs its CLI and `perplexity login`, Kubernetes the Machine sheet's sign-in):
-  happy-cli-go runs one `computer exec --json` per message, billed in the account's Computer credits. No MCP servers. No approval modes (only Bypass is offered) and no model switch in the chat:
-  the model is typed in New session.
+  happy-cli-go runs one `computer exec --json` per message, billed in the account's Computer credits. No MCP servers. Only Bypass is offered. The daemon lists models via `get-perplexity-models`. Switching forks the Perplexity thread with its history on the next message.
 - Image attachments: user content becomes a block array with base64
   `image` blocks (≤1568px, ≤3.4 MB base64); Har/OpenCode are text-only.
   A message over the server's 2 MiB cap has its images written to `/tmp` in the session instead

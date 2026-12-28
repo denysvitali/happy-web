@@ -175,10 +175,8 @@ export function listedCatalog(models: unknown[] | undefined): Catalog {
   return { groups: plainGroups(idNameList(models)) };
 }
 
-/** `get-agy-models` → `{success, models: [{id, name}], error?}`; fetched from
- * the daemon so Antigravity models appear in New session and while a Pod is
- * still starting (before `metadata.agyModels` is written). */
-export function agyCatalog(res: unknown): Catalog | null {
+/** Antigravity and Perplexity list models before a session starts. */
+export function machineCatalog(res: unknown): Catalog | null {
   if (!isObj(res) || res.success !== true || !Array.isArray(res.models)) return null;
   return { ...listedCatalog(res.models), notice: str(res.error) };
 }
@@ -330,7 +328,7 @@ export function sendOptions(kind: AgentKind, catalog: Catalog, sw: Switch): Send
     const r = resolvePick(kind, catalog, sw);
     const sel = r.effort && r.model !== DEFAULT_MODEL ? withEffort(r.model, r.effort, kind) : r.model;
     model = sel === DEFAULT_MODEL || sel === sw.activeModel ? null : sel;
-  } else if (sw.model && sw.model !== DEFAULT_MODEL && (kind === "opencode" || kind === "agy" || kind === "prime") && findGroup(catalog, sw.model)) {
+  } else if (sw.model && sw.model !== DEFAULT_MODEL && (kind === "opencode" || kind === "perplexity" || kind === "agy" || kind === "prime") && findGroup(catalog, sw.model)) {
     model = sw.model;
   }
   const out: SendOptions = { model, permissionMode: sw.permissionMode };

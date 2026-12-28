@@ -70,7 +70,7 @@ export function parseDaemon(raw: unknown): Reply<DaemonStatus | undefined> {
 export const isUnsupported = (e: unknown): boolean =>
   !!e && typeof e === "object" && "code" in e && (e.code === "method_unsupported" || e.code === "handler_offline");
 
-export const PROVIDER_LABEL: Record<string, string> = { claude: "Claude Code", codex: "Codex" };
+export const PROVIDER_LABEL: Record<string, string> = { claude: "Claude Code", codex: "Codex", agy: "Antigravity", perplexity: "Perplexity" };
 
 type Status = Pick<DaemonStatus, "version" | "latestVersion" | "updateAvailable" | "canUpdate" | "updateStatus" | "updateError" | "updateMessage"> & {
   installed?: boolean;

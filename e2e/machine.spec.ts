@@ -13,6 +13,7 @@ test("machine: check versions, update an agent CLI and the daemon", async ({ pag
   await page.getByRole("button", { name: /^denys@laptop/ }).click();
   const sheet = page.getByRole("dialog", { name: "denys@laptop" });
   await expect(sheet.getByText("v2.1.3 · 2.1.7 available")).toBeVisible();
+  await expect(sheet.getByText("v2026.12.27.1798391080+644baad")).toBeVisible();
   // Opening checks once (refresh), then reads the cached status.
   expect(mock.rpcCalls.filter((c) => c.method === "m-laptop:get-provider-versions").map((c) => c.params)).toContainEqual({ refresh: true });
 

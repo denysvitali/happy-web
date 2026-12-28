@@ -1250,8 +1250,8 @@ export class Account {
     }
   }
 
-  agyModels(machineId: string) {
-    return this.rpcJson(machineId, "get-agy-models", { refresh: false }, 30_000);
+  listedModels(machineId: string, agent: "agy" | "perplexity") {
+    return this.rpcJson(machineId, `get-${agent}-models`, { refresh: false }, 30_000);
   }
 
   // Machine updates (machineUpdates.ts): each call returns the cached status

@@ -376,6 +376,7 @@ export function createMock() {
   // current. An update request leaves its job running.
   const daemon = { version: "0.42.0", latestVersion: "0.43.1", updateAvailable: true, canUpdate: true, installMethod: "release", updateStatus: "idle" };
   const providers = [
+    { provider: "perplexity", installed: true, version: "2026.12.27.1798391080+644baad", updateAvailable: false, canUpdate: false, installMethod: "native", updateStatus: "idle" },
     { provider: "codex", installed: true, version: "0.61.0", latestVersion: "0.61.0", updateAvailable: false, canUpdate: true, installMethod: "npm", updateStatus: "idle" },
     { provider: "claude", installed: true, version: "2.1.3", latestVersion: "2.1.7", updateAvailable: true, canUpdate: true, installMethod: "native", updateStatus: "idle" },
   ];
@@ -582,6 +583,7 @@ export function createMock() {
         { slug: "internal-eval", display_name: "Internal", visibility: "hide" },
       ],
     }),
+    "get-perplexity-models": () => ({ success: true, models: [{ id: "test-mode", name: "Test Mode" }] }),
     "get-agy-models": () => ({
       success: true,
       models: [
