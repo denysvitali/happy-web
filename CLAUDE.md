@@ -204,7 +204,7 @@ The server wins; record its surprises in README.md ("Server quirks").
   Old daemons answer `method_unsupported`.
   "Sign-ins" (`AgentSignIns.tsx`, `lib/sync/agentAuth.ts`, `<agent>-auth-*` RPCs): the daemon
   runs each CLI's own login and the app only opens its link (per-agent host allowlist). Claude
-  and Antigravity relay a pasted code; Codex shows a ChatGPT device code and polls the flow.
+  and Antigravity relay a pasted code; Codex shows a ChatGPT device code and Perplexity a code to compare; both poll the flow.
   On Kubernetes one login serves every session of that agent. Rows the daemon can't serve
   (`unsupported`/`method_unsupported`) are hidden.
   "Session workspaces" (`WorkspacesSheet.tsx`, `lib/sync/workspaces.ts`, Kubernetes machines): the volumes stopped
@@ -272,8 +272,8 @@ The server wins; record its surprises in README.md ("Server quirks").
   resolves them, near the screen, in a box of the final size (`sync/blobs.ts`; ciphertext cached in the
   `happy-web-blobs` database, ≤100 MB, deleted by "Forget this device"). A failed upload goes inline.
   Live packets apply in arrival order (`ChatStore.inOrder`): a delta must follow its snapshot.
-- Perplexity (`perplexity` flavor, computers only: needs its CLI and `perplexity login` there): happy-cli-go runs one
-  `computer exec --json` per message. No approval modes (only Bypass is offered) and no model switch in the chat:
+- Perplexity (`perplexity` flavor; a computer needs its CLI and `perplexity login`, Kubernetes the Machine sheet's sign-in):
+  happy-cli-go runs one `computer exec --json` per message, billed in the account's Computer credits. No MCP servers. No approval modes (only Bypass is offered) and no model switch in the chat:
   the model is typed in New session.
 - Image attachments: user content becomes a block array with base64
   `image` blocks (≤1568px, ≤3.4 MB base64); Har/OpenCode are text-only.

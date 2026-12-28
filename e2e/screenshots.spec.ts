@@ -359,6 +359,7 @@ for (const vp of VIEWPORTS) {
       await linkAndOpen(page, mock);
       await page.getByRole("button", { name: "New session" }).first().click();
       const dialog = page.getByRole("dialog");
+      await dialog.getByText("Kubernetes", { exact: true }).click();
       await dialog.getByText("Perplexity", { exact: true }).click();
       await dialog.getByRole("button", { name: "Advanced" }).click();
       for (const scheme of ["light", "dark"] as const) {
@@ -367,6 +368,22 @@ for (const vp of VIEWPORTS) {
         await shot(page, `06a-new-session-perplexity-${scheme}`);
       }
     });
+
+    for (const scheme of ["light", "dark"] as const) {
+      test(`Perplexity sign-in ${scheme}`, async ({ page }) => {
+        const mock = createMock();
+        await mock.install(page);
+        await page.emulateMedia({ colorScheme: scheme });
+        await linkAndOpen(page, mock);
+        await page.getByRole("button", { name: "Account and settings" }).click();
+        await page.getByRole("button", { name: /^denys@laptop/ }).click();
+        await page.getByRole("button", { name: "Sign in to Perplexity" }).click();
+        // The mock finishes on its second poll.
+        await expect(page.getByRole("dialog", { name: "Sign in to Perplexity" }).getByText("WXYZ-5678")).toBeVisible();
+        await page.waitForTimeout(300);
+        await shot(page, `p7e-machine-perplexity-sign-in-${scheme}`);
+      });
+    }
 
     test("private input card", async ({ page }) => {
       await page.setViewportSize({ width: vp.width, height: vp.height });

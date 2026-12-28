@@ -384,6 +384,7 @@ export function createMock() {
   let claudeSignedIn = false;
   let codexSignedIn = false;
   let codexPolls = 0;
+  let perplexityPolls = 0;
   const agyStatus = (status: string, error = "") => ({ flowId: "", status, success: !error, authenticated: status === "authenticated", error });
   // Providers shared with the cluster's agents; the laptop cannot nest sessions.
   let shared: { id: string; name: string; revision: string }[] = [];
@@ -424,6 +425,14 @@ export function createMock() {
       return agyStatus("authenticated");
     },
     "agy-auth-cancel": () => agyStatus("cancelled"),
+    // Perplexity: a link and a code to compare; signed in on the second status poll.
+    "perplexity-auth-status": (p) => {
+      const account = { status: "authenticated", authenticated: true, email: "dev@example.com" };
+      if (!(p as { flowId?: string }).flowId) return perplexityPolls >= 2 ? account : { status: "signed_out" };
+      return ++perplexityPolls < 2 ? { flowId: "pplx-flow", status: "waiting_for_user" } : { flowId: "pplx-flow", ...account };
+    },
+    "perplexity-auth-begin": () => ({ flowId: "pplx-flow", status: "waiting_for_user", verificationUrl: "https://www.perplexity.ai/api/oauth2/authorize?state=s#cli_intent=device_access", userCode: "WXYZ-5678", expiresAt: 0 }),
+    "perplexity-auth-cancel": () => ({ flowId: "pplx-flow", status: "cancelled" }),
     // Claude: same paste-code flow; the code "good#state" works.
     "claude-auth-status": () => agyStatus(claudeSignedIn ? "authenticated" : "signed_out"),
     "claude-auth-begin": () => ({ flowId: "claude-flow", authorizationUrl: "https://claude.com/cai/oauth/authorize?code=true&state=s", expiresAt: "0", status: "waiting_for_response" }),

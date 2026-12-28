@@ -374,7 +374,7 @@ function NewSessionForm({ account, opts, onSpawned, onCancel }: { account: Accou
             extraRejected={extraRejected}
             mcp={mcp}
             onMcp={setMcp}
-            advanced={advanced}
+            tools={advanced && agent !== "perplexity"}
           />
         ) : (
           <LocalFields sessions={sessions} machines={locals} machine={machine} onMachine={setLocalId} folders={folders} directory={directory} onDirectory={setDirectory} />

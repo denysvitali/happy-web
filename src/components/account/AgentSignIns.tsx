@@ -1,9 +1,10 @@
 // Agent sign-ins for a machine (src/lib/sync/agentAuth.ts): the daemon runs
 // each CLI's own login; this opens its link and relays the code. Claude and
 // Antigravity show a code to paste back; Codex shows a device code to enter
-// on OpenAI's page and finishes by itself. A row is hidden where the daemon
-// cannot sign that agent in (old daemons, agy off Kubernetes, Claude on macOS).
-import { Button, Group, Loader, Stack, Text, TextInput } from "@mantine/core";
+// on OpenAI's page, Perplexity one to compare, and both finish by themselves.
+// A row is hidden where the daemon cannot sign that agent in (old daemons, agy
+// and Perplexity off Kubernetes, Claude on macOS).
+import { Anchor, Button, Group, Loader, Stack, Text, TextInput } from "@mantine/core";
 import { modals } from "@mantine/modals";
 import { openModal } from "@/ui/modal";
 import { notifications } from "@mantine/notifications";
@@ -112,7 +113,7 @@ function SignInDialog({ account, agent, machineId, close }: DialogProps) {
     );
   }
   const props = { account, agent, machineId, flow, close, done, fail };
-  return spec.flow === "device" ? <DeviceCodeStep {...props} /> : <PasteCodeStep {...props} />;
+  return spec.flow === "code" ? <PasteCodeStep {...props} /> : <DeviceCodeStep {...props} />;
 }
 
 interface StepProps extends DialogProps {
@@ -163,9 +164,11 @@ function PasteCodeStep({ account, agent, machineId, flow, close, done, fail }: S
   );
 }
 
-/** Codex: the user types the code on OpenAI's page; the daemon's flow ends by itself. */
+/** Codex: the user types the code on OpenAI's page. Perplexity: they compare it
+ * with the one its page shows. The daemon's flow ends by itself. */
 function DeviceCodeStep({ account, agent, machineId, flow, close, done, fail }: StepProps) {
   const spec = AUTH_AGENTS[agent];
+  const compare = spec.flow === "approve";
   const status = useQuery({
     queryKey: ["agent-auth-flow", agent, machineId, flow.flowId],
     queryFn: () => account.agentAuthStatus(agent, machineId, flow.flowId),
@@ -187,13 +190,14 @@ function DeviceCodeStep({ account, agent, machineId, flow, close, done, fail }: 
       <Button component="a" href={flow.url} target="_blank" rel="noopener noreferrer" variant="light">
         Open {spec.site} sign-in
       </Button>
-      <Text size="sm">2. Enter this code there:</Text>
+      <Text size="sm">{compare ? "2. Approve only if it shows this code:" : "2. Enter this code there:"}</Text>
       <Group gap="xs" justify="center">
         <span className={classes.code} aria-label="Sign-in code">
           {flow.userCode}
         </span>
-        <CopyButton value={flow.userCode ?? ""} label="Copy code" />
+        {!compare && <CopyButton value={flow.userCode ?? ""} label="Copy code" />}
       </Group>
+      {agent === "perplexity" && <PerplexityConsent />}
       <Group gap="sm" justify="center">
         <Loader size={14} />
         <Text size="sm" c="dimmed">
@@ -206,6 +210,23 @@ function DeviceCodeStep({ account, agent, machineId, flow, close, done, fail }: 
         </Button>
       </Group>
     </Stack>
+  );
+}
+
+/** What the CLI prints with its link, which the app stands in for. */
+function PerplexityConsent() {
+  return (
+    <Text size="xs" c="dimmed">
+      Approving lets Perplexity run commands and read files in your Perplexity sessions here, and accepts its{" "}
+      <Anchor inherit href="https://www.perplexity.ai/hub/legal/terms-of-service" target="_blank" rel="noopener noreferrer">
+        terms
+      </Anchor>{" "}
+      and{" "}
+      <Anchor inherit href="https://www.perplexity.ai/hub/legal/privacy-notice" target="_blank" rel="noopener noreferrer">
+        privacy notice
+      </Anchor>
+      . Prompts use your account's Computer credits.
+    </Text>
   );
 }
 
@@ -253,6 +274,7 @@ export function AgentSignIns({ account, machine, online }: { account: Account; m
     claude: useAuthStatus(account, "claude", machine.id, online),
     codex: useAuthStatus(account, "codex", machine.id, online),
     agy: useAuthStatus(account, "agy", machine.id, online),
+    perplexity: useAuthStatus(account, "perplexity", machine.id, online),
   };
   if (!online) return null;
   const shown = AUTH_AGENT_ORDER.filter((a) => {

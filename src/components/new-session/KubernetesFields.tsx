@@ -42,8 +42,8 @@ export function KubernetesFields(p: {
   extraRejected: string[];
   mcp: string[];
   onMcp: (v: string[]) => void;
-  /** Advanced is open: the MCP "Tools" section appears in the disclosure. */
-  advanced: boolean;
+  /** Show the MCP "Tools" section: Advanced is open and the agent takes MCP servers. */
+  tools: boolean;
 }) {
   const uid = useId();
   const reply = p.lookup.reply;
@@ -179,7 +179,7 @@ export function KubernetesFields(p: {
           />
         </FormRow>
       </FormSection>
-      {p.advanced && (
+      {p.tools && (
         <FormSection title="Tools" footer={p.mcp.length ? "MCP servers started in the Pod. Switched-off servers are not started." : "The session starts without any default MCP server."}>
           {MCP_SERVERS.map((s) => {
             const { label, icon: Icon, tone } = MCP[s];

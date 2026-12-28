@@ -289,9 +289,9 @@ export const AGENTS = [
   { value: "har", label: "Har" },
 ] as const;
 
-/** Local only: Pods have neither Har nor the Perplexity CLI and its sign-in. (Antigravity runs there
- * with the daemon-cached CLI and the Machine sheet's shared Google sign-in.) */
-const LOCAL_ONLY = new Set<string>(["har", "perplexity"]);
+/** Local only: Pods have no Har. (Antigravity and Perplexity run there with the daemon-cached CLI and
+ * the Machine sheet's shared sign-in.) */
+const LOCAL_ONLY = new Set<string>(["har"]);
 
 export function agentsFor(mode: SpawnBackend): { value: string; label: string }[] {
   return AGENTS.filter((a) => mode === "local" || !LOCAL_ONLY.has(a.value));

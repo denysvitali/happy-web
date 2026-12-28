@@ -34,6 +34,13 @@ describe("agent sign-ins", () => {
     expect(() => parseAuthBegin("codex", { ...reply, userCode: "" })).toThrow(/unexpected reply/);
   });
 
+  it("reads the code Perplexity's page shows", () => {
+    const url = "https://www.perplexity.ai/api/oauth2/authorize?state=s#cli_intent=device_access";
+    const reply = { flowId: "f", status: "waiting_for_user", verificationUrl: url, userCode: "ABCD-1234", expiresAt: 1 };
+    expect(parseAuthBegin("perplexity", reply)).toEqual({ flowId: "f", url, userCode: "ABCD-1234" });
+    expect(() => parseAuthBegin("perplexity", { ...reply, verificationUrl: "https://perplexity.ai.evil.test/x" })).toThrow(/not Perplexity/);
+  });
+
   it("describes the stored login, and hides it where sign-in is unsupported", () => {
     const s = (status: string, extra = {}) => ({ flowId: "", status, authenticated: status === "authenticated", error: "", email: "", planType: "", ...extra });
     expect(authStatusLine("agy", s("authenticated"))).toBe("Signed in · shared by every Antigravity session");

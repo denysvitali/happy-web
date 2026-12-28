@@ -2,20 +2,22 @@
 // cancel}` (+ `-complete` for pasted codes). happy-cli-go:
 // `internal/daemon/daemon_claude_auth.go`, `daemon_agy_auth.go` (protojson of
 // `ClaudeAuth*`/`AgyAuth*` in proto/rpc/v1/daemon.proto) and
-// `daemon_codex_login.go` (plain JSON). The daemon runs each CLI's own login;
+// `daemon_device_login.go` (Codex and Perplexity, plain JSON). The daemon runs each CLI's own login;
 // the app only opens its link and relays the code. On Kubernetes the login
 // lands in a Secret every session of that agent shares.
 //   - Claude, Antigravity: open the link, paste the code it shows back.
 //   - Codex: ChatGPT device code; the user enters the code on OpenAI's page
 //     and the daemon notices by itself.
+//   - Perplexity: the same, but its page shows the code to compare.
 import { z } from "zod/mini";
 
-export type AuthAgent = "claude" | "codex" | "agy";
+export type AuthAgent = "claude" | "codex" | "agy" | "perplexity";
 
 interface AgentAuthSpec {
   label: string;
-  /** "code": paste a code back; "device": type a code on the provider's page. */
-  flow: "code" | "device";
+  /** "code": paste a code back; "device": type a code on the provider's page;
+   * "approve": check that the page shows the same code. */
+  flow: "code" | "device" | "approve";
   /** Sign-in pages we open; nothing else is ever opened from here. */
   hosts: readonly string[];
   /** Who the link belongs to, for buttons and errors. */
@@ -26,9 +28,10 @@ export const AUTH_AGENTS: Record<AuthAgent, AgentAuthSpec> = {
   claude: { label: "Claude", flow: "code", hosts: ["claude.ai", "claude.com", "anthropic.com"], site: "Claude" },
   codex: { label: "Codex", flow: "device", hosts: ["auth.openai.com", "chatgpt.com"], site: "OpenAI" },
   agy: { label: "Antigravity", flow: "code", hosts: ["accounts.google.com"], site: "Google" },
+  perplexity: { label: "Perplexity", flow: "approve", hosts: ["perplexity.ai"], site: "Perplexity" },
 };
 
-export const AUTH_AGENT_ORDER: readonly AuthAgent[] = ["claude", "codex", "agy"];
+export const AUTH_AGENT_ORDER: readonly AuthAgent[] = ["claude", "codex", "agy", "perplexity"];
 
 const str = z.catch(z.string(), "");
 const bool = z.catch(z.boolean(), false);
@@ -44,7 +47,7 @@ export interface AgentAuthState {
   status: string;
   authenticated: boolean;
   error: string;
-  /** Codex only: the signed-in ChatGPT account. */
+  /** Codex and Perplexity: the signed-in account (its plan: Codex only). */
   email: string;
   planType: string;
 }
@@ -52,7 +55,7 @@ export interface AgentAuthState {
 export interface AgentAuthFlow {
   flowId: string;
   url: string;
-  /** Device flows: the code to enter on `url`. */
+  /** The code to enter, or to compare, on `url`. */
   userCode?: string;
 }
 
@@ -80,7 +83,7 @@ function signInUrl(agent: AuthAgent, raw: string): string | undefined {
 
 export function parseAuthBegin(agent: AuthAgent, raw: unknown): AgentAuthFlow {
   const spec = AUTH_AGENTS[agent];
-  if (spec.flow === "device") {
+  if (spec.flow !== "code") {
     const r = z.safeParse(deviceBeginReply, raw);
     if (!r.success) throw bad(raw);
     if (r.data.error && !r.data.userCode) throw new Error(r.data.error);

@@ -38,7 +38,7 @@ test("machine: sign in to Antigravity by pasting Google's code", async ({ page }
   await page.getByRole("button", { name: "Account and settings" }).click();
   await page.getByRole("button", { name: /^denys@laptop/ }).click();
   const sheet = page.getByRole("dialog", { name: "denys@laptop" });
-  await expect(sheet.getByText("Not signed in")).toHaveCount(3);
+  await expect(sheet.getByText("Not signed in")).toHaveCount(4);
 
   await sheet.getByRole("button", { name: "Sign in to Antigravity" }).click();
   const dialog = page.getByRole("dialog", { name: "Sign in to Antigravity" });
@@ -89,9 +89,27 @@ test("machine: sign in to Codex with a device code", async ({ page }) => {
   expect(violations).toEqual([]);
 });
 
+test("machine: sign in to Perplexity by approving its link", async ({ page }) => {
+  const violations = watchCsp(page);
+  const mock = createMock();
+  await mock.install(page);
+  await linkAndOpen(page, mock);
+  await page.getByRole("button", { name: "Account and settings" }).click();
+  await page.getByRole("button", { name: /^denys@laptop/ }).click();
+  const sheet = page.getByRole("dialog", { name: "denys@laptop" });
+  await sheet.getByRole("button", { name: "Sign in to Perplexity" }).click();
+  const dialog = page.getByRole("dialog", { name: "Sign in to Perplexity" });
+  await expect(dialog.getByRole("link", { name: "Open Perplexity sign-in" })).toHaveAttribute("href", /^https:\/\/www\.perplexity\.ai\//);
+  await expect(dialog.getByText("Approve only if it shows this code")).toBeVisible();
+  await expect(dialog.getByText("WXYZ-5678")).toBeVisible();
+  await expect(dialog).toBeHidden();
+  await expect(sheet.getByText("Signed in · dev@example.com", { exact: true })).toBeVisible();
+  expect(violations).toEqual([]);
+});
+
 test("machine: no sign-ins where the daemon has none", async ({ page }) => {
   const mock = createMock();
-  await mock.install(page, { unregistered: ["agy-auth-status", "claude-auth-status", "codex-auth-status"] });
+  await mock.install(page, { unregistered: ["agy-auth-status", "claude-auth-status", "codex-auth-status", "perplexity-auth-status"] });
   await linkAndOpen(page, mock);
   await page.getByRole("button", { name: "Account and settings" }).click();
   await page.getByRole("button", { name: /^denys@laptop/ }).click();
