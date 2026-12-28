@@ -23,6 +23,7 @@ import type { ToolBlock } from "@/lib/sync/chat";
 import {
   baseName,
   commandOf,
+  computerReadLabel,
   remoteShellInput,
   diffStats,
   editDiffs,
@@ -107,7 +108,7 @@ const read: ToolView = {
   title: "Read",
   summary: (b) => {
     const p = pathOf(b);
-    return p ? `${shortPath(p)}${readRange(b.input)}` : "";
+    return p ? `${shortPath(p)}${readRange(b.input)}` : computerReadLabel(b) ?? "";
   },
   Body: ReadBody,
 };
@@ -360,6 +361,10 @@ export function viewForCall(b: ToolBlock): ToolView {
     }
   }
   const view = viewFor(b.name);
+  if (view === shell && b.computerTitle) {
+    const command = commandOf(b.input) || b.computerTitle.replace(/^(Running|Ran)\s+/i, "");
+    return { ...shell, title: b.result ? "Ran" : "Running", summary: () => firstLine(command) };
+  }
   if ((view !== codexShell && b.name !== "Bash") || b.permission?.status === "pending") return view;
   const paths = shellReadPaths(b.input);
   if (!paths) return view;

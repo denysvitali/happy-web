@@ -1,7 +1,7 @@
 // Expanded bodies of the specialised tool views. Header metadata (icon,
 // title, one-line summary, badge) lives in ./registry.ts.
 import { Anchor, Button, TextInput, UnstyledButton } from "@mantine/core";
-import { CheckCircle2, Circle, CircleDot, MessageCircleQuestion } from "lucide-react";
+import { CheckCircle2, Circle, CircleDot, FileImage, MessageCircleQuestion } from "lucide-react";
 import { Fragment, useState } from "react";
 import type { ToolBlock } from "@/lib/sync/chat";
 import { Markdown } from "../markdown";
@@ -11,6 +11,7 @@ import { Clip, CopyIcon, KeyValues, ResultView, Section, useClip } from "../prim
 import {
   asText,
   commandOf,
+  computerReadLabel,
   remoteShellInput,
   editDiffs,
   editRows,
@@ -141,13 +142,23 @@ function Terminal({ b, prompt, cwd, meta = [] }: ToolViewProps & { prompt: strin
 
 export function ReadBody({ b }: ToolViewProps) {
   const path = toolPath(b.input) ?? "";
+  const label = path || computerReadLabel(b);
   const r = b.result;
   const parsed = r && !r.isError ? readOutput(r.output) : undefined;
+  if (!path && label && parsed?.kind === "empty") {
+    return (
+      <div className={classes.readFile}>
+        {imageType(label) && <FileImage size={16} aria-hidden />}
+        <code className={classes.path}>{label}</code>
+        <span className={classes.dim}>{imageType(label) ? "Image" : "Content unavailable"}</span>
+      </div>
+    );
+  }
   // Some agents (Antigravity) show the model an image but return no pixels.
   const fetchImage = !!parsed && !!imageType(path);
   return (
     <>
-      {path && <code className={classes.path}>{path}</code>}
+      {label && <code className={classes.path}>{label}</code>}
       {parsed?.kind === "text" ? (
         <Section label="Content" right={<CopyIcon text={parsed.text} reveal />}>
           <Clip text={parsed.text} />

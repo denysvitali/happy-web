@@ -1137,7 +1137,7 @@ export class Account {
           enabled: () => this.readsCompact(session.id),
           upload: async (images) => (await import("./blobs")).uploadImages(this.api, cipher, session.id, images),
         };
-        entry = { store: new ChatStore(session.id, this.api, cipher, (images) => this.storeImages(session.id, images), compact, () => this.messageCache.load(session.id)), refs: 0 };
+        entry = { store: new ChatStore(session.id, this.api, cipher, (images) => this.storeImages(session.id, images), compact, () => this.messageCache.load(session.id), session.meta.flavor), refs: 0 };
         this.chats.set(session.id, entry);
         const { store } = entry;
         const link = networkConnection();

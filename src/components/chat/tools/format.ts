@@ -33,6 +33,7 @@ export const isEmptyOutput = (v: unknown): boolean => {
 
 const PATH_KEYS = ["file_path", "filePath", "path", "Path", "AbsolutePath", "TargetFile", "target_file", "File", "file", "notebook_path", "DirectoryPath", "target_directory"];
 
+export const computerReadLabel = (b: ToolBlock) => b.computerTitle?.replace(/^Read(?:ing)?\s+/i, "");
 export const toolPath = (input: unknown): string | undefined => field(input, ...PATH_KEYS);
 
 function unwrapContentBlock(b: unknown): unknown {

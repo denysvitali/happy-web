@@ -188,6 +188,8 @@ export interface ToolBlock {
   id: string;
   name: string;
   input: unknown;
+  /** Perplexity Computer step title. Display only, never a path to fetch. */
+  computerTitle?: string;
   result?: ToolResult;
   permission?: PermissionView;
   children: Block[];
@@ -337,7 +339,7 @@ interface ToolNode {
   index: number;
   /** createdAt of the `ready` that ended its turn while it had no result. */
   ended?: number;
-  out?: ToolBlock | undefined;
+  out?: StepBlock | undefined;
 }
 
 type Entry = Exclude<Block, ToolBlock> | ToolNode;
@@ -429,7 +431,7 @@ export class ChatViewer {
   private last: ChatView = { blocks: [], turnOpen: false };
 
   /** "agent": the plain blocks of an agent's own transcript, nothing folded. */
-  constructor(private readonly layout: "chat" | "agent" = "chat") {}
+  constructor(private readonly layout: "chat" | "agent" = "chat", private readonly flavor?: string) {}
 
   /** `halted`: the session is known not to be working right now, so nothing
    * outside a background agent can still be running. */
@@ -447,7 +449,7 @@ export class ChatViewer {
   }
 
   private reset(): void {
-    Object.assign(this, new ChatViewer(this.layout));
+    Object.assign(this, new ChatViewer(this.layout, this.flavor));
   }
 
   // ---- folding rows ----
@@ -756,7 +758,7 @@ export class ChatViewer {
     if (!b.result && !background && (this.halted || e.ended !== undefined) && permission?.status !== "pending" && !ASKING_TOOLS.has(b.name)) {
       b.result = { output: undefined, isError: false, status: "interrupted", at: e.ended, interrupted: true };
     }
-    return (e.out = b);
+    return (e.out = this.flavor === "perplexity" && !permission ? perplexityStep(b) : b);
   }
 
   /** A thread's blocks, with runs of two or more steps (plain tool calls and
@@ -918,6 +920,18 @@ export function perBlock<B extends Block, T>(fact: (b: B) => T): (b: B) => T {
 const modelKey = (m: string) => m.trim().toLowerCase().replace(/\[[^\]]*\]$/, "");
 
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
+
+// Computer sends a title first, then sometimes a command under the same id.
+// Decide after merging so a late command, output or failure stays inspectable.
+function perplexityStep(b: ToolBlock): StepBlock {
+  const input = b.input;
+  if (!isObj(input) || typeof input.description !== "string" || !input.description.trim()) return b;
+  const title = input.description;
+  if (b.name === "tool" && Object.keys(input).length === 1 && !b.result?.isError && !b.result?.output) {
+    return { type: "thinking", key: b.key, text: title, at: b.at };
+  }
+  return { ...b, computerTitle: title };
+}
 
 function mergeToolInput(prev: unknown, next: unknown): unknown {
   if (next === undefined) return prev;

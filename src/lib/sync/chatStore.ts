@@ -91,7 +91,7 @@ export interface CompactWire {
 export class ChatStore {
   readonly state = new Store<ChatState>(emptyChat);
   /** Folds `state` for whoever shows this chat; a chat kept loaded reopens at once. */
-  readonly viewer = new ChatViewer();
+  readonly viewer: ChatViewer;
   readonly meta = new Store<ChatMeta>({ loading: true, firstSeq: 0 });
   /** Derived from raw records so it does not depend on normalize/chat. */
   readonly context = new Store<ContextSnapshot | null>(null);
@@ -139,7 +139,10 @@ export class ChatStore {
     private readonly compact?: CompactWire,
     /** The copy of this chat saved by an earlier visit. */
     private readonly saved?: () => Promise<CachedChat | null>,
-  ) {}
+    flavor?: string,
+  ) {
+    this.viewer = new ChatViewer("chat", flavor);
+  }
 
   setViewing(viewing: boolean): void {
     this.viewing = viewing;

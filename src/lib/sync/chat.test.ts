@@ -4,7 +4,7 @@ import { viewForCall } from "@/components/chat/tools/registry";
 import { runningAgents } from "@/components/chat/tools/steps";
 import type { ApiClient } from "../api/client";
 import type { Cipher } from "../crypto/cipher";
-import { addMessages, addPending, addPreview, buildView as build, emptyChat, findTool, MAX_PREVIEWS, sameBlock, type Block, type ChatMessage, type ChatState, type ToolBlock } from "./chat";
+import { addMessages, addPending, addPreview, buildView as build, ChatViewer, emptyChat, findTool, MAX_PREVIEWS, sameBlock, type Block, type ChatMessage, type ChatState, type ToolBlock } from "./chat";
 import { ChatStore } from "./chatStore";
 import type { AgentState } from "./decode";
 import { normalizeRecord } from "./normalize";
@@ -24,6 +24,20 @@ function buildView(s: ChatState, a: AgentState) {
   const v = build(s, a);
   return { ...v, blocks: v.blocks.filter((b) => b.type !== "day") };
 }
+
+it("only treats Perplexity title-only calls as thoughts and retains late output and errors", () => {
+  const acp = (data: object) => msg({ role: "agent", content: { type: "acp", data } });
+  const call = acp({ type: "tool-call", callId: "step", name: "tool", input: { description: "Checking the file" } });
+  const state = addMessages(emptyChat, [call]);
+  expect(buildView(state, {}).blocks).toMatchObject([{ type: "tool" }]);
+  for (const [output, isError] of [["", false], ["details", false], ["", true]] as const) {
+    const viewer = new ChatViewer("chat", "perplexity");
+    expect(viewer.view(state, {}).blocks.at(-1)).toMatchObject({ type: "thinking", text: "Checking the file" });
+    const result = acp({ type: "tool-result", callId: "step", output, isError });
+    const blocks = viewer.view(addMessages(state, [result]), {}).blocks;
+    expect(blocks.at(-1)).toMatchObject(output || isError ? { type: "tool", result: { output, isError } } : { type: "thinking" });
+  }
+});
 
 describe("dedupe", () => {
   it("drops repeated ids and seqs", () => {

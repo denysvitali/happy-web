@@ -438,3 +438,36 @@ test("Home and Inbox resolve images from the same session and explain unavailabl
   expect(mock.rpcCalls.filter((call) => call.method.endsWith(":bash")).map((call) => call.method)).toEqual(["r4:bash", "r4:bash", "r4:bash"]); // check, read, re-check
   expect(violations).toEqual([]);
 });
+
+test("Perplexity shows thoughts, named image reads and the completed command", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const mock = createMock();
+  const session = mock.sessions.find((s) => s.id === "s2")!;
+  session.metadata = mock.enc({ ...mock.dec(session.metadata) as object, flavor: "perplexity", model: "test-mode" });
+  const call = (callId: string, name: string, description: string, command?: string) =>
+    ({ type: "tool-call", callId, name, input: { description, command } });
+  const result = (callId: string, output = "", isError = false) => ({ type: "tool-result", callId, output, isError });
+  mock.messages.s2 = [
+    call("a", "tool", "Let me start by looking at the attached image."), result("a"),
+    { type: "message", message: "I'll check the attached image first." },
+    call("b", "read_file", "Reading image-1.jpg"), result("b", "File not found", true),
+    call("c", "tool", "Let me use the exact path given."), result("c"),
+    call("d", "read_file", "Reading image-1.jpg"), result("d"),
+    call("e", "bash", "Running git status"), call("e", "bash", "Ran git status", "git status --short"), result("e", "M README.md"),
+    { type: "message", message: "The image shows five frames." },
+  ].map((data, i) => ({
+    id: String(i), seq: i + 1, createdAt: Date.now() + i, localId: null,
+    content: mock.enc({ role: "agent", content: { type: "acp", data } }),
+  }));
+  session.lastSeq = mock.messages.s2.length;
+  await mock.install(page, { thinking: ["s2"] });
+  await linkAndOpen(page, mock);
+  await page.goto("/#/s/s2");
+  await page.getByRole("button", { name: /Read 2 files, ran 1 command.*1 failed/ }).click();
+  await expect(page.getByRole("button", { name: /Thought Let me/ })).toHaveCount(2);
+  await page.getByRole("button", { name: /Read image-1.jpg/ }).last().click();
+  await expect(page.getByText("Image", { exact: true })).toBeVisible();
+  await expect(page.getByText("Empty file")).toHaveCount(0);
+  await page.getByRole("button", { name: "Ran git status --short" }).click();
+  await expect(page.getByText("M README.md")).toBeVisible();
+});

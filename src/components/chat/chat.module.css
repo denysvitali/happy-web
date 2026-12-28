@@ -379,6 +379,14 @@
   font-variant-numeric: tabular-nums;
 }
 
+.readFile {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--happy-label-3);
+}
+.readFile > svg { flex-shrink: 0; }
+.readFile > :last-child { margin-left: auto; }
 .path {
   display: block;
   font-family: var(--happy-font-mono);

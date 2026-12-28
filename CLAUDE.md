@@ -77,6 +77,8 @@ The server wins; record its surprises in README.md ("Server quirks").
   (`shellTarget`); their JSON envelopes unpack via `shellOutput`.
   ACP calls (agy/OpenCode: title as name + `kind`, agy's PascalCase args) map onto
   Bash/Read/Edit/Write/Grep in `lib/sync/acpTools.ts`; agy edits carry ACP diff blocks in the result.
+  Perplexity Computer sends ACP step titles as descriptions. After merging by id, show
+  unnamed title-only steps as thoughts. A read title is a label, never a path to fetch.
   agy image Reads return no pixels, so the card fetches the file from the running session
   (`tools/sessionImage.tsx`, `fetchAnyFile` over `bash`: agy reads outside the cwd, e.g. its brain dir).
   Codex has no Read tool: shell calls that only print files are titled Read but keep the terminal body
