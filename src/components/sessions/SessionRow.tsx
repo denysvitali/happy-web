@@ -106,7 +106,7 @@ export const SessionRow = memo(function SessionRow({ view, depth, inProject, mem
           className={classes.rowLink}
           href={sessionHref(v, followRequest)}
           aria-current={active ? "page" : undefined}
-          aria-label={`${followRequest && v.attention?.messageId ? "Reply in Inbox: " : ""}${v.title}, ${STATUS_LABEL[v.status]}${v.attention ? `, ${v.statusLine}` : ""}${v.unread ? `, ${v.unread} unread` : ""}${selected ? ", selected" : ""}`}
+          aria-label={`${followRequest && v.attention?.messageId ? "Reply in Inbox: " : ""}${v.title}, ${v.pod === "blocked" ? "Start blocked" : STATUS_LABEL[v.status]}${v.attention ? `, ${v.statusLine}` : ""}${v.unread ? `, ${v.unread} unread` : ""}${selected ? ", selected" : ""}`}
           // Cmd/Ctrl-click selects (like a file manager); Shift-click selects a range.
           onClick={(e) => {
             if (!select || !(selecting || e.metaKey || e.ctrlKey || e.shiftKey)) return;
@@ -133,6 +133,7 @@ export const SessionRow = memo(function SessionRow({ view, depth, inProject, mem
                 <span className={classes.rowTitle}>{label.name}</span>
                 <span className={classes.slimDetail}>{label.detail}</span>
               </span>
+              {v.pod === "blocked" && <PodBadge pod={v.pod} />}
               <UnreadBadge label={v.unread} />
               <span className={classes.rowAgo} data-live={busy || undefined}>{busy ? "" : v.ago}</span>
             </span>

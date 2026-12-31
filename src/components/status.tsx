@@ -15,13 +15,13 @@ export function StatusDot({ status, className, label }: { status: DotState; clas
   return <span role="img" aria-label={label ?? status} title={label ?? status} data-status={status} className={className ? `${classes.dot} ${className}` : classes.dot} />;
 }
 
-const POD_LABEL: Record<Exclude<PodState, "ready">, string> = { scheduling: "Pod starting", paused: "Pod paused", failed: "Pod failed" };
+const POD_LABEL: Record<Exclude<PodState, "ready">, string> = { scheduling: "Pod starting", blocked: "Blocked", paused: "Pod paused", failed: "Pod failed" };
 
 /** Kubernetes pod trouble (starting/paused/failed); a ready pod is the norm and gets nothing. */
 export function PodBadge({ pod }: { pod: PodState | undefined }) {
   if (!pod || pod === "ready") return null;
   return (
-    <span className={classes.pill} data-kind={pod === "failed" ? "failed" : "pod"} title={`Kubernetes pod ${pod}`}>
+    <span className={classes.pill} data-kind={pod === "failed" || pod === "blocked" ? "failed" : "pod"} title={`Kubernetes pod ${pod}`}>
       {POD_LABEL[pod]}
     </span>
   );

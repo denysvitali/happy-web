@@ -163,6 +163,16 @@
 .skel i[data-gap] { margin-top: 14px; }
 @keyframes shimmer { from { background-position: 100% 0; } to { background-position: 0 0; } }
 @media (prefers-reduced-motion: reduce) { .skel i { animation: none; } }
+.startProblem { margin-top: 12px; }
+.podMessage {
+  margin-top: 8px;
+  max-height: 32dvh;
+  overflow-y: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+  color: var(--happy-label);
+}
 .emptyHint { padding: 64px 0; }
 
 /* Virtual rows: space above a block depends on the block before it. */

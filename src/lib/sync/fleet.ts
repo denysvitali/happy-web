@@ -21,7 +21,7 @@ export function fleetState(v: SessionView): FleetState {
   if (v.attention) return "needs";
   const { meta, lifecycle, latestText } = v.item;
   if (v.pod === "failed" || lifecycle === "errored" || meta.lifecycleState === "errored") return "failed";
-  if (isBusy(v.status) || v.pod === "scheduling") return "working";
+  if (isBusy(v.status) || v.pod === "scheduling" || v.pod === "blocked") return "working";
   const turn = meta.lastTurn;
   if (latestText?.mine && latestText.at > (turn?.updatedAt ?? 0)) return "idle";
   return turn?.text?.trim() ? "done" : "idle";

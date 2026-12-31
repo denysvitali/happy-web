@@ -1,12 +1,13 @@
 import { describe, expect, it } from "vitest";
 import { homeRows } from "./home";
 import type { MachineItem, SessionItem } from "./account";
-import { sessionStatus, type SessionMetadata } from "./decode";
+import { sessionMetadata, sessionStatus, type SessionMetadata } from "./decode";
 import { fleetState, fleetSummary, memberLabel, startedBy, vagueTitles } from "./fleet";
 import { folderRows, hasFolders, rollUp, type FolderListOptions } from "./folderList";
 import { InboxTriage, type InboxEntryState } from "./inbox";
 import type { FolderDoc } from "./folders";
 import {
+  blockedStart,
   lifecycleNotice,
   agentOf,
   deriveViews,
@@ -526,6 +527,48 @@ describe("ListOrder", () => {
     o.held.set(true);
     const [v] = deriveViews(items, status, machines, NOW, undefined, o);
     expect(v!.rank).toBe(T);
+  });
+});
+
+describe("blockedStart", () => {
+  const start = (fields: SessionMetadata = {}, overrides: Partial<SessionItem> = {}) =>
+    mk("pod", sessionMetadata.parse({ runtimeType: "kubernetes", lifecycleState: "starting", ...fields }), { lifecycle: "starting", ...overrides });
+
+  it.each([undefined, "", "  ", "PodInitializing", "ContainerCreating"])("allows progress and older daemons (%s)", (podReason) => {
+    expect(blockedStart(start({ podReason }))).toBeNull();
+    expect(podStateOf(start({ podReason }))).toBe("scheduling");
+  });
+
+  it("keeps the image pull title and badge stable across retries, then clears on recovery", () => {
+    const podMessage = "runtime: 403 Forbidden";
+    const title = "Can't pull the session image";
+    for (const podReason of ["ErrImagePull", "ImagePullBackOff", "ErrImagePull"]) {
+      const s = start({ podReason, podMessage, podReady: false });
+      expect(blockedStart(s)).toEqual({ title, message: podMessage });
+      expect(views([s])[0]).toMatchObject({ pod: "blocked", statusLine: title });
+    }
+    expect(blockedStart(start({ podMessage }))).toBeNull();
+    expect(blockedStart(start({ podReason: "ContainerCreating", podMessage }))).toBeNull();
+  });
+
+  it("names common errors and preserves unknown reasons even without details", () => {
+    expect(blockedStart(start({ podReason: "InvalidImageName" }))?.title).toBe("Invalid session image name");
+    expect(blockedStart(start({ podReason: "CreateContainerConfigError" }))?.title).toBe("Can't configure the session container");
+    expect(blockedStart(start({ podReason: "FutureError" }))?.title).toBe("FutureError");
+  });
+
+  it("ignores stale reasons and defers to the final lifecycle error", () => {
+    const podReason = "ErrImagePull";
+    for (const lifecycle of ["running", "paused", "archived", "errored"]) {
+      expect(blockedStart(start({ podReason, lifecycleState: lifecycle }, { lifecycle }))).toBeNull();
+    }
+    for (const fields of [{ podReady: true }, { podPaused: true }, { podStatus: "Paused" }, { runtimeType: "local" }]) {
+      expect(blockedStart(start({ podReason, ...fields }))).toBeNull();
+    }
+    expect(blockedStart(start({ podReason }, { archived: true }))).toBeNull();
+    const final = start({ podReason, lifecycleState: "errored", lifecycleStateError: "Timed out" }, { lifecycle: "errored" });
+    expect(lifecycleNotice(final.meta)).toEqual({ title: "Session failed", tone: "danger", text: "Timed out" });
+    expect(views([final])[0]).toMatchObject({ pod: "failed", statusLine: "Error: Timed out" });
   });
 });
 

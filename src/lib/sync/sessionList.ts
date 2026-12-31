@@ -10,7 +10,7 @@ import { sessionTodos } from "./todos";
 
 export type Runtime = "local" | "kubernetes";
 export type SessionGroup = "attention" | "active" | "recent" | "archived";
-export type PodState = "scheduling" | "ready" | "paused" | "failed";
+export type PodState = "scheduling" | "blocked" | "ready" | "paused" | "failed";
 
 export const GROUP_ORDER: readonly SessionGroup[] = ["attention", "active", "recent", "archived"];
 export const GROUP_LABEL: Record<SessionGroup, string> = {
@@ -123,11 +123,43 @@ export function projectOf(m: SessionMetadata): string {
   return repoSlug(m.repoUrl) || repoSlug(m.gitRemoteUrl) || displayPath(m);
 }
 
+function podPaused(m: SessionMetadata) {
+  return m.podPaused || m.podStatus?.toLowerCase() === "paused";
+}
+
+/** A retryable startup problem. Image pull retries alternate between two reasons. */
+export function blockedStart(s: SessionItem) {
+  const m = s.meta;
+  if (s.archived || s.lifecycle !== "starting" || m.lifecycleState !== "starting" ||
+      runtimeOf(m) !== "kubernetes" || podPaused(m) || m.podReady) return null;
+
+  const reason = m.podReason?.trim();
+  if (!reason || reason === "PodInitializing" || reason === "ContainerCreating") return null;
+  let title = reason;
+  switch (reason) {
+    case "ErrImagePull":
+    case "ImagePullBackOff":
+      title = "Can't pull the session image";
+      break;
+    case "InvalidImageName":
+      title = "Invalid session image name";
+      break;
+    case "CreateContainerConfigError":
+      title = "Can't configure the session container";
+      break;
+    case "CrashLoopBackOff":
+      title = "The session container keeps crashing";
+      break;
+  }
+  return { title, message: m.podMessage };
+}
+
 /** The Pod's display state, minus "archived" (that is the status). */
 export function podStateOf(s: SessionItem): PodState | undefined {
   const m = s.meta;
   if (runtimeOf(m) !== "kubernetes" || s.archived) return undefined;
-  if (m.podPaused || m.podStatus?.toLowerCase() === "paused") return "paused";
+  if (podPaused(m)) return "paused";
+  if (blockedStart(s)) return "blocked";
   const phase = m.podPhase?.toLowerCase() ?? "";
   const lc = s.lifecycle.toLowerCase();
   if (phase === "failed" || lc === "errored") return "failed";
@@ -251,6 +283,9 @@ export function deriveSessionSummary(
     return { statusLine: text, attention: { kind: "question", text, triageKey: turnKey }, gitDirty, gitAhead, waitingQuestion };
   }
   if (goal) return { statusLine: `Done — ${goal}`, gitDirty, gitAhead, waitingQuestion };
+
+  const blocked = blockedStart(s);
+  if (blocked) return { statusLine: blocked.title, gitDirty, gitAhead, waitingQuestion: false };
 
   const notice = s.archived ? null : lifecycleNotice(s.meta);
   if (notice) {
@@ -654,7 +689,8 @@ export function isMachineOnline(m: MachineItem, now: number): boolean {
 
 
 /** Status words for a session; a pending approval blocks the agent, so it outranks "thinking". */
-export function statusText(v: Pick<SessionView, "status" | "pending" | "attention">): string {
+export function statusText(v: Pick<SessionView, "status" | "pending" | "attention"> & { pod?: PodState | undefined }): string {
+  if (v.pod === "blocked" && !v.pending) return "Retrying";
   if (!v.pending || v.status === "archived") return STATUS_LABEL[v.status];
   return v.attention?.kind === "question" ? "Needs reply" : "Needs approval";
 }

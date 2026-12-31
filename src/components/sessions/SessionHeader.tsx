@@ -38,7 +38,7 @@ export function SessionHeader({ session, status, onFind, actions }: { session: S
           </button>
         ) : <div className={classes.headerTitle} title={v.title}>{v.title}</div>}
         <div className={classes.headerSub}>
-          <span className={classes.headerStatus} data-tone={approval ? "approval" : status}>
+          <span className={classes.headerStatus} data-tone={approval ? "approval" : v.pod === "blocked" ? "blocked" : status}>
             {statusText(v)}
           </span>
           {meta && <span className={classes.headerMeta}>{meta}</span>}

@@ -1,7 +1,7 @@
 // Mocked Happy server for Playwright: HTTP via page.route, socket.io via
 // page.routeWebSocket (engine.io v4 framing). Everything is encrypted with
 // a per-test account secret (legacy secretbox) like a real server would hold.
-import { expect, type Locator, type Page } from "@playwright/test";
+import { expect, type Locator, type Page, type WebSocketRoute } from "@playwright/test";
 import nacl from "tweetnacl";
 import { DEMO_IMAGE, demoAgentState, demoRecords, opsAgentState, opsRecords, opsTodos } from "../src/components/chat/fixtures";
 import { decodeBase64, encodeBase64 } from "../src/lib/crypto/base64";
@@ -192,7 +192,7 @@ export function createMock() {
   let socketAuth: unknown = null;
   /** While false the socket server is unreachable: open links drop, new ones are refused. */
   let socketUp = true;
-  const links = new Set<{ close(): Promise<void> }>();
+  const links = new Set<WebSocketRoute>();
 
   async function install(page: Page, opts: MockOptions = {}) {
     const seed = opts.folders === undefined ? MOCK_FOLDERS : opts.folders;
@@ -617,12 +617,20 @@ export function createMock() {
     }),
   };
 
+  function updateMetadata(id: string, meta: Record<string, unknown> & { lifecycleState: string }) {
+    const row = sessions.find((s) => s.id === id)!;
+    row.metadata = enc(meta);
+    row.lifecycleStateCleartext = meta.lifecycleState;
+    const metadata = { value: row.metadata, version: ++row.metadataVersion };
+    for (const ws of links) ws.send(`42${JSON.stringify(["update", { t: "update-session", id, metadata }])}`);
+  }
+
   async function setSocketUp(up: boolean) {
     socketUp = up;
     if (!up) await Promise.all([...links].map((l) => l.close()));
   }
 
-  return { install, bash: defaultRpc.bash!, sent, blobs, blobReads, state, rpcCalls, archives, approvals, socketAuth: () => socketAuth, setSocketUp, enc, dec, sessions, machines, messages, secret, kv, settings };
+  return { install, bash: defaultRpc.bash!, sent, blobs, blobReads, state, rpcCalls, archives, approvals, socketAuth: () => socketAuth, setSocketUp, updateMetadata, enc, dec, sessions, machines, messages, secret, kv, settings };
 }
 
 export function createMockWithReply(fullText: string) {

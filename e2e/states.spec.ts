@@ -41,6 +41,48 @@ for (const vp of VIEWPORTS) {
       await page.emulateMedia({ colorScheme: "light" });
     };
 
+    test("blocked Kubernetes start updates live and recovers", async ({ page, context }) => {
+      const mock = createMock();
+      const row = mock.sessions.find((s) => s.id === "s2")!;
+      const meta = { ...mock.dec(row.metadata) as object, lifecycleState: "starting", podReady: false, podPhase: "Pending" };
+      row.lifecycleStateCleartext = "starting";
+      row.metadata = mock.enc(meta);
+      await mock.install(page);
+      await linkAndOpen(page, mock);
+      const link = page.getByRole("link", { name: /^Build the web client,/ });
+      await expect(link).toContainText("Pod starting");
+      await link.click();
+      await expect(page.locator("header").getByText("Pod starting")).toBeVisible();
+
+      const podMessage = `happy-runtime: Back-off pulling image registry.example.org/engineering/runtime@sha256:${"abcdef01".repeat(8)}: 403 Forbidden\n<b>Access denied</b> **private**`;
+      mock.updateMetadata(row.id, { ...meta, podReason: "ErrImagePull", podMessage });
+      const alert = page.getByRole("alert").filter({ hasText: "Can't pull the session image" });
+      await expect(page.locator("header").getByText("Retrying")).toBeVisible();
+      await expect(alert).toContainText("Kubernetes is still retrying");
+      await expect(alert).toContainText(podMessage);
+      if (vp.name === "desktop") await expect(link).toContainText("Blocked");
+      expect(await alert.evaluate((el) => el.scrollWidth <= el.clientWidth && el.getBoundingClientRect().right <= innerWidth)).toBe(true);
+      await both(page, "blocked-start");
+      await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+      await alert.getByRole("button", { name: "Copy Pod error" }).click();
+      await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(podMessage);
+
+      const original = await alert.elementHandle();
+      mock.updateMetadata(row.id, { ...meta, podReason: "ImagePullBackOff", podMessage: "Retrying pull" });
+      await expect(alert).toContainText("Retrying pull");
+      expect(await original.evaluate((el) => el.isConnected)).toBe(true);
+      mock.updateMetadata(row.id, meta);
+      await expect(alert).toHaveCount(0);
+      await expect(page.locator("header").getByText("Pod starting")).toBeVisible();
+      if (vp.name === "desktop") await expect(link).toContainText("Pod starting");
+
+      mock.updateMetadata(row.id, { ...meta, podReason: "ErrImagePull", podMessage });
+      await expect(alert).toBeVisible();
+      mock.updateMetadata(row.id, { ...meta, podReason: "ErrImagePull", lifecycleState: "errored", lifecycleStateError: "Image pull timed out" });
+      await expect(alert).toHaveCount(0);
+      await expect(page.getByRole("alert").filter({ hasText: "Session failed" })).toContainText("Image pull timed out");
+    });
+
     test("offline banner appears, then says back online", async ({ page }) => {
       const violations = watchCsp(page);
       const mock = createMock();

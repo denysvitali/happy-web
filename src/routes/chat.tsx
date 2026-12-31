@@ -31,7 +31,8 @@ import { backgroundJobs, latestPlan, liveActivity, runningAgents, type RunningAg
 import { AgentsButton } from "@/components/chat/agents";
 import { useLink } from "@/components/shell/connection";
 import { sessionTodos } from "@/lib/sync/todos";
-import { agentOf, lifecycleNotice, type LifecycleNotice } from "@/lib/sync/sessionList";
+import { agentOf, blockedStart, lifecycleNotice, type LifecycleNotice } from "@/lib/sync/sessionList";
+import { CopyButton } from "@/ui/CopyButton";
 import { Callout } from "@/ui/Callout";
 import type { SessionItem } from "@/lib/sync/account";
 
@@ -118,6 +119,7 @@ const Messages = memo(function Messages({
   working,
   online,
   offline,
+  blocked,
   notice,
   find,
 }: {
@@ -128,6 +130,7 @@ const Messages = memo(function Messages({
   /** The session is up (its background jobs can still be running). */
   online: boolean;
   offline: boolean;
+  blocked: boolean;
   /** Why the daemon stopped/is restarting the session (`lifecycleStateError`). */
   notice: LifecycleNotice | null;
   find: Find | null;
@@ -402,7 +405,7 @@ const Messages = memo(function Messages({
               <span>{meta.error}</span>
             </div>
           )}
-          {!meta.loading && !meta.error && blocks.length === 0 && (
+          {!meta.loading && !meta.error && !blocked && blocks.length === 0 && (
             <div className={classes.emptyHint}>
               <EmptyState icon={<MessageSquare size={22} />} tone="gray" title="No messages yet" message="Say what you want done below; the agent's work shows up here." />
             </div>
@@ -579,6 +582,7 @@ export function ChatScreen() {
   // A stopped session's agents are not running, whatever their last row said.
   const agents = useMemo(() => (view && online ? runningAgents(view.blocks) : []), [view, online]);
   const offline = useLink(account) === "offline";
+  const problem = session && blockedStart(session);
   const notice = useMemo(() => (session ? lifecycleNotice(session.meta) : null), [session]);
   const history = useKept(useMemo(() => (view ? sentHistory(view.blocks) : []), [view]), sameItems);
   const starting = useStore(account.spawning).get(sessionId);
@@ -678,11 +682,20 @@ export function ChatScreen() {
       <Agents value={agents}>
         <Header session={session} status={status} onFind={onFind} actions={actions} />
       </Agents>
+      {problem && (
+        <div className={`${classes.column} ${classes.startProblem}`}>
+          <Callout tone="danger" title={problem.title}
+            action={problem.message && <CopyButton value={problem.message} label="Copy Pod error" />}>
+            Kubernetes is still retrying.
+            {problem.message && <div className={classes.podMessage} aria-live="off">{problem.message}</div>}
+          </Callout>
+        </div>
+      )}
       <ResendContext.Provider value={session.archived ? null : resend}>
         {store && view ? (
           <AgentSession.Provider value={session.id}>
             <ImageSession value={imageSession}>
-              <Messages store={store} view={view} onPermission={onPermission} working={status === "thinking"} online={online} offline={offline} notice={notice} find={find} />
+              <Messages store={store} view={view} onPermission={onPermission} working={status === "thinking"} online={online} offline={offline} blocked={!!problem} notice={problem ? null : notice} find={find} />
             </ImageSession>
           </AgentSession.Provider>
         ) : (
