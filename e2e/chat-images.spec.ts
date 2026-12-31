@@ -186,6 +186,23 @@ for (const [agent, flavor, model, id] of [
   });
 }
 
+test("OpenCode sessions take picture attachments", async ({ page }) => {
+  const mock = createMock();
+  const session = mock.sessions[0]!;
+  session.metadata = mock.enc({ ...(mock.dec(session.metadata) as object), flavor: "opencode", summary: { text: "OpenCode pictures" } });
+  await mock.install(page);
+  await linkAndOpen(page, mock);
+  await page.getByText("OpenCode pictures").first().click();
+
+  await expect(page.getByRole("button", { name: "Attach images" })).toBeVisible();
+  await page.locator('input[type="file"]').setInputFiles({ name: "pixel.png", mimeType: "image/png", buffer: TINY_PNG });
+  await page.getByRole("button", { name: "Send", exact: true }).click();
+
+  await expect.poll(() => mock.sent.length).toBe(1);
+  const sent = mock.sent[0]!.record as { content: { type: string }[] };
+  expect(sent.content.some((b) => b.type === "image")).toBe(true);
+});
+
 // Antigravity shows the model an image but returns an empty Read result; the
 // card fetches the file from the session instead.
 test("Antigravity image reads fetch the file from the session", async ({ page }) => {

@@ -20,7 +20,7 @@ const touchKeyboard = () => window.matchMedia("(pointer: coarse)").matches;
 
 /** Message capsule with image attachments and an optional toolbar
  * (permissions, model, context) above it. `canAttach` is false for agents
- * that only take text (Har, OpenCode). While a turn runs, Stop takes the
+ * that only take text (Har). While a turn runs, Stop takes the
  * send button's place until there is something to send. */
 export function Composer({
   draftKey,

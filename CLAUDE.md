@@ -277,6 +277,6 @@ The server wins; record its surprises in README.md ("Server quirks").
 - Perplexity (`perplexity` flavor; a computer needs its CLI and `perplexity login`, Kubernetes the Machine sheet's sign-in):
   happy-cli-go runs one `computer exec --json` per message, billed in the account's Computer credits. No MCP servers. Only Bypass is offered. The daemon lists models via `get-perplexity-models`. Switching forks the Perplexity thread with its history on the next message.
 - Image attachments: user content becomes a block array with base64
-  `image` blocks (≤1568px, ≤3.4 MB base64); Har/OpenCode are text-only.
+  `image` blocks (≤1568px, ≤3.4 MB base64); Har is text-only. OpenCode tells the model itself when it cannot read images.
   A message over the server's 2 MiB cap has its images written to `/tmp` in the session instead
   and only names the paths (`lib/sync/imageFiles.ts`); that needs a running session.

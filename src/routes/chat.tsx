@@ -493,9 +493,8 @@ const Messages = memo(function Messages({
   );
 });
 
-/** Agents whose input is text only (Antigravity takes
- * images over ACP since happy-cli-go 17e3bad). */
-const TEXT_ONLY = new Set(["har", "opencode"]);
+/** Agents whose input is text only. */
+const TEXT_ONLY = new Set(["har"]);
 
 /** Composer plus the model/permission/context toolbar; the switch rides on
  * the next message. */
