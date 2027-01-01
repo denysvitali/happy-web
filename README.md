@@ -66,8 +66,9 @@ exist. Images up to 64 MiB open in the same viewer as attachments.
 
 To load a file only when clicked, omit the leading `!` as in
 `[Preview the updated UI](sandbox:/tmp/view360.png)`. Links in agent replies
-open images in the viewer, preview plain text up to 1 MiB, and offer any file up
-to 8 GiB as a download.
+open images in the viewer, preview plain text and HTML up to 1 MiB, and offer
+any file up to 8 GiB as a download. Self-contained `.html` and `.htm` documents
+render in a sandbox with inline styles and scripts. External resources are blocked.
 
 For diagrams, use a fenced `mermaid` block. Happy renders it locally and keeps
 the source available to copy. If rendering fails, the source stays visible.

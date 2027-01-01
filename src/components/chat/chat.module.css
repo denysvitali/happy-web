@@ -586,6 +586,14 @@
   color: var(--happy-on-accent);
 }
 .check[data-checked] { background: var(--happy-accent); box-shadow: none; }
+.htmlPreview {
+  display: block;
+  width: 100%;
+  height: max(45dvh, 100dvh - 240px);
+  margin-top: 12px;
+  border: 0;
+  color-scheme: light;
+}
 .fileText { white-space: pre-wrap; overflow-wrap: anywhere; }
 .fileLink { background: none; border: 0; padding: 0; font: inherit; cursor: pointer; text-align: inherit; }
 .prose a, .prose .fileLink { color: var(--happy-accent); text-decoration: none; }

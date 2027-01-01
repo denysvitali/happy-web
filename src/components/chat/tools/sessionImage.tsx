@@ -68,7 +68,6 @@ function usePreview(files: ImageSession, path: string, replyKey?: string) {
       if (same) return same;
       const blob = await fetchAnyFile(rpc, path, size, signal);
       if (image) return { size, version, src: await dataUrl(new Blob([blob], { type: mime })) };
-      // Only render small UTF-8 files as plain text, never as HTML.
       const text = await blob.text();
       return text.includes("\0") || text.includes("\uFFFD") ? { size, version } : { size, version, text };
     },
@@ -126,6 +125,7 @@ function FilePreview({ files, path, replyKey, onClosed }: LinkProps & { files: I
   // Nothing until the check is back: never the old file.
   const { data, error } = query.isFetching ? { data: undefined, error: null } : query;
   const problem = error?.message ?? (!online && !data ? "File available while the session runs." : null);
+  const html = /\.html?$/i.test(name) ? data?.text : undefined;
   if (image && !problem && (!data || data.src)) {
     return (
       <Suspense fallback={null}>
@@ -134,7 +134,17 @@ function FilePreview({ files, path, replyKey, onClosed }: LinkProps & { files: I
     );
   }
   return (
-    <Modal opened={opened} onClose={modal.onClose} onExitTransitionEnd={onClosed} returnFocus={false} title={name} size="lg" centered>
+    <Modal
+      opened={opened}
+      onClose={modal.onClose}
+      onExitTransitionEnd={onClosed}
+      returnFocus={false}
+      title={name}
+      withCloseButton={!!html}
+      closeButtonProps={{ "aria-label": "Close preview" }}
+      size={html ? "100%" : "lg"}
+      centered
+    >
       {data && !problem ? (
         <>
           <Group gap="sm">
@@ -143,7 +153,14 @@ function FilePreview({ files, path, replyKey, onClosed }: LinkProps & { files: I
             </Button>
             <Text size="xs" c="dimmed">{formatSize(data.size)}</Text>
           </Group>
-          {data.text === undefined ? <p>Preview unavailable.</p> : <pre className={classes.fileText}>{data.text || "Empty file"}</pre>}
+          {html ? (
+            <iframe
+              className={classes.htmlPreview}
+              title={name}
+              src={`${import.meta.env.BASE_URL}html-preview.html`}
+              onLoad={(event) => event.currentTarget.contentWindow?.postMessage(html, location.origin)}
+            />
+          ) : data.text === undefined ? <p>Preview unavailable.</p> : <pre className={classes.fileText}>{data.text || "Empty file"}</pre>}
         </>
       ) : problem ?? "Loading file…"}
     </Modal>

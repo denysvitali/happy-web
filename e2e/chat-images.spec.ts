@@ -327,6 +327,42 @@ test("sandbox links open session files only on click", async ({ page }) => {
   await expect(dialog).toContainText("file not found");
 });
 
+test("HTML attachments render styled, interactive documents in an isolated frame", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const violations = watchCsp(page);
+  const html = `<!doctype html>
+    <style>body { font: 16px system-ui; padding: 12px } h1 { color: #156452; font-size: 24px }</style>
+    <h1>Layout review</h1><button>Next scene</button>
+    <script>
+      document.querySelector("button").onclick = () => {
+        document.querySelector("h1").textContent = "Scene 2";
+      };
+    </script>`;
+  const mock = createMockWithReply("[Review](sandbox:/tmp/review.HTML)");
+  await mock.install(page, {
+    rpc: {
+      bash: (p) => ({
+        success: true, stderr: "", exitCode: 0,
+        stdout: (p as { command: string }).command.includes("wc -c") ? `${html.length}\nversion\n` : btoa(html),
+      }),
+    },
+  });
+  await linkAndOpen(page, mock);
+  await page.goto("/#/s/s2");
+  await page.getByRole("button", { name: "Review", exact: true }).click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog.getByRole("button", { name: "Download file" })).toBeVisible();
+  const doc = dialog.frameLocator("iframe").frameLocator("iframe");
+  const heading = doc.getByRole("heading");
+  await expect(heading).toHaveCSS("color", "rgb(21, 100, 82)");
+  expect(await heading.evaluate(() => window.origin)).toBe("null");
+  await doc.getByRole("button").click();
+  await expect(heading).toHaveText("Scene 2");
+  await dialog.getByRole("button", { name: "Close preview" }).click();
+  await expect(dialog).toBeHidden();
+  expect(violations).toEqual([]);
+});
+
 test("reopening a file re-reads it only when its contents changed", async ({ page }) => {
   let text = "first run";
   let reads = 0;
