@@ -5,6 +5,7 @@ import { useAuth } from "@/app/auth";
 import { useStore } from "@/app/hooks";
 import type { OutgoingImage } from "@/lib/sync/chatStore";
 import { IconButton } from "@/ui/IconButton";
+import { IMAGE_ACCEPT, isImage } from "./attachments";
 import { getDraft, imageDraft, onPrefill, recall, setDraft } from "./draft";
 import { ImageStrip } from "./images";
 import { Tip } from "./tip";
@@ -86,7 +87,7 @@ export function Composer({
   }, [text]);
 
   const attach = async (files: Blob[]) => {
-    const picked = files.filter((f) => f.type.startsWith("image/"));
+    const picked = files.filter(isImage);
     if (!canAttach || picked.length === 0) return;
     const { skipped, failed } = await draft.add(picked);
     if (!ref.current) return;
@@ -139,7 +140,7 @@ export function Composer({
       notifications.show({ color: "orange", title: "That paste is too large", message: `${pasted.length.toLocaleString()} characters; keep it under ${MAX_PASTE.toLocaleString()}, or save it to a file the agent can read.` });
       return;
     }
-    const files = [...e.clipboardData.files].filter((f) => f.type.startsWith("image/"));
+    const files = [...e.clipboardData.files].filter(isImage);
     if (files.length === 0 || !canAttach) return;
     e.preventDefault();
     void attach(files);
@@ -185,7 +186,7 @@ export function Composer({
               <input
                 ref={fileRef}
                 type="file"
-                accept="image/*"
+                accept={IMAGE_ACCEPT}
                 multiple
                 hidden
                 onChange={(e) => {

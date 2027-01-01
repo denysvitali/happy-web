@@ -51,6 +51,7 @@ directly. Reading it leaves it in the queue until you answer or mark it done.
 On desktop, select a count on the overview to focus on that group. On a phone, tap
 the chat title to switch sessions. Unsent text and images stay in memory while you
 switch. Images are retained for up to five sessions and are cleared on reload.
+HEIC photos are converted to JPEG in the browser.
 
 Starting a local session shows other active sessions using the same directory on
 that machine, based on session metadata. Separate checkouts and Kubernetes pods

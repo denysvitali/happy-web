@@ -92,6 +92,8 @@ export default defineConfig(({ command }) => ({
   plugins: [react(), csp(command === "serve"), version(), boot(), terminalConnect()],
   html: command === "serve" ? { cspNonce: DEV_NONCE } : {},
   define: { __HAPPY_BUILD__: JSON.stringify(BUILD_ID) },
+  // Only a worker imports it, so the dev server would find it late and reload the page mid-attach.
+  optimizeDeps: { include: ["libheif-js/libheif-wasm/libheif.js"] },
   resolve: { alias: { "@": fileURLToPath(new URL("./src", import.meta.url)) } },
   build: {
     target: "es2022",

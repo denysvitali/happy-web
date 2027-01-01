@@ -55,6 +55,40 @@ test("attachments use the browser image decoder when createImageBitmap is unavai
   await expect(previews.last()).toHaveJSProperty("naturalHeight", 784);
 });
 
+// 2000x1000, a red to blue gradient with a green top left corner. Chromium cannot decode HEIC.
+const HEIC = Buffer.from(
+  "AAAAHGZ0eXBoZWljAAAAAG1pZjFoZWljbWlhZgAAAUBtZXRhAAAAAAAAACFoZGxyAAAAAAAAAABwaWN0AAAAAAAAAAAAAAAAAAAAAA5waXRtAAAAAAABAAAAImlsb2MAAAAAREAAAQABAAAAAAFkAAEAAAAAAAAEYwAAACNpaW5mAAAAAAABAAAAFWluZmUCAAAAAAEAAGh2YzEAAAAAwGlwcnAAAACiaXBjbwAAAHZodmNDAQNwAAAAAAAAAAAAePAA/P34+AAADwMgAAEAGEABDAH//wNwAAADAJAAAAMAAAMAeLoCQCEAAQApQgEBA3AAAAMAkAAAAwAAAwB4oAPogD6WW6kkprmwIAAAAwAgAAADACEiAAEAB0QBwXKwYkAAAAAUaXNwZQAAAAAAAAfQAAAD6AAAABBwaXhpAAAAAAMICAgAAAAWaXBtYQAAAAAAAAABAAEDgQKDAAAEa21kYXQAAARfKAGvGQgIbUVKTUI/rDEuLy4uLSssgPd8hTe07vmf/Nd2/53BXis/yxso86gHCF6EWdgwHEPiN8JAMS6J/a2wNJfLsK2i7SylXHFGUPMEOjOxm7pGKLQin5qXKOxBzejQOMnogKNrIAFOCkGKAAADAAADAAADAAADAAADAAADAAADAEskprc6gHqFaPIAdN9O3H3+4fK84wCRnYergdWcDmbwfcxgHcYn3I84kFrv8AAAAwAAAwAAAwAAAwAAAwAAAwAAAwAAAwBJQJMFqOAAAAMA9YpedwT/UH+QHFAZeGyEktRn+7+22ec+TSxowd079AdJ8Wk/u89E9AAAAwAAAwAAAwAAAwAAAwAAAwAAAwAAAwDMgIcAAAMAAAMCU5accboK/w5P/024BTqxBh2ZP/1P5l48C0+BqqacBXU8Yk4JbJybR9p6eYegAAADAAADAAADAAADAAADAAADAAADAAAgYAAAAwAAAwCHD/UIbZ9FVy8pj7tPHOYEIPc9Sc4Hs4bcvPs6D3VOb+gAAAMAAAMAAAMAAAMAAAMAAAMAAAMAAAMA22AAAAMAAAf2/4coCtPFzsCeoQC/6ifxi7pCgUKXUjiIjaMHROY0tnbAAAADAAADAAADAAADAAADAAADAAADAFR8feH990+NuP3C3xmLddG3YjbzBmhcX8DtOMkhBNN6oDKk7GQ3PhiwImIvb/mePQlBHFsrr2axklRpY86H6n9SbAH3HvPpun5HlGWH/sY/3+P0ALKtyvbZ4ynkITyGs6WvkKki071Svn4k8VatuSTcNigZVesMR7MKWEMmDTawh3hq6RFBIbGQnpAFrl92vUxy2e60OeHEPPSy557a3FRwqndwh/iZY4QbtT+T8IDuQo0W6Wjv/vjyB6NyCNAQI8gAAAMAAAMAAAMAAAMAAAMAAAMAAAMAAAMAAAMAAAkrgPg/OZC2uNHm48ycQ2wZMAAAAwAAAwAAAwAAAwAAAwAAAwAAAwAAAwAAAwAAAwI25PVV2538mO01usUPJiUBgAAAAwAAAwAAAwAAAwAAAwAAAwAAAwAAAwAAAwAAAwMi8sEyhSvgqe7PpfFTm8AAAAMAAAMAAAMAAAMAAAMAAAMAAAMAAAMAAAMAAAMA9oDdarsx5IXkcTikQk8GTkAAAAMAAAMAAAMAAAMAAAMAAAMAAAMAAAMAAAMAAAeIgPC59EEzoc8bzK0URPAAAAMAAAMAAAMAAAMAAAMAAAMAAAMAAAMAAAMAAAMBeKAwMlmSXgG7jEhpH/aAAAADAAADAAADAAADAAADAAADAAADAAADAAADAAAu5DWVCRd1Mr3GXqumDwAAAwAAAwAAAwAAAwAAAwAAAwAAAwAAAwAAAwAAAwCp+EVm7Js8h2ZxnAGCsoAAAAMAAAMAAAMAAAMAAAMAAAMAAAMAAAMAAAMAAAMAAAMAAAMAAAMAAAMAAAMAAAMAAAMAAAMAAAMAAAMAAAMAAAMAAAMAAARc",
+  "base64",
+);
+
+test("HEIC photos attach as JPEG, even without a type", async ({ page }) => {
+  const violations = watchCsp(page);
+  const mock = createMock();
+  await mock.install(page);
+  await linkAndOpen(page, mock);
+  await page.goto("/#/s/s2");
+  await page.locator('input[type="file"]').setInputFiles([
+    { name: "IMG_0001.HEIC", mimeType: "image/heic", buffer: HEIC },
+    { name: "IMG_0002.heic", mimeType: "application/octet-stream", buffer: HEIC },
+    { name: "broken.heic", mimeType: "image/heic", buffer: HEIC.subarray(0, 200) },
+  ]);
+  const previews = page.getByRole("button", { name: /^View image/ }).locator("img");
+  await expect(page.getByText("Could not read one image.")).toBeVisible({ timeout: 15_000 });
+  await expect(previews).toHaveCount(2);
+  await expect(previews.last()).toHaveAttribute("src", /^data:image\/jpeg;base64,/);
+  await expect(previews.last()).toHaveJSProperty("naturalWidth", 1568);
+  await expect(previews.last()).toHaveJSProperty("naturalHeight", 784);
+  const corner = await previews.last().evaluate((img: HTMLImageElement) => {
+    const ctx = document.createElement("canvas").getContext("2d")!;
+    ctx.drawImage(img, 0, 0);
+    return [...ctx.getImageData(50, 50, 1, 1).data];
+  });
+  expect(corner[1]).toBeGreaterThan(200);
+  expect(corner[0]).toBeLessThan(60);
+  expect(corner[2]).toBeLessThan(60);
+  expect(violations).toEqual([]);
+});
+
 test("image drafts stay with their session and clear on send", async ({ page }) => {
   const mock = createMock();
   await mock.install(page);

@@ -1,5 +1,6 @@
 // Picked/pasted/dropped files into Anthropic base64 image blocks, within the
 // limits below (the server's JSON cap is the binding one).
+import { decodeHeic, isHeif } from "./heic";
 
 /** Long edge after downscaling: the API's sweet spot. */
 const MAX_DIMENSION = 1568;
@@ -30,21 +31,32 @@ const toBase64 = (blob: Blob) =>
 const encode = (canvas: HTMLCanvasElement, mime: string, quality?: number) =>
   new Promise<Blob>((resolve, reject) => canvas.toBlob((b) => (b ? resolve(b) : reject(new Error("could not encode the image"))), mime, quality));
 
+/** What the composer takes. Many systems give HEIC files no type, only a name. */
+export const isImage = (file: Blob): boolean => file.type.startsWith("image/") || (file instanceof File && /\.hei[cf]$/i.test(file.name));
+/** The file picker's filter, matching `isImage`. */
+export const IMAGE_ACCEPT = "image/*,.heic,.heif";
+
 /** Downscales to MAX_DIMENSION and re-encodes as JPEG until it fits;
  * small PNG/JPEG files are sent untouched. */
 export async function prepareImage(file: Blob): Promise<Attachment> {
-  if (!file.type.startsWith("image/")) throw new Error("Only images can be attached");
+  if (!isImage(file)) throw new Error("Only images can be attached");
   // Use the same decoder as the preview. Some browsers can display
   // images that createImageBitmap cannot decode.
   const image = new Image();
   const url = URL.createObjectURL(file);
+  let heic: ImageBitmap | undefined;
   try {
     image.src = url;
-    await image.decode();
-    const { naturalWidth: width, naturalHeight: height } = image;
+    try {
+      await image.decode();
+    } catch (e) {
+      if (!(await isHeif(file))) throw e;
+      heic = await decodeHeic(file);
+    }
+    const { width, height } = heic ?? { width: image.naturalWidth, height: image.naturalHeight };
     if (!width || !height) throw new Error("Image has no dimensions");
     const scale = Math.min(1, MAX_DIMENSION / Math.max(width, height));
-    if (scale === 1 && SEND_AS_IS.has(file.type) && file.size * 1.37 < MAX_IMAGE_BASE64) {
+    if (!heic && scale === 1 && SEND_AS_IS.has(file.type) && file.size * 1.37 < MAX_IMAGE_BASE64) {
       const data = await toBase64(file);
       const mime = file.type as Attachment["mime"];
       return { url: `data:${mime};base64,${data}`, mime, data, width, height };
@@ -56,7 +68,7 @@ export async function prepareImage(file: Blob): Promise<Attachment> {
     if (!ctx) throw new Error("could not process the image");
     ctx.fillStyle = "#fff"; // JPEG has no alpha: flatten onto white
     ctx.fillRect(0, 0, canvas.width, canvas.height);
-    ctx.drawImage(image, 0, 0, canvas.width, canvas.height);
+    ctx.drawImage(heic ?? image, 0, 0, canvas.width, canvas.height);
     for (let q = 0.88; ; q -= 0.12) {
       const data = await toBase64(await encode(canvas, "image/jpeg", q));
       if (data.length <= MAX_IMAGE_BASE64 || q < 0.4) {
@@ -65,6 +77,7 @@ export async function prepareImage(file: Blob): Promise<Attachment> {
       }
     }
   } finally {
+    heic?.close();
     URL.revokeObjectURL(url);
   }
 }
