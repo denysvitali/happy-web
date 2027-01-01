@@ -294,6 +294,13 @@ describe("buildSpawnRequest", () => {
     expect(r).toMatchObject({ spawnBackend: "", permissionMode: "yolo", model: "gpt-5.5", environmentVariables: {} });
   });
 
+  it("asks for introspection only on Kubernetes and only when chosen", () => {
+    const o = { machineId: "m", agent: "claude", directory: "/w", repoUrl: "acme/web" };
+    expect(buildSpawnRequest({ ...o, backend: "kubernetes", introspection: true }, "c1").introspection).toBe(true);
+    expect(buildSpawnRequest({ ...o, backend: "kubernetes", introspection: false }, "c1")).not.toHaveProperty("introspection");
+    expect(buildSpawnRequest({ ...o, backend: "local", introspection: true }, "c1")).not.toHaveProperty("introspection");
+  });
+
   it("builds a Kubernetes request with repos and MCP servers", () => {
     const r = buildSpawnRequest(
       {

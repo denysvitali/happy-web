@@ -62,7 +62,7 @@ export function createMock() {
 
   const machines = [
     { id: "m-laptop", meta: { host: "laptop", displayName: "denys@laptop", homeDir: "/home/denys", platform: "darwin", happyCliVersion: "0.42.0", spawnBackends: ["local"] } },
-    { id: "m-k8s", meta: { host: "happy-daemon", displayName: "happy-daemon (k8s)", homeDir: "/root", spawnBackends: ["local", "kubernetes"], defaultSpawnBackend: "kubernetes", kubernetesCheckoutBaseDir: "/workspace" } },
+    { id: "m-k8s", meta: { host: "happy-daemon", displayName: "happy-daemon (k8s)", homeDir: "/root", spawnBackends: ["local", "kubernetes"], defaultSpawnBackend: "kubernetes", kubernetesCheckoutBaseDir: "/workspace", introspection: true } },
   ].map((m) => ({
     id: m.id,
     seq: 1,

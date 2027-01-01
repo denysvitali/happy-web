@@ -123,6 +123,8 @@ function NewSessionForm({ account, opts, onSpawned, onCancel }: { account: Accou
   const [extraRepos, setExtraRepos] = useState<string[]>([]);
   const [extraRejected, setExtraRejected] = useState<string[]>([]);
   const [mcp, setMcp] = useState<string[]>([...MCP_SERVERS]);
+  // Asked for each session, never remembered.
+  const [introspection, setIntrospection] = useState(false);
   const repoOptions = useMemo(() => repoSuggestions(sessions), [sessions]);
   const repo = parseRepo(repoInput);
   const remembered = repo ? prefs.branches?.[repo.key] : undefined;
@@ -205,6 +207,7 @@ function NewSessionForm({ account, opts, onSpawned, onCancel }: { account: Accou
   }
 
   const isK8s = mode === "kubernetes";
+  const takesMcp = agent !== "perplexity";
   const localDir = resolveHome(directory, machine.meta.homeDir);
   const branchMissing = branchTyped !== null && lookup.refExists === false;
   // An empty branch is fine: the daemon then clones the default branch.
@@ -241,6 +244,7 @@ function NewSessionForm({ account, opts, onSpawned, onCancel }: { account: Accou
         repoRef: isK8s ? branch.branch : undefined,
         additionalRepos: isK8s ? extraRepos : undefined,
         mcpServers: isK8s ? mcpSelection(mcp) : undefined,
+        introspection: introspection && takesMcp && !!machine.meta.introspection,
         permissionMode: permission,
         model: model.trim() || profileModel,
         profile,
@@ -346,7 +350,7 @@ function NewSessionForm({ account, opts, onSpawned, onCancel }: { account: Accou
     </FormRow>
   );
   const modelSummary = listedChoices.find((c) => c.value === model)?.label ?? model.trim();
-  const advancedSummary = [profile?.name, permission !== defaultPermissionMode(agent) && MODE_LABELS[permission], agent !== "codex" && modelSummary].filter(Boolean).join(", ");
+  const advancedSummary = [profile?.name, isK8s && takesMcp && machine.meta.introspection && introspection && "Introspection", permission !== defaultPermissionMode(agent) && MODE_LABELS[permission], agent !== "codex" && modelSummary].filter(Boolean).join(", ");
   const progress = slow ? "Still going: cold image pulls and new volumes can take a few minutes." : "Creating the Pod and cloning the repository.";
 
   return (
@@ -374,7 +378,9 @@ function NewSessionForm({ account, opts, onSpawned, onCancel }: { account: Accou
             extraRejected={extraRejected}
             mcp={mcp}
             onMcp={setMcp}
-            tools={advanced && agent !== "perplexity"}
+            tools={advanced && takesMcp}
+            introspection={introspection}
+            onIntrospection={setIntrospection}
           />
         ) : (
           <LocalFields sessions={sessions} machines={locals} machine={machine} onMachine={setLocalId} folders={folders} directory={directory} onDirectory={setDirectory} />

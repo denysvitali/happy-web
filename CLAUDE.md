@@ -151,6 +151,9 @@ The server wins; record its surprises in README.md ("Server quirks").
 - New session: right-click a project header (local dirs) → "New session in this directory…"
   opens the modal preselected to that directory. MCP options live under Advanced (Kubernetes
   mode); Bypass is the default permission mode for every agent (other modes are switchable).
+- New session "Introspection" (Advanced, Kubernetes; only where the machine's metadata says `introspection`): the
+  agent may read the user's other sessions (happy-cli-go `docs/operations/introspection.md`). Off and not remembered;
+  restores leave the field out, which keeps the daemon's grant.
 - Session folders: one E2E-encrypted KV doc shared with agents
   (happy-cli-go `docs/operations/session-folders.md`). `src/lib/sync/folders.ts`
   holds the pure model, `folderSync.ts` the optimistic, version-checked sync,

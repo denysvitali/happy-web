@@ -1,5 +1,5 @@
 import { Anchor, Autocomplete, Loader, Select, Switch, TagsInput, type OptionsFilter } from "@mantine/core";
-import { Activity, FolderGit2, GitBranch, ScrollText, Server, Workflow } from "lucide-react";
+import { Activity, FolderGit2, GitBranch, History, ScrollText, Server, Workflow } from "lucide-react";
 import { useId, useMemo, type ReactNode } from "react";
 import type { MachineItem } from "@/lib/sync/account";
 import { machineName } from "@/lib/sync/decode";
@@ -44,6 +44,8 @@ export function KubernetesFields(p: {
   onMcp: (v: string[]) => void;
   /** Show the MCP "Tools" section: Advanced is open and the agent takes MCP servers. */
   tools: boolean;
+  introspection: boolean;
+  onIntrospection: (v: boolean) => void;
 }) {
   const uid = useId();
   const reply = p.lookup.reply;
@@ -201,6 +203,27 @@ export function KubernetesFields(p: {
               </FormRow>
             );
           })}
+        </FormSection>
+      )}
+      {p.tools && p.machine.meta.introspection && (
+        <FormSection
+          title="Permissions"
+          footer="The agent can search and read your other sessions on this machine, to find out what failed and why. It can't change them. What it reads goes to its model provider."
+        >
+          <FormRow
+            trailing
+            labelFor={`${uid}-introspection`}
+            label={
+              <>
+                <span className={classes.toolIcon} data-tone="gray" aria-hidden>
+                  <History size={15} strokeWidth={2} />
+                </span>
+                Introspection
+              </>
+            }
+          >
+            <Switch id={`${uid}-introspection`} checked={p.introspection} onChange={(e) => p.onIntrospection(e.currentTarget.checked)} />
+          </FormRow>
         </FormSection>
       )}
     </>

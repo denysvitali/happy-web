@@ -327,6 +327,8 @@ export interface SpawnOptions {
   additionalRepos?: readonly string[] | undefined;
   /** undefined: every available server (daemon decides); [] means none. */
   mcpServers?: readonly string[] | undefined;
+  /** Let the agent read the user's other sessions (Kubernetes only). */
+  introspection?: boolean | undefined;
   permissionMode?: string | undefined;
   model?: string | undefined;
   /** Claude/Codex provider profile; undefined is the account login. */
@@ -357,7 +359,9 @@ export type SpawnRequestInit = Pick<
   | "additionalRepos"
   | "mcpServers"
   | "mcpServersSet"
->;
+> &
+  // Left out, a restore keeps what the session was given.
+  Partial<Pick<SpawnHappySessionRequest, "introspection">>;
 
 export function newSessionId(): string {
   return `c${Array.from(crypto.getRandomValues(new Uint8Array(12)), (b) => b.toString(16).padStart(2, "0")).join("")}`;
@@ -407,6 +411,7 @@ export function buildSpawnRequest(o: SpawnOptions, sessionId: string): SpawnRequ
     additionalRepos: additional,
     mcpServers: mcp ? [...mcp] : [],
     mcpServersSet: mcp !== undefined,
+    ...(k8s && o.introspection ? { introspection: true } : {}),
   };
 }
 

@@ -4,10 +4,10 @@ version: v2
 clean: true
 inputs:
   - git_repo: https://github.com/denysvitali/happy-cli-go.git
-    ref: ef554fa9b7335fee60b1368e33730fcfdc608bc4
+    ref: 61357c56d04fab8b01818c7f14e4eb60ac62b2ce
     subdir: proto/server/v1
   - git_repo: https://github.com/denysvitali/happy-cli-go.git
-    ref: ef554fa9b7335fee60b1368e33730fcfdc608bc4
+    ref: 61357c56d04fab8b01818c7f14e4eb60ac62b2ce
     subdir: proto/rpc/v1
 plugins:
   - local: protoc-gen-es

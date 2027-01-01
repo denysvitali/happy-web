@@ -332,6 +332,11 @@ for (const vp of VIEWPORTS) {
       await page.waitForTimeout(300);
       await shot(page, "07b-new-session-advanced");
 
+      await dialog.getByText("Introspection", { exact: true }).click();
+      await dialog.getByText(/find out what failed and why/).scrollIntoViewIfNeeded();
+      await page.waitForTimeout(300);
+      await shot(page, "07d-new-session-introspection");
+
       await page.emulateMedia({ colorScheme: "dark" });
       await page.waitForTimeout(200);
       await shot(page, "07c-new-session-advanced-dark");

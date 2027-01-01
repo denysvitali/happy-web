@@ -101,6 +101,26 @@ test("switching provider restarts the session on the new profile", async ({ page
   expect(violations).toEqual([]);
 });
 
+test("introspection is off until chosen, and only offered by machines that support it", async ({ page }) => {
+  const mock = createMock();
+  await mock.install(page);
+  await linkAndOpen(page, mock);
+  await page.getByRole("button", { name: "New session" }).first().click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByRole("button", { name: "Advanced" }).click();
+  const toggle = dialog.getByRole("switch", { name: "Introspection" });
+  await expect(toggle).toHaveCount(0); // the local machine
+  await dialog.getByRole("radio", { name: /Kubernetes/ }).click();
+  await dialog.getByRole("combobox", { name: "Repository" }).fill("acme/happy-web");
+  await expect(toggle).not.toBeChecked();
+  // The switch itself is visually hidden; its label is what people press.
+  await dialog.getByText("Introspection", { exact: true }).click();
+  await expect(toggle).toBeChecked();
+  await dialog.getByRole("button", { name: "Start in Kubernetes" }).click();
+  await expect.poll(() => mock.rpcCalls.filter((c) => c.method === "m-k8s:spawn-happy-session").length).toBe(1);
+  expect(mock.rpcCalls.find((c) => c.method === "m-k8s:spawn-happy-session")!.params).toMatchObject({ introspection: true });
+});
+
 test("new session sends the chosen provider", async ({ page }) => {
   const mock = createMock();
   await mock.install(page);

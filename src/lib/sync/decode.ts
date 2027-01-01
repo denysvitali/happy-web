@@ -116,6 +116,8 @@ export const machineMetadata = z.catch(
     defaultSpawnBackend: str,
     spawnBackends: z.catch(z.optional(z.array(z.string())), undefined),
     kubernetesCheckoutBaseDir: str,
+    /** Its Kubernetes sessions can be allowed to read the user's other sessions. */
+    introspection: z.catch(z.optional(z.boolean()), undefined),
   }),
   {},
 );
