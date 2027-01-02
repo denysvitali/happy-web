@@ -31,6 +31,7 @@ import { backgroundJobs, latestPlan, liveActivity, runningAgents, type RunningAg
 import { AgentsButton } from "@/components/chat/agents";
 import { useLink } from "@/components/shell/connection";
 import { sessionTodos } from "@/lib/sync/todos";
+import { continuesOnLimitReset, limitResetLabel, pendingLimitReset } from "@/lib/sync/limitResume";
 import { agentOf, blockedStart, lifecycleNotice, type LifecycleNotice } from "@/lib/sync/sessionList";
 import { CopyButton } from "@/ui/CopyButton";
 import { Callout } from "@/ui/Callout";
@@ -121,6 +122,7 @@ const Messages = memo(function Messages({
   offline,
   blocked,
   notice,
+  limit,
   find,
 }: {
   store: ChatStore;
@@ -133,6 +135,8 @@ const Messages = memo(function Messages({
   blocked: boolean;
   /** Why the daemon stopped/is restarting the session (`lifecycleStateError`). */
   notice: LifecycleNotice | null;
+  /** The usage limit that stopped the last turn, until it resets. */
+  limit: LifecycleNotice | null;
   find: Find | null;
 }) {
   const meta = useStore(store.meta);
@@ -445,6 +449,11 @@ const Messages = memo(function Messages({
               {notice.text}
             </Callout>
           )}
+          {limit && (
+            <Callout tone={limit.tone} title={limit.title}>
+              {limit.text}
+            </Callout>
+          )}
         </div>
       </div>
       {(find || offline || meta.unconfirmed) && (
@@ -583,6 +592,18 @@ export function ChatScreen() {
   const offline = useLink(account) === "offline";
   const problem = session && blockedStart(session);
   const notice = useMemo(() => (session ? lifecycleNotice(session.meta) : null), [session]);
+  // `listed`, not `session`: a newer message, which the kept row ignores, ends the wait.
+  const resetAt = listed && status !== "thinking" ? pendingLimitReset(listed, now) : undefined;
+  const resetTitle = resetAt === undefined ? undefined : limitResetLabel(resetAt, now);
+  const { data: root } = useSession(session?.meta.rootSessionId || sessionId);
+  const continues = !!session && continuesOnLimitReset(session.meta, root?.meta);
+  const limit = useMemo<LifecycleNotice | null>(
+    () =>
+      resetTitle === undefined
+        ? null
+        : { tone: "info", title: resetTitle, text: continues ? "The session continues on its own then." : "To continue automatically, turn on “After limit reset…” in the session menu." },
+    [resetTitle, continues],
+  );
   const history = useKept(useMemo(() => (view ? sentHistory(view.blocks) : []), [view]), sameItems);
   const starting = useStore(account.spawning).get(sessionId);
   // The list is a cache that refreshes on socket events: ask the server
@@ -694,7 +715,7 @@ export function ChatScreen() {
         {store && view ? (
           <AgentSession.Provider value={session.id}>
             <ImageSession value={imageSession}>
-              <Messages store={store} view={view} onPermission={onPermission} working={status === "thinking"} online={online} offline={offline} blocked={!!problem} notice={problem ? null : notice} find={find} />
+              <Messages store={store} view={view} onPermission={onPermission} working={status === "thinking"} online={online} offline={offline} blocked={!!problem} notice={problem ? null : notice} limit={problem ? null : limit} find={find} />
             </ImageSession>
           </AgentSession.Provider>
         ) : (

@@ -244,6 +244,32 @@ test("machine: a session continues after restart with a message", async ({ page 
   await expect(dialog.getByRole("textbox", { name: "Message" })).toHaveValue("run the test suite");
 });
 
+test("machine: a session continues when its usage limit resets", async ({ page }) => {
+  const mock = createMock();
+  const row = mock.sessions.find((s) => s.id === "s2")!;
+  const meta = mock.dec(row.metadata) as object;
+  row.metadata = mock.enc({ ...meta, lastTurn: { text: "You've hit your usage limit.", updatedAt: Date.now(), limitResetsAt: Date.now() + 2 * 60 * 60_000 } });
+  await mock.install(page);
+  await linkAndOpen(page, mock);
+  await page.goto("/#/s/s2");
+  const main = page.getByRole("main");
+  await expect(page.getByRole("navigation", { name: "Sessions" }).getByText(/^Limit resets at /)).toBeVisible();
+  await expect(main.getByText(/^Limit resets at /)).toBeVisible();
+  await expect(main.getByText(/^To continue automatically/)).toBeVisible();
+  const menu = page.locator("header").getByRole("button", { name: "Session actions" });
+  await menu.click();
+  await page.getByRole("menuitem", { name: "After limit reset…" }).click();
+  const dialog = page.getByRole("dialog", { name: "Continue when the usage limit resets" });
+  await expect(dialog.getByText(/uses your quota while you're away, and also covers the sessions this one starts/)).toBeVisible();
+  await dialog.getByRole("switch").check({ force: true });
+  await dialog.getByRole("button", { name: "Save" }).click();
+  await expect(page.getByText("Will continue when the limit resets")).toBeVisible();
+  expect(mock.rpcCalls.find((c) => c.method === "m-k8s:session-limit-resume-set")?.params).toEqual({ sessionId: "s2", enabled: true });
+  await expect(main.getByText("The session continues on its own then.")).toBeVisible();
+  await menu.click();
+  await expect(page.getByRole("menuitem", { name: /After limit reset… On/ })).toBeVisible();
+});
+
 test("recovery: a forgotten browser gets back in with its recovery key", async ({ page }) => {
   const violations = watchCsp(page);
   const mock = createMock();

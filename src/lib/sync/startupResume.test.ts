@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { parseStartupResumeReply, startupResume } from "./startupResume";
+import { parseSessionOptionReply, startupResume } from "./startupResume";
 
 describe("startupResume", () => {
   it("is off without the flag", () => {
@@ -15,12 +15,12 @@ describe("startupResume", () => {
   });
 });
 
-describe("parseStartupResumeReply", () => {
+describe("parseSessionOptionReply", () => {
   it("accepts ok replies", () => {
-    expect(parseStartupResumeReply({ ok: true, enabled: true, message: "continue", metadataVersion: 7 })).toEqual({ message: "continue", metadataVersion: 7 });
+    expect(parseSessionOptionReply({ ok: true, enabled: true, message: "continue", metadataVersion: 7 })).toEqual({ message: "continue", metadataVersion: 7 });
   });
   it("throws the daemon's error", () => {
-    expect(() => parseStartupResumeReply({ error: "session x does not belong to this machine" })).toThrow("does not belong");
-    expect(() => parseStartupResumeReply(null)).toThrow();
+    expect(() => parseSessionOptionReply({ error: "session x does not belong to this machine" })).toThrow("does not belong");
+    expect(() => parseSessionOptionReply(null)).toThrow();
   });
 });

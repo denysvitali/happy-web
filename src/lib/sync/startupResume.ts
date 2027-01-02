@@ -31,8 +31,8 @@ const reply = z.object({
   error: z.catch(z.string(), ""),
 });
 
-/** Parses the RPC reply; throws its error (or a generic one). */
-export function parseStartupResumeReply(raw: unknown): { message: string; metadataVersion?: number | undefined } {
+/** Parses the reply of the RPCs that set a session option (this one, limitResume.ts); throws its error (or a generic one). */
+export function parseSessionOptionReply(raw: unknown): { message: string; metadataVersion?: number | undefined } {
   const r = reply.safeParse(raw);
   if (!r.success || !r.data.ok) throw new Error((r.success && r.data.error) || "the daemon did not accept the change");
   return { message: r.data.message, metadataVersion: r.data.metadataVersion };

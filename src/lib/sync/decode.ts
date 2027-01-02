@@ -72,6 +72,8 @@ export const sessionMetadata = z.catch(
           gitAhead: num,
           source: str,
           updatedAt: num,
+          // When the usage limit that ended the turn resets (ms).
+          limitResetsAt: num,
         }),
       ),
       undefined,
@@ -79,6 +81,8 @@ export const sessionMetadata = z.catch(
     // "Continue after restart" opt-in, see startupResume.ts.
     resumeOnDaemonStart: z.catch(z.optional(z.boolean()), undefined),
     resumeOnDaemonStartMessage: str,
+    // "Continue when the usage limit resets" opt-in, see limitResume.ts.
+    continueOnLimitReset: z.catch(z.optional(z.boolean()), undefined),
   }),
   {},
 );

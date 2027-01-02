@@ -471,6 +471,7 @@ export function createMock() {
       const { enabled, message } = p as { enabled: boolean; message: string };
       return { ok: true, enabled, message: enabled ? message.trim() || "continue" : "", metadataVersion: 1 };
     },
+    "session-limit-resume-set": (p) => ({ ok: true, enabled: (p as { enabled: boolean }).enabled, metadataVersion: 1 }),
     "spawn-happy-session": (p) => {
       const req = p as { sessionId?: string; directory?: string; isRestore?: boolean; profileId?: string; model?: string };
       // A restore replaces the process; the daemon records the new routing.

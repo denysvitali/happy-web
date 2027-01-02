@@ -254,6 +254,9 @@ The server wins; record its surprises in README.md ("Server quirks").
 - Session menu "After restart…" (`lib/sync/startupResume.ts`): the per-session opt-in to be
   respawned with a message after a daemon restart/reboot. The owning daemon writes it
   (machine RPC `session-startup-resume-set`), never the client; the daemon's legacy todo marker reads as off.
+  "After limit reset…" (`limitResume.ts`, `session-limit-resume-set`) is its sibling: continue once the usage limit
+  resets, also for the sessions it started (`rootSessionId`). "Limit resets at …" (`lastTurn.limitResetsAt`) shows in
+  the chat and the list until then, or until the session moves on.
 - Claude sign-in card (`lib/sync/signIn.ts`, `chat/signin.tsx`): a Kubernetes Claude session
   whose login is missing/rejected posts a row with `claudeLogin` (happy-cli-go `claude_auth_gate.go`);
   it renders as a card (claude.ai/claude.com/anthropic.com links only) whose code goes to the

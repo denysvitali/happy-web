@@ -1,5 +1,5 @@
 import { Menu, Text } from "@mantine/core";
-import { Archive, ArchiveRestore, CircleCheck, Copy, Ellipsis, FolderInput, FolderOpen, FolderTree, GitCompare, Pencil, RotateCw, Server, Square, Trash2 } from "lucide-react";
+import { Archive, ArchiveRestore, CircleCheck, Copy, Ellipsis, FolderInput, FolderOpen, FolderTree, GitCompare, Hourglass, Pencil, RotateCw, Server, Square, Trash2 } from "lucide-react";
 import { useNavigate } from "@tanstack/react-router";
 import type { HTMLAttributes, ReactElement } from "react";
 import { useAccount } from "@/app/auth";
@@ -8,6 +8,7 @@ import { openMachine } from "@/components/account/open";
 import type { SessionItem } from "@/lib/sync/account";
 import { sessionTitle } from "@/lib/sync/decode";
 import { canBrowseFiles } from "@/lib/sync/files";
+import { continuesOnLimitReset } from "@/lib/sync/limitResume";
 import { isLiveSession as isLive } from "@/lib/sync/sessionList";
 import { startupResume } from "@/lib/sync/startupResume";
 import { IconButton } from "@/ui/IconButton";
@@ -78,6 +79,15 @@ function SessionMenuItems({ session: s, onSelect, onArchive }: Pick<Props, "sess
           onClick={() => a.startupResume(s)}
         >
           After restart…
+        </Menu.Item>
+      )}
+      {s.meta.machineId && !s.undecryptable && (
+        <Menu.Item
+          leftSection={<Hourglass size={14} />}
+          rightSection={continuesOnLimitReset(s.meta) ? <Text size="xs" c="dimmed">On</Text> : undefined}
+          onClick={() => a.limitResume(s)}
+        >
+          After limit reset…
         </Menu.Item>
       )}
       {s.meta.machineId && (

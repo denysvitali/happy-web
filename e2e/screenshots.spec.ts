@@ -50,6 +50,33 @@ for (const vp of VIEWPORTS) {
       await shot(page, "linked-file-dark");
     });
 
+    test("usage limit", async ({ page }) => {
+      const violations = watchCsp(page);
+      const mock = createMockWithReply("You've hit your usage limit.");
+      const row = mock.sessions.find((s) => s.id === "s2")!;
+      const meta = mock.dec(row.metadata) as object;
+      row.metadata = mock.enc({ ...meta, lastTurn: { text: "You've hit your usage limit.", updatedAt: Date.now(), limitResetsAt: Date.now() + 2 * 60 * 60_000 } });
+      await mock.install(page);
+      await linkAndOpen(page, mock);
+      const both = async (name: string) => {
+        for (const scheme of ["light", "dark"] as const) {
+          await page.emulateMedia({ colorScheme: scheme });
+          await expect(page.locator("html")).toHaveAttribute("data-mantine-color-scheme", scheme);
+          await page.screenshot({ path: `screenshots/${vp.name}-limit-${name}${scheme === "dark" ? "-dark" : ""}.png`, animations: "disabled" });
+        }
+      };
+      await expect(page.getByRole("navigation", { name: "Sessions" }).getByText(/^Limit resets at /)).toBeVisible();
+      if (vp.name === "mobile") await both("list");
+      await page.goto("/#/s/s2");
+      await expect(page.getByRole("main").getByText(/^Limit resets at /)).toBeVisible();
+      await both("chat");
+      await page.getByRole("main").getByRole("button", { name: "Session actions" }).click();
+      await page.getByRole("menuitem", { name: "After limit reset…" }).click();
+      await expect(page.getByRole("dialog").getByRole("switch")).toBeVisible();
+      await both("form");
+      expect(violations).toEqual([]);
+    });
+
     test("Daybreak access", async ({ page }) => {
       const violations = watchCsp(page);
       const mock = createMock();

@@ -13,6 +13,8 @@ import { sessionTitle } from "@/lib/sync/decode";
 import { fleetState, startedBy } from "@/lib/sync/fleet";
 import { isLiveSession as isLive, type SessionView } from "@/lib/sync/sessionList";
 import { showUndo } from "@/ui/undoToast";
+import { continuesOnLimitReset } from "@/lib/sync/limitResume";
+import { isUnsupported } from "@/lib/sync/machineUpdates";
 import { startupResume } from "@/lib/sync/startupResume";
 import { RenameForm } from "./RenameForm";
 
@@ -52,6 +54,8 @@ export interface SessionActions {
   rename(s: SessionItem): void;
   /** "Continue after restart" opt-in (startupResume.ts); needs the session's machine. */
   startupResume(s: SessionItem): void;
+  /** "Continue when the usage limit resets" opt-in (limitResume.ts); needs the session's machine. */
+  limitResume(s: SessionItem): void;
   stop(s: SessionItem): void;
   archive(s: SessionItem): void;
   /** Swipe-to-archive: no confirm (the gesture is deliberate), Undo in the toast instead. */
@@ -160,6 +164,31 @@ function createActions(account: Account, isViewing: (id: string) => boolean, goH
                 void account.setStartupResume(machineId, s.id, enabled, message).then(
                   () => notifications.show({ message: enabled ? "Will continue after restart" : "Won't continue after restart", autoClose: 2000 }),
                   (e: unknown) => fail("Couldn't change restart behaviour", e),
+                );
+              }}
+            />
+          ),
+        }),
+      );
+    },
+
+    limitResume(s) {
+      const machineId = s.meta.machineId;
+      if (!machineId) return;
+      const id = `limit-resume-${s.id}`;
+      void import("./LimitResumeForm").then(({ LimitResumeForm }) =>
+        openModal({
+          modalId: id,
+          title: "Continue when the usage limit resets",
+          children: (
+            <LimitResumeForm
+              initial={continuesOnLimitReset(s.meta)}
+              onCancel={() => modals.close(id)}
+              onSubmit={(enabled) => {
+                modals.close(id);
+                void account.setLimitResume(machineId, s.id, enabled).then(
+                  () => notifications.show({ message: enabled ? "Will continue when the limit resets" : "Won't continue when the limit resets", autoClose: 2000 }),
+                  (e: unknown) => fail("Couldn't change limit behaviour", isUnsupported(e) ? "The machine is offline, or its Happy daemon is too old for this." : e),
                 );
               }}
             />

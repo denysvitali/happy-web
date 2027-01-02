@@ -31,7 +31,7 @@ import { normalizeRecord, type Normalized } from "./normalize";
 import { checkWorkspaceDeleted, parseWorkspaces } from "./workspaces";
 import { parseDaemon, parseProviderUpdate, parseVersions } from "./machineUpdates";
 import { parseSharedProviders, refreshCopies, type ProviderCopy } from "./sharedProviders";
-import { parseStartupResumeReply } from "./startupResume";
+import { parseSessionOptionReply } from "./startupResume";
 import { FolderSync } from "./folderSync";
 import { FOLDERS_KV_KEY, forgetSession } from "./folders";
 import { fileType, type FileEntry } from "./files";
@@ -1525,13 +1525,10 @@ export class Account {
     }
   }
 
-  /** Sets `name` and `summary` (titles prefer the summary) on the full
-   * decrypted metadata, so fields this client does not model survive.
-   * Retries version mismatches against a fresh read. */
   /** "Continue after restart" (startupResume.ts): the daemon owning the
    * session rewrites its metadata; the socket update follows. */
   async setStartupResume(machineId: string, sessionId: string, enabled: boolean, message: string): Promise<void> {
-    const r = parseStartupResumeReply(await this.rpcJson(machineId, "session-startup-resume-set", { sessionId, enabled, message }, 20_000));
+    const r = parseSessionOptionReply(await this.rpcJson(machineId, "session-startup-resume-set", { sessionId, enabled, message }, 20_000));
     const version = r.metadataVersion;
     this.patchSession(sessionId, (s) =>
       version !== undefined && version < s.metadataVersion
@@ -1540,6 +1537,17 @@ export class Account {
     );
   }
 
+  /** "Continue when the usage limit resets" (limitResume.ts), written by the daemon like the above. */
+  async setLimitResume(machineId: string, sessionId: string, enabled: boolean): Promise<void> {
+    const { metadataVersion } = parseSessionOptionReply(await this.rpcJson(machineId, "session-limit-resume-set", { sessionId, enabled }, 20_000));
+    this.patchSession(sessionId, (s) =>
+      metadataVersion !== undefined && metadataVersion < s.metadataVersion ? s : { ...s, meta: { ...s.meta, continueOnLimitReset: enabled || undefined } },
+    );
+  }
+
+  /** Sets `name` and `summary` (titles prefer the summary) on the full
+   * decrypted metadata, so fields this client does not model survive.
+   * Retries version mismatches against a fresh read. */
   async rename(sessionId: string, name: string): Promise<void> {
     const text = name.trim();
     if (!text) throw new Error("name is empty");

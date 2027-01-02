@@ -5,6 +5,7 @@ import { SECRET_TOOL } from "./secretInput";
 import { activityAt, type MachineItem, type SessionItem } from "./account";
 import { MACHINE_PRESENCE_MS, STATUS_LABEL, displayPath, isBusy, machineName, sessionTitle, type SessionMetadata, type SessionStatus } from "./decode";
 import { needsReply, sessionInbox, type InboxEntryState } from "./inbox";
+import { limitResetLabel, pendingLimitReset } from "./limitResume";
 import { Store } from "./store";
 import { sessionTodos } from "./todos";
 
@@ -347,6 +348,13 @@ function summaryOf(s: SessionItem, pending: number, inbox: typeof NO_INBOX) {
   return value;
 }
 
+/** A usage limit says why nothing moves, so it replaces the last text; not what the user must act on. */
+function withLimit(s: SessionItem, sum: ReturnType<typeof deriveSessionSummary>, status: SessionStatus, now: number): ReturnType<typeof deriveSessionSummary> {
+  const at = pendingLimitReset(s, now);
+  if (at === undefined || status === "thinking" || sum.attention || blockedStart(s) || s.meta.lifecycleState === "errored") return sum;
+  return { ...sum, statusLine: limitResetLabel(at, now) };
+}
+
 function staticOf(s: SessionItem, machine: string): Static {
   const hit = staticCache.get(s);
   if (hit && hit.machine === machine) return hit;
@@ -400,7 +408,7 @@ export function deriveView(
   const st = staticOf(s, mi ? machineName(mi.meta, mi.id) : (s.meta.host ?? ""));
   const badge = unread.get(s.id) ?? "";
   const activity = activityAt(s);
-  const sum = summaryOf(s, st.pending, inboxStates);
+  const sum = withLimit(s, summaryOf(s, st.pending, inboxStates), status, now);
   const ago = status === "thinking" ? "now" : formatAgo(sum.attention?.createdAt ?? activity, now);
   const group = sum.attention ? "attention" : groupOf(status, st.pending);
   const placed = order ? order.place(s.id, activity, group, isBusy(status)) : { rank: activity, group };
